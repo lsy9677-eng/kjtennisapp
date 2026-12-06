@@ -91,7 +91,8 @@ async function approveUnchangedPending(entries) {
             }
             return d;
         });
-        docs.forEach(doc => t.update(doc.ref,{status:'BOOKED', approvedAt:firebase.firestore.FieldValue.serverTimestamp()}));
+        docs.forEach((doc,i) => t.update(doc.ref,{status:'BOOKED', approvedAt:firebase.firestore.FieldValue.serverTimestamp(),
+            ...(items[i].expiryConsentRequestId ? { approvalRequestId:items[i].requestId } : {})}));
         return items;
     });
 }

@@ -24,12 +24,14 @@
     "test:install": "node dev/install-check.mjs"
   },
   "devDependencies": {
-    "firebase": "9.6.1",
+    "@firebase/rules-unit-testing": "2.0.7",
     "chart.js": "4.5.1",
-    "html2canvas": "1.4.1",
+    "firebase": "9.6.1",
+    "firebase-admin": "13.10.0",
     "firebase-tools": "15.34.1",
+    "html2canvas": "1.4.1",
+    "miniflare": "5.20261019.2-beta",
     "playwright": "1.58.2",
-    "wrangler": "4.152.0",
-    "miniflare": "5.20261019.2-beta"
+    "wrangler": "4.152.0"
   }
 }

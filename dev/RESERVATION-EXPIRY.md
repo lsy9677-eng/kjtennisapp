@@ -14,3 +14,11 @@
 5. 문제가 있으면 관리자 설정을 먼저 끈다. 서버 단계에서도 필요하면 스케줄러를 중지한다. 이미 기록된 취소 이력은 보존하고 재예약 시 기존 취소 건을 일괄 복구하지 않는다.
 
 검증: `npm test`. 자동취소 규칙과 취소·이력 트랜잭션 단위 테스트는 가상 데이터에만 쓰며 운영 기능 검증과는 다르다.
+
+### 권한 보완 테스트
+별도의 로컬/가상 Firebase 프로젝트에서만 실행:
+```sh
+npm ci
+npx firebase emulators:exec --only firestore --project demo-kjtennis-expiry-rules --config firebase.expiry-rules.json 'node dev/expiry-rules-test.mjs'
+```
+운영 규칙은 게시 직전 백업하고 현재 운영 규칙이 바뀌지 않았는지 대조한다. 회원 가입과 본인 정보 수정은 유지하고, 예약의 승인·직접 삭제는 Firestore가 관리자로 확인한 계정에만 허용한다. 앱의 기존 문자/게시판 취소 요청은 유지한다. 현재 자동취소 정책에 등록된 예약의 승인에는 신청 식별자를 함께 확인한다. 자동취소 정책·이력은 서버만 직접 접근한다. 배포는 명시적으로 `tenniskj`의 Firestore 규칙만 적용하며 테스트 규칙은 사용하지 않는다.
