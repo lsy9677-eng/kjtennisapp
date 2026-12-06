@@ -72,9 +72,35 @@ async function doBulkReserve() {
     scheduleLoadDB(0);
 }
 
+function reservationApprovalIdentity(d) {
+    const at = d.at || d.createdAt || d.pendingAt;
+    const stamp = typeof at?.toMillis === 'function' ? at.toMillis() :
+        Number.isFinite(at?.seconds) ? at.seconds * 1000 + (at.nanoseconds || 0) / 1000000 :
+        at instanceof Date ? at.getTime() : (at || null);
+    return JSON.stringify([d.requestId || null, d.uid || null, stamp, d.name || '', d.phone || '', d.center || '', d.date || '', d.court, d.time]);
+}
+let pendingGroupIdentities = new Map();
+async function approveUnchangedPending(entries) {
+    if (!isAdmin || !entries.length || entries.length > 400) throw new Error('승인 대상이 올바르지 않습니다.');
+    return db.runTransaction(async t => {
+        const docs = await Promise.all(entries.map(e => t.get(db.collection('reservations').doc(e.id))));
+        const items = docs.map((doc,i) => {
+            const d = doc.data();
+            if (!d || d.status !== 'PENDING' || reservationApprovalIdentity(d) !== entries[i].identity) {
+                throw new Error('예약이 취소되었거나 변경되었습니다. 새로고침 후 다시 확인하세요.');
+            }
+            return d;
+        });
+        docs.forEach((doc,i) => t.update(doc.ref,{status:'BOOKED', approvedAt:firebase.firestore.FieldValue.serverTimestamp(),
+            ...(items[i].expiryConsentRequestId ? { approvalRequestId:items[i].requestId } : {})}));
+        return items;
+    });
+}
+
 function openGroupApprove(jsonStr) {
     const data = JSON.parse(decodeURIComponent(jsonStr));
     const details = data.details;
+    pendingGroupIdentities = new Map(details.map(d => [d.id,d.approvalIdentity]));
     
     // 데이터 저장 (문자 발송용)
     currentApproveData = {
@@ -128,20 +154,10 @@ async function doGroupApprove() {
     
     if(!confirm(`선택한 ${checked.length}건을 최종 승인하시겠습니까?`)) return;
 
-    const batch = db.batch();
-    const approvedTimes = [];
-    const approvedSlots = []; // [추가] 코트+시간 정보
-
-    checked.forEach(el => {
-        const ref = db.collection("reservations").doc(el.value);
-        batch.update(ref, { status: "BOOKED" });
-        approvedTimes.push(parseInt(el.dataset.time));
-        // [추가] 코트 정보도 수집 (data-court 속성에서)
-        approvedSlots.push({ court: el.dataset.court || '', time: parseInt(el.dataset.time) });
-    });
-
     try {
-        await batch.commit();
+        const items = await approveUnchangedPending(Array.from(checked,el => ({id:el.value, identity:pendingGroupIdentities.get(el.value)})));
+        const approvedTimes = items.map(d=>d.time);
+        const approvedSlots = items.map(d=>({court:d.court,time:d.time}));
         alert("승인 처리되었습니다.");
         closeModal('modalGroupDetail');
         
@@ -388,7 +404,7 @@ function openCancel(el) {
     document.getElementById('dtInfo').dataset.memberUid = (el.dataset.uid || el.dataset.ownerId || '');
     
     window.cancelTarget = { 
-        id: id, coll: coll, name: name, phone: phone, date: date, time: time, court: parseInt(el.dataset.c), status: status
+        id: id, coll: coll, name: name, phone: phone, date: date, time: time, court: parseInt(el.dataset.c), status: status, approvalIdentity: el.dataset.approvalIdentity
     };
     
     const btnApproveGroup = document.getElementById('adminApproveBtns');
@@ -1029,38 +1045,27 @@ async function doPartialGroupDelete() {
 
 async function doApprove(mode) {
     const target = window.cancelTarget;
-    
-    if(mode === 'ONE') {
-        if(!confirm("이 시간의 예약만 입금 확인(승인) 하시겠습니까?")) return;
-        
-        await db.collection(target.coll).doc(target.id).update({ status: "BOOKED", approvedAt: new Date() });
-        alert("승인되었습니다.");
-        finishApprove([target]); // 문자 발송 여부 묻기
-        
-    } else {
-        if(!confirm(`'${target.name}'님의 ${target.date} 예약을 일괄 승인 하시겠습니까?`)) return;
-
-        const snap = await db.collection("reservations")
-            .where("date", "==", target.date)
-            .where("phone", "==", target.phone)
-            .where("center", "==", currentCenter)
-            .where("status", "==", "PENDING") // 대기 중인 것만
-            .get();
-
-        if(snap.empty) return alert("승인할 대기 내역이 없습니다.");
-
-        const batch = db.batch();
-        const approvedList = [];
-        
-        snap.forEach(doc => {
-            batch.update(doc.ref, { status: "BOOKED", approvedAt: new Date() });
-            const d = doc.data();
-            approvedList.push({ date: d.date, time: d.time });
-        });
-        
-        await batch.commit();
-        alert(`총 ${snap.size}건이 일괄 승인되었습니다.`);
-        finishApprove(approvedList);
+    if (!isAdmin || target?.coll !== 'reservations' || !target.approvalIdentity) return;
+    try {
+        if (mode === 'ONE') {
+            if (!confirm("이 시간의 예약만 입금 확인(승인) 하시겠습니까?")) return;
+            await approveUnchangedPending([{id:target.id,identity:target.approvalIdentity}]);
+            alert("승인되었습니다.");
+            finishApprove([target]);
+            return;
+        }
+        if (!confirm(`'${target.name}'님의 ${target.date} 예약을 일괄 승인 하시겠습니까?`)) return;
+        const snap = await db.collection('reservations').where('date','==',target.date)
+            .where('phone','==',target.phone).where('center','==',currentCenter).where('status','==','PENDING').get({source:'server'});
+        const entries = snap.docs.map(doc=>({id:doc.id,identity:reservationApprovalIdentity(doc.data())}));
+        if (!entries.some(e=>e.id === target.id && e.identity === target.approvalIdentity))
+            throw new Error('선택한 예약이 취소되었거나 변경되었습니다. 새로고침 후 확인하세요.');
+        const items = await approveUnchangedPending(entries);
+        alert(`총 ${items.length}건이 일괄 승인되었습니다.`);
+        finishApprove(items);
+    } catch (err) {
+        alert("승인 실패: "+err.message);
+        scheduleLoadDB(0);
     }
 }
 

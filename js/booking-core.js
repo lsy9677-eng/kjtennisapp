@@ -426,7 +426,9 @@ function openBook() {
         // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
         
         if(currentPayMethod === 'TRANSFER') {
-            const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원\n\n${bankName} ${bankAccount}로 입금하시겠습니까?`;
+            const expiryTerms = await loadTransferExpiryTerms();
+            const expiryNotice = expiryTerms ? `\n\n신청 후 ${expiryTerms.minutes}분 안에 입금 확인(관리자 승인)이 되지 않으면 자동취소될 수 있습니다.` : '';
+            const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원\n\n${bankName} ${bankAccount}로 입금하시겠습니까?${expiryNotice}`;
             if(!confirm(confirmMsg)) return;
 
             // ▼▼▼ [매크로 방지] 서버 측 reCAPTCHA 검증 ▼▼▼
@@ -452,7 +454,7 @@ function openBook() {
             }
             // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
-            await saveBook("TRANSFER");
+            await saveBook("TRANSFER", expiryTerms);
             return;
         }
 
@@ -499,18 +501,36 @@ function openBook() {
 
 /* STEP 17 - reservation save moved from dev/index.dev.html */
 /* [수정] 예약 저장 함수 (화면 입력값 우선 사용) */
-async function saveBook(uid) {
+// Only reservations whose applicants saw the current deadline can be expired.
+async function loadTransferExpiryTerms() {
+    if (typeof APP_ENV === 'undefined' || APP_ENV.mode !== 'production' || isAdmin ||
+        (window.currentCenter || '국제') !== '국제') return null;
+    try {
+        const response = await fetch('https://asia-northeast3-tenniskj.cloudfunctions.net/reservationExpiryTerms', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body:'{"data":{}}',
+            signal:AbortSignal.timeout(1800), cache:'no-store'
+        });
+        if (response.ok) {
+            const {result:p} = await response.json();
+            if (Number.isSafeInteger(p?.sinceMs) && Number.isInteger(p.minutes) &&
+                p.minutes>=15 && p.minutes<=10080) return p;
+        }
+    } catch(_) {}
+    return null;
+}
+
+async function saveBook(uid, expiryTerms = null) {
     if (bookingSaveInProgress) return;
     bookingSaveInProgress = true;
     updateBookingSubmitAvailability();
-    try { return await performBookingSave(uid); }
+    try { return await performBookingSave(uid, expiryTerms); }
     finally {
         bookingSaveInProgress = false;
         updateBookingSubmitAvailability();
     }
 }
 
-async function performBookingSave(uid) {
+async function performBookingSave(uid, expiryTerms) {
     const bookingCenter = currentCenter;
     const date = document.getElementById('hiddenDate').value;
     const rawAdminName = isAdmin ? (document.getElementById("bkName").value || "").trim() : "";
@@ -660,6 +680,8 @@ async function performBookingSave(uid) {
                     status: initialStatus,
                     uid: actorUid,
                     paymentUid: uid,
+                    ...(uid === "TRANSFER" && !isAdmin && bookingCenter === "국제" && expiryTerms
+                        ? { expiryPolicySinceMs: expiryTerms.sinceMs, expiryMinutes: expiryTerms.minutes, expiryConsentRequestId: requestId } : {}),
                     requestId,
                     requestSlotCount: slots.length,
                     requestStartedAtMs,

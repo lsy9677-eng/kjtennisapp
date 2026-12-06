@@ -7,7 +7,12 @@ const source=file=>fs.readFileSync(new URL('../'+file,import.meta.url),'utf8').r
 const original=file=>execFileSync('git',['show','3b5bb59:'+file],{encoding:'utf8'}).replace(/\r\n/g,'\n');
 test('reservation policies, stored fields and payment-provider body remain unchanged around 429 recovery',()=>{
     assert.equal(source('js/reservation-data.js').replace(/^        if \(typeof (?:markMyReservedDates|_getMyReservationDocs) === 'function' && [^\n]*\n/gm, ''),original('js/reservation-data.js'));
-    const core=source('js/booking-core.js'),base=original('js/booking-core.js');
+    const full=source('js/booking-core.js');
+    assert.match(full,/expiryConsentRequestId: requestId/);
+    const core=full.split(String.fromCharCode(10))
+        .filter(line=>!['...(uid === "TRANSFER"','? { expiryPolicySinceMs:', 'const expiryTerms = await loadTransferExpiryTerms','const expiryNotice ='].some(prefix=>line.trim().startsWith(prefix)))
+        .join(String.fromCharCode(10))
+        .replace('${expiryNotice}', '').replace('saveBook("TRANSFER", expiryTerms)','saveBook("TRANSFER")'),base=original('js/booking-core.js');
     const between=(text,start,end)=>text.slice(text.indexOf(start),text.indexOf(end,text.indexOf(start)));
     const normalizeCenter=text=>text.replace(/\bbookingCenter\b/g,'currentCenter');
     assert.equal(normalizeCenter(between(core,'        await validateDailyReservationLimits(attemptMeta);','        await runBookingTransactionWithRetry(')),between(base,'        await validateDailyReservationLimits(attemptMeta);','        await db.runTransaction('));

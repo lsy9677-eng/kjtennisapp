@@ -239,6 +239,7 @@
 <button class="btn-sm bg-blue" id="btnListAll" onclick="loadAllRes('all')" style="flex:1; min-width:70px;">전체</button>
 <button class="btn-sm bg-gray" id="btnListGen" onclick="loadAllRes('general')" style="flex:1; min-width:70px;">일반</button>
 <button class="btn-sm bg-gray" id="btnListPend" onclick="loadAllRes('pending')" style="flex:1; min-width:70px;">가승인</button>
+<button class="btn-sm bg-gray" id="expiryAuditOpen" type="button" onclick="openExpiryAudit()" hidden>자동취소 기록</button>
 <button class="btn-sm bg-gray" id="btnListFix" onclick="loadAllRes('recurring')" style="flex:1; min-width:70px;">정기</button>
 </div>
 <div style="background:#fff; padding:12px; border-radius:8px; border:1px solid #e2e8f0; margin:0 10px 15px;">
@@ -671,10 +672,25 @@
 <button class="btn-full bg-blue" onclick="doLogin()">확인</button>
 </div>
 </div>
+<div class="modal-mask" id="modalExpiry">
+<div class="modal-win">
+<div class="modal-head">미입금 자동취소</div>
+<p id="expiryStatus" role="status" aria-live="polite"></p>
+<section id="expiryConfig" hidden>
+<label class="inp-row"><span>자동취소 사용</span> <input type="checkbox" id="expiryEnabled" disabled></label>
+<label class="inp-row"><span>입금 기한 (분)</span> <input type="number" id="expiryMinutes" required min="15" max="10080" value="120"></label>
+<p>설정 저장 이후 신청한 국제테니스장 계좌이체 가예약에만 적용합니다. 카드결제와 확정 예약은 제외합니다. 은행 입금내역은 자동 확인하지 않으니 입금된 내역은 기한 전에 승인하세요.</p>
+<button class="btn-full bg-blue" id="expirySave" type="button" onclick="saveExpirySettings()" disabled>자동취소 설정 저장</button>
+</section>
+<ul id="expiryAudit" hidden></ul>
+<button class="btn-full bg-gray" type="button" onclick="closeModal('modalExpiry')">닫기</button>
+</div>
+</div>
 <div class="modal-mask" id="modalSet">
 <div class="modal-win" style="max-width: 450px;">
 <span class="modal-close" onclick="closeModal('modalSet')">×</span>
 <div class="modal-head">설정</div>
+<div class="app-install-admin-entry"><button type="button" class="developer-unlock-button" onclick="openExpirySettings()">미입금 자동취소</button></div>
 <div class="app-install-admin-entry" id="appInstallAdminSettings"><button type="button" class="developer-unlock-button" onclick="requestAppInstall()">홈 화면에 추가 안내</button></div>
 <!-- ▼▼▼ [추가] 다크모드 설정 ▼▼▼ -->
 <div class="inp-row" style="background:#f8fafc; padding:15px; border-radius:12px; border:1px solid #e2e8f0; margin-bottom:15px;">
@@ -991,11 +1007,11 @@
 <script src="./js/reservation-data.js?v=20261110-read-dedupe-v1"></script>
 <script src="./js/auth.js?v=20261120-citizen-proof-v1"></script>
 <script src="./js/calendar.js?v=20261110-read-dedupe-v1"></script>
-<script src="./js/reservation-ui.js?v=20261027-design-v1"></script>
+<script src="./js/reservation-ui.js?expiry-guard=1&v=20261027-design-v1"></script>
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
-<script src="./js/booking-core.js?v=20261110-booking-rate-limit-v1"></script>
+<script src="./js/booking-core.js?v=20261207-expiry-v1"></script>
 <script src="./js/recovery-center.js?v=20260813-recovery-v1"></script>
-<script src="./js/admin-actions.js?v=20260813-recovery-v1"></script>
+<script src="./js/admin-actions.js?expiry-guard=1&v=20260813-recovery-v1"></script>
 
 <script>
 /* step20-release-candidate: admin settings, my reservations, booking core separated; release candidate generated. */
@@ -2637,7 +2653,8 @@ function renderReservations(snap, listElement, type) {
                 theme: theme, collection: coll, 
                 // ▼▼▼ [수정됨] startDate와 endDate를 여기서 꼭 챙겨야 합니다! ▼▼▼
                 details: [{
-                    id: doc.id, 
+                    id: doc.id,
+                    approvalIdentity: d.status === "PENDING" ? reservationApprovalIdentity(d) : null,
                     court: d.court, 
                     time: d.time,
                     startDate: d.startDate, // [추가] 시작일
@@ -2650,7 +2667,8 @@ function renderReservations(snap, listElement, type) {
             groups[key].ids.push(doc.id); groups[key].courts.add(d.court); groups[key].times.add(d.time);
             // ▼▼▼ [수정됨] 여기도 startDate와 endDate 추가 ▼▼▼
             groups[key].details.push({
-                id: doc.id, 
+                id: doc.id,
+                    approvalIdentity: d.status === "PENDING" ? reservationApprovalIdentity(d) : null,
                 court: d.court, 
                 time: d.time,
                 startDate: d.startDate, // [추가]
@@ -3553,6 +3571,7 @@ let scoreChart = null;
 
 </script>
 <script src="./js/admin-settings.js?v=20261027-design-v1"></script>
+<script src="./js/reservation-expiry-admin.js?v=20261207-1"></script>
 <script src="./js/member-manager.js?v=20260922-member-manager-v1"></script>
 <script src="./js/my-reservations.js?v=20261110-read-dedupe-v1"></script>
 <script src="./js/board.js?v=20260619-step20"></script>
