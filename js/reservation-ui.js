@@ -577,6 +577,7 @@ function paint(d, id, coll) {
     el.dataset.info = d.name;
     el.dataset.ph = d.phone;
     el.dataset.status = d.status;
+    el.dataset.approvalIdentity = isAdmin && d.status === "PENDING" ? reservationApprovalIdentity(d) : "";
 
     let txt = d.name;
     // 일반 이용자에게는 타인의 이름을 마스킹하되,

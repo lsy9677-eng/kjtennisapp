@@ -1,0 +1,106 @@
+/* Conservative scheduled expiry for new, explicitly scoped bank-transfer requests. */
+import { createHash } from 'node:crypto';
+
+export const CENTER = '국제';
+export const REASON = 'UNCONFIRMED_BANK_TRANSFER_TIMEOUT';
+export const MINUTES_MIN = 15;
+export const MINUTES_MAX = 10080;
+export const POLICY_COLLECTION = '_reservationExpiryControl';
+export const AUDIT_COLLECTION = '_reservationExpiryAudit';
+
+function millis(value) {
+    return typeof value?.toMillis === 'function' ? value.toMillis() : NaN;
+}
+export function validMinutes(n) {
+    return Number.isInteger(n) && n >= MINUTES_MIN && n <= MINUTES_MAX;
+}
+export function serializePolicy(policy = {}) {
+    return {
+        enabled: policy.enabled === true && validMinutes(policy.minutes) &&
+            ['reviewed', 'unapproved'].includes(policy.mode) && Number.isFinite(millis(policy.activeSince)),
+        minutes: validMinutes(policy.minutes) ? policy.minutes : 120,
+        mode: policy.mode === 'unapproved' ? 'unapproved' : 'reviewed',
+        activeSinceMs: millis(policy.activeSince) || null,
+        reviewedThroughMs: millis(policy.reviewedThrough) || null
+    };
+}
+// A policy change starts a new cohort, never applies a shorter deadline retroactively,
+// and never reactivates old reservations after the administrator switches the feature back on.
+export function policyChange(previous, input, now) {
+    if (!input || typeof input.enabled !== 'boolean' || !validMinutes(input.minutes) ||
+        !['reviewed','unapproved'].includes(input.mode)) throw new Error('INVALID_POLICY');
+    const old = serializePolicy(previous);
+    if (old.enabled === input.enabled && old.minutes === input.minutes && old.mode === input.mode) return null;
+    return { enabled: input.enabled, minutes: input.minutes, mode: input.mode,
+        activeSince: input.enabled ? now : null, reviewedThrough: null };
+}
+
+export function cutoffMillis(policy, now) {
+    const p = serializePolicy(policy);
+    if (!p.enabled) return null;
+    const due = now - p.minutes * 60_000;
+    // Reviewed mode requires a deliberate administrator reconciliation and approval of payments.
+    // Reconciliation only releases reservations already due at the time of that reconciliation.
+    const cutoff = p.mode === 'reviewed' ? Math.min(due, p.reviewedThroughMs ?? -Infinity) : due;
+    return cutoff >= p.activeSinceMs ? cutoff : null;
+}
+function slotKey(d) {
+    return [d.center, d.date, Number(d.court), Number(d.time)].join('_');
+}
+function startMs(d) {
+    if (typeof d.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.date) ||
+        !Number.isInteger(d.time) || d.time < 0 || d.time > 23) return NaN;
+    return Date.parse(d.date + 'T' + String(d.time).padStart(2,'0') + ':00:00+09:00');
+}
+export function auditId(id) {
+    return createHash('sha256').update(id).digest('hex');
+}
+export function assessGroup(rows, policy, now) {
+    const cutoff = cutoffMillis(policy, now);
+    if (cutoff === null || !rows.length || rows.length > 24) return null;
+    const first = rows[0].data;
+    if (typeof first.requestId !== 'string' || !first.requestId || first.requestId.length > 200 ||
+        typeof first.uid !== 'string' || !first.uid || first.uid === 'guest' ||
+        first.requestSlotCount !== rows.length || typeof first.name !== 'string' || !first.name) return null;
+    const slots = new Set();
+    for (const { id, data: d, hasLock } of rows) {
+        const at = millis(d.at);
+        if (d.requestId !== first.requestId || d.uid !== first.uid || d.date !== first.date ||
+            d.requestSlotCount !== rows.length || d.center !== CENTER ||
+            d.status !== 'PENDING' || d.paymentUid !== 'TRANSFER' ||
+            d.actorRole !== 'USER' || d.source !== 'WEB_APP_V10' ||
+            d.expiryConsentRequestId !== d.requestId || d.expiryPolicySinceMs !== millis(policy.activeSince) || d.expiryMinutes !== policy.minutes ||
+            d.approvedAt || d.paidAt || d.paymentConfirmedAt || d.paymentStatus ||
+            d.expiryHold === true || hasLock ||
+            !Number.isInteger(d.court) || d.court < 1 || d.court > 8 ||
+            at !== millis(first.at) || !(at >= millis(policy.activeSince) && at <= cutoff) ||
+            !(startMs(d) > now) || id !== slotKey(d) || slots.has(id)) return null;
+        slots.add(id);
+    }
+    return { requestId: first.requestId, uid: first.uid, name: first.name, center: CENTER,
+        date: first.date, submittedAt: first.at, dueAtMs: millis(first.at) + policy.minutes * 60_000,
+        minutes: policy.minutes, mode: policy.mode, reason: REASON,
+        slots: rows.map(({data}) => ({ court: data.court, time: data.time }))
+            .sort((a,b) => a.court - b.court || a.time - b.time) };
+}
+
+export async function cancelGroup(db, requestId, now, clock) {
+    const policyRef = db.collection(POLICY_COLLECTION).doc('policy');
+    const auditRef = db.collection(AUDIT_COLLECTION).doc(auditId(requestId));
+    const query = db.collection('reservations').where('requestId','==',requestId).limit(25);
+    return db.runTransaction(async txn => {
+        const policy = (await txn.get(policyRef)).data();
+        if (!policy || cutoffMillis(policy, now) === null || (await txn.get(auditRef)).exists) return false;
+        const result = await txn.get(query);
+        if (result.empty || result.size > 24) return false;
+        const rows = result.docs.map(doc => ({ id: doc.id, data: doc.data() }));
+        if (!assessGroup(rows, policy, now)) return false;
+        const locks = await txn.getAll(...result.docs.map(doc => db.collection('slot_locks').doc(doc.id)));
+        rows.forEach((row,i) => { row.hasLock = locks[i].exists; });
+        const entry = assessGroup(rows, policy, now);
+        if (!entry) return false;
+        txn.create(auditRef, { ...entry, canceledAt: clock.serverTimestamp() });
+        result.docs.forEach(doc => txn.delete(doc.ref));
+        return true;
+    });
+}
