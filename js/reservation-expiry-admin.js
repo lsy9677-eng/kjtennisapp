@@ -2,7 +2,7 @@
     'use strict';
     const el = id => document.getElementById(id);
     const fmt = new Intl.DateTimeFormat('ko-KR', {timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'short'});
-    let currentPolicy, busy = false;
+    let currentPolicy, pending, busy = false, viewVersion = 0;
     const endpoint = 'https://asia-northeast3-tenniskj.cloudfunctions.net/reservationExpiryAdmin';
     async function call(action, data={}) {
         if (!isAdmin || !auth.currentUser) throw new Error('관리자 계정으로 로그인하세요.');
@@ -13,50 +13,99 @@
         if (!response.ok || payload.error) throw new Error(payload.error?.message || '자동취소 서버에 연결할 수 없습니다.');
         return payload.result;
     }
-    function status(message) { el('expiryStatus').textContent = message; }
-    function renderPolicy(p) {
+    function status(message, state='') {
+        el('expiryStatus').textContent = message;
+        el('expiryStatus').dataset.state = state;
+    }
+    function syncControls() {
+        const enabled = el('expiryEnabled').checked;
+        const confirming = !el('expiryConfirm').hidden;
+        el('expiryMode').disabled = busy || !currentPolicy;
+        el('expiryEnabled').disabled = !currentPolicy?.ready;
+        el('expiryDeadline').hidden = !enabled;
+        el('expiryMinutes').disabled = !enabled || busy;
+        el('expirySave').disabled = busy || !currentPolicy;
+        el('expiryClose').disabled = busy;
+        el('expiryClose').hidden = confirming;
+    }
+    function renderPolicy(p, saved=false) {
         currentPolicy = p;
         el('expiryEnabled').checked = p.enabled;
-        el('expiryEnabled').disabled = !p.ready;
+        el('expiryDisabled').checked = !p.enabled;
         el('expiryMinutes').value = p.minutes;
-        el('expirySave').disabled = false;
-        status(!p.ready ? '서버 확인이 끝나기 전에는 자동취소를 켤 수 없습니다.' :
-            !p.enabled ? '꺼짐. 예약은 자동취소되지 않습니다.' :
-            '켜짐 · 적용 시작 '+fmt.format(p.activeSinceMs));
+        syncControls();
+        const message = !p.ready ? '서버 확인이 끝나기 전에는 자동취소를 켤 수 없습니다.' :
+            !p.enabled ? '사용 안 함 · 예약이 자동취소되지 않습니다.' :
+            '사용 중 · 승인 기한 ' + p.minutes + '분 · 적용 시작 ' + fmt.format(p.activeSinceMs);
+        status((saved ? '저장 완료. ' : '현재: ') + message, p.enabled ? 'on' : 'off');
+    }
+    function showView(audit) {
+        const dialog = el('modalExpiry');
+        const version = ++viewVersion;
+        pending = null;
+        currentPolicy = null;
+        el('expiryConfig').hidden = audit;
+        el('expiryConfirm').hidden = true;
+        el('expiryAudit').hidden = !audit;
+        el('expiryTitle').textContent = audit ? '자동취소 기록' : '미입금 자동취소';
+        el('expiryDisabled').checked = true;
+        syncControls();
+        if (!dialog.open) dialog.showModal();
+        el('expiryTitle').focus();
+        return version;
+    }
+    function showError(e) {
+        status(e.message === 'Failed to fetch' ? '자동취소 서버에 연결할 수 없습니다.' : e.message, 'error');
     }
     window.openExpirySettings = async () => {
-        if (!isAdmin) return;
-        currentPolicy = null;
-        el('expiryConfig').hidden = false;
-        el('expiryAudit').hidden = true;
-        el('expirySave').disabled = true;
-        el('expiryEnabled').disabled = true;
-        openModal('modalExpiry');
+        if (!isAdmin || busy) return;
+        const version = showView(false);
         status('자동취소 설정을 불러오는 중…');
-        try { renderPolicy(await call('policy')); }
-        catch (e) { status(e.message === 'Failed to fetch' ? '자동취소 서버에 연결할 수 없습니다.' : e.message); }
+        try {
+            const policy = await call('policy');
+            if (viewVersion === version) renderPolicy(policy);
+        } catch (e) { if (viewVersion === version) showError(e); }
     };
-    window.saveExpirySettings = async () => {
-        if (busy || !currentPolicy || !el('expiryMinutes').reportValidity()) return;
+    function reviewSave() {
+        if (busy || !currentPolicy) return;
         const enabled = el('expiryEnabled').checked;
-        const minutes = el('expiryMinutes').valueAsNumber;
-        if (enabled && (!currentPolicy.enabled || currentPolicy.minutes !== minutes) &&
-            !confirm('저장 이후 들어오는 새 계좌이체 가예약부터 적용합니다. 기한 안에 입금했더라도 관리자가 승인하지 않으면 취소될 수 있습니다. 계속할까요?')) return;
-        busy = true;
-        el('expirySave').disabled = true;
-        try { renderPolicy(await call('save',{enabled,minutes,mode:'unapproved'})); }
-        catch(e) { status(e.message); }
-        finally { busy=false; el('expirySave').disabled=false; }
-    };
-    window.openExpiryAudit = async () => {
-        if (!isAdmin) return;
+        if (enabled && (!currentPolicy.ready || !el('expiryMinutes').reportValidity())) return;
+        const minutes = enabled ? el('expiryMinutes').valueAsNumber : currentPolicy.minutes;
+        if (!enabled || (currentPolicy.enabled && currentPolicy.minutes === minutes)) {
+            return save({enabled, minutes});
+        }
+        pending = {enabled, minutes};
         el('expiryConfig').hidden = true;
-        el('expiryAudit').hidden = false;
+        el('expiryConfirm').hidden = false;
+        el('expiryConfirmSummary').textContent = '자동취소 사용 · 예약 후 ' + minutes + '분 이내 승인';
+        syncControls();
+        el('expiryBack').focus();
+    }
+    function backFromReview() {
+        pending = null;
+        el('expiryConfirm').hidden = true;
+        el('expiryConfig').hidden = false;
+        syncControls();
+        el('expirySave').focus();
+    }
+    async function save(selection) {
+        if (busy) return;
+        busy = true;
+        if (pending) backFromReview();
+        syncControls();
+        status('설정을 저장하는 중…');
+        try { renderPolicy(await call('save',{...selection,mode:'unapproved'}),true); }
+        catch (e) { showError(e); }
+        finally { busy=false; syncControls(); }
+    }
+    window.openExpiryAudit = async () => {
+        if (!isAdmin || busy) return;
+        const version = showView(true);
         el('expiryAudit').replaceChildren();
-        openModal('modalExpiry');
         status('최근 자동취소 기록을 불러오는 중…');
         try {
             const {entries} = await call('audit');
+            if (viewVersion !== version) return;
             status(entries.length ? '최근 자동취소 기록 '+entries.length+'건' : '자동취소 기록이 없습니다.');
             for (const {name,date,slots,canceledAtMs,minutes} of entries) {
                 const row=document.createElement('li');
@@ -64,11 +113,24 @@
                     ' · 입금 미확인 · '+minutes+'분 경과 · '+(canceledAtMs ? fmt.format(canceledAtMs) : '기록 시각 없음');
                 el('expiryAudit').append(row);
             }
-        } catch(e) { status(e.message === 'Failed to fetch' ? '자동취소 서버에 연결할 수 없습니다.' : e.message); }
+        } catch(e) { if (viewVersion === version) showError(e); }
     };
     let observer=new MutationObserver(() => { el('expiryAuditOpen').hidden = !isAdmin; });
     window.addEventListener('DOMContentLoaded',()=> {
         observer.observe(el('view-list'),{attributes:true,attributeFilter:['class','style']});
         el('expiryAuditOpen').hidden = !isAdmin;
+        const dialog = el('modalExpiry');
+        el('expiryMode').addEventListener('change', syncControls);
+        el('expirySave').addEventListener('click', reviewSave);
+        el('expiryBack').addEventListener('click', backFromReview);
+        el('expiryApply').addEventListener('click', () => { if (pending) save(pending); });
+        el('expiryClose').addEventListener('click', () => { if (!busy) dialog.close(); });
+        dialog.addEventListener('cancel', event => {
+            if (busy || pending) {
+                event.preventDefault();
+                if (pending) backFromReview();
+            }
+        });
+        dialog.addEventListener('close', () => { ++viewVersion; pending = null; });
     });
 }());

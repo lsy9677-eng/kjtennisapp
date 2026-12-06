@@ -5399,3 +5399,27 @@ body #modalUserSettings input[type=file]::file-selector-button{padding:10px;marg
 #citizenProofUploadStatus{overflow-wrap:anywhere;font-size:13px;line-height:1.6;}
 #btnUserSettingsLogout{margin-bottom:12px;color:#b42332!important;min-height:44px!important;}
 #btnSaveUserSettings:disabled{opacity:.65;cursor:wait;}
+
+/* Native dialog top layer keeps this above the settings overlay and makes the background inert. */
+#modalExpiry{box-sizing:border-box;border:0;border-radius:18px;padding:0;width:min(440px,calc(100% - 28px));max-width:none;max-height:calc(100dvh - 32px);margin:auto;background:var(--court-panel,#fff);color:var(--court-ink,#172238);box-shadow:0 18px 64px #10223c44;}
+#modalExpiry::backdrop{background:#0b152784;}
+#modalExpiry .modal-win{box-sizing:border-box;width:100%;max-width:none;max-height:none;border-radius:inherit;padding:22px;overflow:visible;box-shadow:none;}
+#modalExpiry .modal-head{font-size:20px;margin:0 0 14px;}
+#modalExpiry [hidden]{display:none!important;}
+#expiryStatus{padding:10px 12px;border:1px solid var(--court-line,#dce5ef);border-radius:9px;background:var(--court-soft,#f5f8fd);margin:0 0 16px;font-size:13px;line-height:1.5;font-weight:650;}
+#expiryStatus[data-state=on]{border-color:var(--court-brand,#2563eb);color:var(--court-brand,#2357ac);}
+#expiryStatus[data-state=error]{border-color:#c55757;}
+#modalExpiry .expiry-choice{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border:0;padding:0;margin:0 0 14px;min-width:0;}
+#modalExpiry .expiry-choice legend{font-size:13px;font-weight:700;margin:0 0 7px;padding:0;}
+#modalExpiry .expiry-choice label{display:flex;align-items:center;gap:8px;border:1px solid var(--court-line,#dce5ef);border-radius:9px;padding:8px 10px;min-height:44px;cursor:pointer;font-size:14px;font-weight:650;}
+#modalExpiry .expiry-choice label:has(input:checked){border-color:var(--court-brand,#2563eb);background:var(--court-soft,#f0f5ff);color:var(--court-brand,#2357ac);}
+#modalExpiry .expiry-choice label:has(input:disabled){opacity:.55;cursor:default;}
+#modalExpiry .expiry-choice input{width:17px;height:17px;margin:0;accent-color:#2563eb;flex:none;}
+#modalExpiry #expiryMinutes{box-sizing:border-box;padding:10px 12px;}
+#modalExpiry .expiry-help,#modalExpiry small{font-size:13px;line-height:1.55;color:var(--court-muted,#53657c);}
+#modalExpiry small{display:block;margin-top:5px;}
+#expiryConfirmTitle{font-size:17px;margin:0 0 6px;}
+#expiryConfirmSummary{font-weight:700;margin:0 0 8px;}
+#modalExpiry .expiry-actions{display:grid;grid-template-columns:1fr 1.35fr;gap:8px;}
+#modalExpiry .btn-full{padding:10px 8px;min-height:44px;font-size:14px;margin-top:8px;}
+#modalExpiry .btn-full:disabled{opacity:.55;cursor:default;}
