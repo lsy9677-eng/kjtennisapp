@@ -16,7 +16,7 @@
 <meta content="yes" name="apple-mobile-web-app-capable"/>
 <meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"/>
 <meta content="#14233d" name="theme-color"/>
-<link href="./css/app.bundle.css?v=20261120-citizen-proof-v1" rel="stylesheet"/>
+<link href="./css/app.bundle.css?v=20261207-expiry-ui" rel="stylesheet"/>
 <script src="./js/sdk-loader.js"></script>
 
 <style id="mobile-booking-bar-draggable-style">
@@ -672,20 +672,37 @@
 <button class="btn-full bg-blue" onclick="doLogin()">확인</button>
 </div>
 </div>
-<div class="modal-mask" id="modalExpiry">
+<dialog id="modalExpiry" aria-labelledby="expiryTitle">
 <div class="modal-win">
-<div class="modal-head">미입금 자동취소</div>
+<h2 class="modal-head" id="expiryTitle" tabindex="-1">미입금 자동취소</h2>
 <p id="expiryStatus" role="status" aria-live="polite"></p>
 <section id="expiryConfig" hidden>
-<label class="inp-row"><span>자동취소 사용</span> <input type="checkbox" id="expiryEnabled" disabled></label>
-<label class="inp-row"><span>입금 기한 (분)</span> <input type="number" id="expiryMinutes" required min="15" max="10080" value="120"></label>
-<p>설정 저장 이후 신청한 국제테니스장 계좌이체 가예약에만 적용합니다. 카드결제와 확정 예약은 제외합니다. 은행 입금내역은 자동 확인하지 않으니 입금된 내역은 기한 전에 승인하세요.</p>
-<button class="btn-full bg-blue" id="expirySave" type="button" onclick="saveExpirySettings()" disabled>자동취소 설정 저장</button>
+<fieldset class="expiry-choice" id="expiryMode" disabled>
+<legend>자동취소 설정</legend>
+<label><input type="radio" name="expiryMode" id="expiryDisabled" checked> <span>사용 안 함</span></label>
+<label><input type="radio" name="expiryMode" id="expiryEnabled"> <span>사용</span></label>
+</fieldset>
+<div class="inp-row" id="expiryDeadline" hidden>
+<label for="expiryMinutes">예약 후 승인 기한 (분)</label>
+<input type="number" inputmode="numeric" id="expiryMinutes" required min="15" max="10080" step="1" value="120" aria-describedby="expiryMinuteHint">
+<small id="expiryMinuteHint">15분~7일 · 예: 120분 = 2시간</small>
+</div>
+<p class="expiry-help">설정을 켠 뒤 들어온 국제테니스장 계좌이체 가예약에만 적용합니다. 카드결제와 확정 예약은 제외합니다.</p>
+<button class="btn-full bg-blue" id="expirySave" type="button" disabled>설정 저장</button>
+</section>
+<section id="expiryConfirm" aria-labelledby="expiryConfirmTitle" hidden>
+<h3 id="expiryConfirmTitle">이 설정으로 저장할까요?</h3>
+<p id="expiryConfirmSummary"></p>
+<p class="expiry-help">은행 입금내역은 자동으로 확인하지 않습니다. 입금했어도 관리자가 기한 내 승인하지 않으면 취소될 수 있습니다.</p>
+<div class="expiry-actions">
+<button class="btn-full bg-gray" id="expiryBack" type="button">돌아가기</button>
+<button class="btn-full bg-blue" id="expiryApply" type="button">확인하고 저장</button>
+</div>
 </section>
 <ul id="expiryAudit" hidden></ul>
-<button class="btn-full bg-gray" type="button" onclick="closeModal('modalExpiry')">닫기</button>
+<button class="btn-full bg-gray" id="expiryClose" type="button">닫기</button>
 </div>
-</div>
+</dialog>
 <div class="modal-mask" id="modalSet">
 <div class="modal-win" style="max-width: 450px;">
 <span class="modal-close" onclick="closeModal('modalSet')">×</span>
@@ -3571,7 +3588,7 @@ let scoreChart = null;
 
 </script>
 <script src="./js/admin-settings.js?v=20261027-design-v1"></script>
-<script src="./js/reservation-expiry-admin.js?v=20261207-1"></script>
+<script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
 <script src="./js/member-manager.js?v=20260922-member-manager-v1"></script>
 <script src="./js/my-reservations.js?v=20261110-read-dedupe-v1"></script>
 <script src="./js/board.js?v=20260619-step20"></script>
