@@ -80,3 +80,9 @@ test('cancellation distinguishes confirmed, provisional and grouped expiry, not 
     assert.doesNotMatch(result[0].body,/테스트 예약자/);
     assert.deepEqual(planCancellation(booked,'slot',changeSettings({},cfg,at+2),['staff']),[]);
 });
+
+test('approval identity matches browser timestamp even if server rounds milliseconds down',()=>{
+    const [,staff]=planNotices(pendingGroup(rows,base,at+1000),changeSettings({},cfg,at-1),['staff'],null,null);
+    const fractional=rows.map(r=>({...r,d:{...r.d,at:{toMillis:()=>at,seconds:Math.floor(at/1000),nanoseconds:123000}}}));
+    assert.equal(JSON.parse(approvalTarget(fractional,staff,at+1000).details[0].approvalIdentity)[2],at+0.123);
+});
