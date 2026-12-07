@@ -283,7 +283,7 @@ async function loadMyResData(isUpcoming) {
                 const notify=document.createElement('button');
                 notify.type='button';notify.className='account-secondary';
                 notify.style.marginTop='8px';
-                notify.textContent='입금 완료 문자 보내기';
+                notify.textContent='입금 완료 알리기';
                 notify.onclick=()=>window.openMemberDepositNotice(doc.id);
                 div.append(notify);
             }

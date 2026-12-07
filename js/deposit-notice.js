@@ -18,6 +18,30 @@
     const getMember=uid=>uid&&uid===activeUser()&&currentUser?.uid===uid&&!isAdmin;
     const noticeKey='kj-pending-deposit-admin-link-v1';
     let adminLink=null, linkBusy=false, previewEpoch=0, bannerEpoch=0, lastCheck=null, preview=null;
+    let receiptUid=null, receiptKeys=new Set(), bannerGroups=new Map();
+    const clientReportKey=d=>d.requestId+':'+d.at?.seconds+':'+d.at?.nanoseconds;
+    function ownerReceipts(uid){
+        if(receiptUid!==uid){receiptUid=uid;receiptKeys=new Set();}
+        return receiptKeys;
+    }
+    async function refreshReceipts(uid){
+        const known=ownerReceipts(uid);
+        try{
+            const result=await window.readBookingDepositReports?.();
+            if(getMember(uid)&&receiptUid===uid&&Array.isArray(result?.keys))
+                for(const key of result.keys)if(typeof key==='string')known.add(key);
+        }catch(_){} // A failed read cannot erase confirmed receipts in this session.
+        return known;
+    }
+    const reportText='관리자에게 입금 확인을 요청했어요. 아직 승인된 것은 아니에요.';
+    function renderBanner(uid){
+        if(!getMember(uid))return;
+        const groups=[...bannerGroups].filter(([key])=>!ownerReceipts(uid).has(key));
+        const button=$('memberDepositBannerOpen');
+        button.onclick=groups.length===1?()=>window.openMemberDepositNotice(groups[0][1]):()=>openMyResList();
+        button.textContent=groups.length===1?'입금 완료 알리기':'내 예약에서 선택';
+        $('memberDepositBanner').hidden=!groups.length;
+    }
     async function fingerprint(d){
         const original=JSON.stringify(['kj-deposit',d.requestId,d.uid,epoch(d.at),d.date,d.court,d.time]);
         const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(original));
@@ -114,7 +138,11 @@
         $('depositMessageBody').value=text;
         $('depositCopyText').disabled=!ready;
         $('depositOpenSms').disabled=!ready||!preview?.phone;
+        $('depositReportSend').disabled=!ready||preview?.reported||preview?.reporting;
+        $('depositReportSend').textContent=preview?.reporting?'관리자에게 알리는 중…':preview?.reported?'입금 확인 요청 완료':'입금 완료 알리기';
     }
+    const itemSmsHelp=reported=>reported?'문자 앱에서 내용을 확인하고 직접 보내 주세요.':
+        '문자는 휴대폰에서 직접 보내고, 홈 안내를 없애려면 돌아와 ‘입금 완료 알리기’를 눌러 주세요.';
     window.isMemberDepositSlot=(id,d)=>getMember(d?.uid)&&isLive(id,d);
     window.openMemberDepositNotice=async id=>{
         const uid=activeUser();
@@ -143,17 +171,26 @@
             const phone=String(admPh||'').replace(/[^0-9]/g,'');
             const validPhone=/^0[0-9]{8,10}$/.test(phone)&&!/^0100+$/.test(phone);
             const original=found.length===seed.requestSlotCount&&amountOK(seed.transferQuoteWon)&&found.every(({d})=>d.transferQuoteWon===seed.transferQuoteWon);
-            preview={uid,name:cleanName(seed.name)||'예약 회원',date:seed.date,schedule,link,phone:validPhone?phone:''};
+            const key=clientReportKey(seed);
+            preview={uid,name:cleanName(seed.name)||'예약 회원',date:seed.date,schedule,link,phone:validPhone?phone:'',
+                key,reported:ownerReceipts(uid).has(key),reporting:false,anchor:id,requestId:seed.requestId,
+                seconds:seed.at.seconds,nanos:seed.at.nanoseconds};
             $('depositNoticeDetails').textContent=seed.date+' · '+schedule;
             $('depositAmount').value=original?String(seed.transferQuoteWon):'';
             if(seed.expiryConsentRequestId===seed.requestId&&Number.isInteger(seed.expiryMinutes)&&seed.expiryMinutes>=15&&seed.expiryMinutes<=10080){
                 const deadline=$('depositNoticeDeadline');
-                deadline.textContent='가예약 때 안내된 승인 기한: '+kst.format(epoch(seed.at)+seed.expiryMinutes*60000)+'. 문자만 보내면 자동취소가 중단되지는 않아요.';
+                deadline.textContent='가예약 때 안내된 승인 기한: '+kst.format(epoch(seed.at)+seed.expiryMinutes*60000)+'. 입금 완료를 알려도 자동취소가 중단되지는 않아요.';
                 deadline.hidden=false;
             }
-            $('depositNoticeStatus').textContent=!validPhone?'관리자 문자 번호가 아직 설정되지 않았어요. 본문은 복사할 수 있습니다.':
+            $('depositNoticeStatus').textContent=preview.reported?reportText:
                 original?'실제 이체한 금액을 확인해 주세요.':'실제로 이체한 금액을 입력해 주세요.';
             renderPreview();
+            const saved=await refreshReceipts(uid);
+            if(still()&&saved.has(key)){
+                preview.reported=true;
+                $('depositNoticeStatus').textContent=reportText;
+                renderPreview();
+            }
         }catch(e){if(still())$('depositNoticeStatus').textContent=e.message||'예약을 확인하지 못했어요.';}
     };
     window.refreshMemberDepositBanner=async function(uid=activeUser(),force=false){
@@ -170,12 +207,12 @@
             const groups=new Map();
             snap.docs.forEach(doc=>{
                 const d=doc.data();
-                if(isLive(doc.id,d)&&d.uid===uid&&!groups.has(d.requestId))groups.set(d.requestId,doc.id);
+                if(isLive(doc.id,d)&&d.uid===uid&&!groups.has(clientReportKey(d)))groups.set(clientReportKey(d),doc.id);
             });
-            const button=$('memberDepositBannerOpen');
-            button.onclick=groups.size===1?()=>window.openMemberDepositNotice(groups.values().next().value):()=>openMyResList();
-            button.textContent=groups.size===1?'입금 완료 문자 보내기':'내 예약에서 선택';
-            banner.hidden=!groups.size;
+            if(groups.size)await refreshReceipts(uid);
+            if(seq!==bannerEpoch||!getMember(uid))return;
+            bannerGroups=groups;
+            renderBanner(uid);
         }catch(_){if(seq===bannerEpoch)banner.hidden=true;}
     };
     window.onDepositProfileReady=uid=>{
@@ -191,12 +228,36 @@
             const copied=await copy($('depositMessageBody').value);
             if($('depositNotice').open)$('depositNoticeStatus').textContent=copied?'문자 본문을 복사했어요.':'본문을 길게 눌러 복사해 주세요.';
         };
+        $('depositReportSend').onclick=async()=>{
+            const item=preview,amount=Number($('depositAmount').value);
+            if(!item||!getMember(item.uid)||$('depositReportSend').disabled||!amountOK(amount))return;
+            const active=()=>preview===item&&getMember(item.uid)&&$('depositNotice').open;
+            item.reporting=true;renderPreview();
+            $('depositNoticeStatus').textContent='관리자에게 입금 확인을 요청하고 있어요…';
+            try{
+                const input={anchor:item.anchor,requestId:item.requestId,seconds:item.seconds,nanos:item.nanos,amount};
+                const result=APP_ENV.isDevelopment?{received:true,key:item.key,push:true}:await window.sendBookingDepositReport?.(input);
+                if(!result?.received||result.key!==item.key)throw Error('입금 확인 요청이 접수되지 않았어요. 다시 시도하거나 문자로 알려 주세요.');
+                if(!getMember(item.uid))return;
+                ownerReceipts(item.uid).add(item.key);
+                item.reported=true;
+                renderBanner(item.uid); // Remove just this reservation's reminder immediately.
+                if(active())$('depositNoticeStatus').textContent=result.push===false?
+                    '관리자 알림함에 요청을 남겼어요. 관리자 푸시가 꺼져 있어 필요하면 문자로도 알려 주세요.':reportText;
+                void window.refreshMemberDepositBanner(item.uid,true);
+            }catch(e){
+                if(active())$('depositNoticeStatus').textContent=e.message||'관리자에게 알리지 못했어요. 다시 시도해 주세요.';
+            }finally{
+                item.reporting=false;
+                if(active())renderPreview();
+            }
+        };
         $('depositOpenSms').onclick=()=>{
             if(!preview||!getMember(preview.uid)||$('depositOpenSms').disabled)return;
             const body=$('depositMessageBody').value;
             const sep=/iphone|ipad|ipod/i.test(navigator.userAgent)?'&':'?';
             const href='sms:'+preview.phone+sep+'body='+encodeURIComponent(body);
-            $('depositNoticeStatus').textContent='문자 앱에서 내용을 확인하고 직접 보내 주세요. 전송 여부는 앱에서 확인하지 않아요.';
+            $('depositNoticeStatus').textContent=itemSmsHelp(preview.reported);
             if(APP_ENV.isDevelopment)devEffect('deposit-sms-mock',href);
             else location.href=href;
         };
@@ -210,6 +271,7 @@
             previewEpoch++;preview=null;
             $('depositNotice').close();$('depositLinkStatus').close();
             bannerEpoch++;lastCheck=null;$('memberDepositBanner').hidden=true;
+            if(receiptUid!==user?.uid){receiptUid=user?.uid||null;receiptKeys=new Set();bannerGroups=new Map();}
             if(user&&currentUser?.uid===user.uid)window.onDepositProfileReady(user.uid);
             if(!user)fromLink();
         });
