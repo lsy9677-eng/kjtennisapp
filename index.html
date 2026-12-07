@@ -3757,7 +3757,7 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261207-citizen-manual"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
-<script src="./js/booking-push.js?v=20261207-first-open-push"></script>
+<script src="./js/booking-push.js?v=20261207-notice-setup-status"></script>
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-flow"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-flow"></script>
@@ -3928,7 +3928,7 @@ let scoreChart = null;
 <h2 class="modal-head" id="bookingPushWelcomeTitle">예약 알림을 받아보세요</h2>
 <p id="bookingPushWelcomeText">이 기기에서 가예약 접수, 예약 확정, 취소 안내를 받을 수 있어요.</p>
 <button class="btn-full bg-blue" type="button" id="bookingPushWelcomeOpen">이 기기 알림 허용</button>
-<form method="dialog"><button class="btn-full bg-gray" type="submit">나중에</button></form>
+<form method="dialog"><button class="btn-full bg-gray" type="submit" id="bookingPushWelcomeLater">나중에</button></form>
 </div></dialog>
 <dialog id="bookingPushDialog" aria-labelledby="bookingPushTitle" style="width:min(480px, calc(100% - 28px));max-height:calc(100dvh - 30px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">
 <div class="modal-win" style="width:100%;max-width:none;max-height:none;box-sizing:border-box;overflow:visible;">
@@ -3963,7 +3963,8 @@ let scoreChart = null;
 <label class="push-switch-row" for="bookingPushStaff"><span>관리자에게 앱 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushStaff" aria-describedby="bookingPushAdminHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
 <div class="inp-row"><label for="bookingPushStaffNote">관리자 안내 문구 (60자 이내)</label><textarea class="push-note" id="bookingPushStaffNote" rows="2" maxlength="60"></textarea></div>
 <p>자동 문자는 연결 전이라 꺼져 있어요. 기존 관리자 문자 보내기는 그대로 사용할 수 있습니다.</p>
-<button type="button" class="btn-full bg-blue" id="bookingPushAdminSave">앱 알림 설정 저장</button>
+<button type="button" class="btn-full bg-blue" id="bookingPushAdminSave">관리자 공통 설정 저장</button>
+<p id="bookingPushAdminSaveStatus" class="push-settings-help" role="status"></p>
 </section>
 <section aria-label="알림함">
 <h3>예약 알림함</h3>
