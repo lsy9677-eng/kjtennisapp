@@ -9,7 +9,7 @@ function storage(){
     const data=new Map();
     return {getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
 }
-async function harness({mobile=true}={}){
+async function harness({mobile=true,stored=null,adminView=false}={}){
     const win=new Map(), dom=new Map(), perm=new Map(), el=new Map(), requests=[], timers=new Set();
     const element=id=>{
         if(!el.has(id))el.set(id,{open:false,style:{},checked:false,value:'',
@@ -23,7 +23,7 @@ async function harness({mobile=true}={}){
     const interactions=[];
     const auth={currentUser:null,onAuthStateChanged(cb){onAuth=cb;}};
     const notification={permission:'denied',async requestPermission(){prompts++;interactions.push('permission');if(nextPermission)this.permission=nextPermission;return this.permission;}};
-    const ls=storage();const ms=()=>({getToken:async()=>{if(sdkError){const error=sdkError;sdkError=null;throw error;}return 'opaque-token';},onMessage(){},deleteToken:async()=>{}});
+    const ls=stored||storage();const ms=()=>({getToken:async()=>{if(sdkError){const error=sdkError;sdkError=null;throw error;}return 'opaque-token';},onMessage(){},deleteToken:async()=>{}});
     ms.isSupported=async()=>true;
     const document={getElementById:element,visibilityState:'visible',referrer:'',
         addEventListener:listen(dom),head:{append(){throw Error('SDK should be stubbed');}}};
@@ -36,7 +36,8 @@ async function harness({mobile=true}={}){
         localStorage:ls,sessionStorage:storage(),openModal(){},closeModal(){},
         fetch:async(_url,{body,headers})=>{
             const {data}=JSON.parse(body);interactions.push(data.action);requests.push({...data,who:headers.Authorization});
-            const responses={view:{ready:true,publicKey:'key',admin:false},inbox:{entries:[],total:0}};
+            const settings={member:false,admin:false,memberNote:'',adminNote:''};
+            const responses={view:{ready:true,publicKey:'key',admin:adminView,settings},inbox:{entries:[],total:0},config:{...settings,...data}};
             if(data.action==='register'&&failRegister-- >0)throw Error('temporary error');
             return {ok:true,json:async()=>({result:responses[data.action]??{registered:true}})};
         }};
@@ -62,7 +63,8 @@ test('blocked permission stays blocked but remembers a deliberate choice; return
     assert.equal(h.prompts,0);
     assert.equal(h.count('register'),0);
     assert.match(h.element('bookingPushDeviceHelp').textContent,/알림 차단 중/);
-    assert.equal(h.element('bookingPushTest').disabled,true);
+    assert.equal(h.element('bookingPushTest').disabled,false);
+    assert.match(h.element('bookingPushTest').textContent,/허용 방법/);
     assert.equal(h.ls.getItem(key+':opt-in:admin'),'1');
     h.notification.permission='granted';h.document.visibilityState='hidden';
     h.fire('change','permission');await settle();assert.equal(h.count('register'),0);
@@ -138,4 +140,46 @@ test('desktop administrator does not get the mobile onboarding popup',async()=>{
     h.notification.permission='default';h.auth('desk');await settle();
     assert.equal(h.element('bookingPushWelcome').open,false);
     assert.equal(h.prompts,0);
+});
+
+test('remembering an attempted connection suppresses repeating the welcome across launches but still reconnects',async()=>{
+    const first=await harness();
+    first.auth('admin');await settle();
+    assert.equal(first.element('bookingPushWelcome').open,true);
+    await first.element('bookingPushWelcomeOpen').onclick();
+    const second=await harness({stored:first.ls});
+    second.auth('admin');await settle();
+    assert.equal(second.element('bookingPushWelcome').open,false);
+    assert.equal(second.count('register'),0);
+    second.notification.permission='granted';second.fire('focus');await settle();
+    assert.equal(second.count('register'),1);
+});
+test('postponing the welcome survives a restart without registering or prompting',async()=>{
+    const h=await harness();
+    h.auth('person');await settle();h.element('bookingPushWelcomeLater').onclick();
+    const next=await harness({stored:h.ls});
+    next.auth('person');await settle();
+    assert.equal(next.element('bookingPushWelcome').open,false);
+    assert.equal(next.prompts,0);
+});
+test('test action explains a block and sends only after a connected device is confirmed',async()=>{
+    const h=await harness();h.auth('admin');await h.open();
+    await h.element('bookingPushTest').onclick();
+    assert.match(h.element('bookingPushStatus').textContent,/차단되어 테스트를 보낼 수 없어요/);
+    assert.equal(h.count('test'),0);
+    h.notification.permission='default';h.allowNextPrompt();
+    await h.element('bookingPushTest').onclick();
+    assert.ok(h.interactions.lastIndexOf('register')<h.interactions.lastIndexOf('test'));
+    assert.equal(h.count('register'),1);
+    assert.equal(h.count('test'),1);
+    assert.match(h.element('bookingPushStatus').textContent,/테스트 알림을 요청/);
+});
+test('common admin settings confirm beside save without claiming the device is connected',async()=>{
+    const h=await harness({adminView:true});h.auth('admin');await h.open();
+    h.element('bookingPushStaff').checked=true;
+    await h.element('bookingPushAdminSave').onclick();
+    assert.equal(h.requests.find(r=>r.action==='config').admin,true);
+    assert.match(h.element('bookingPushAdminSaveStatus').textContent,/공통 설정을 저장/);
+    assert.equal(h.count('register'),0);
+    assert.equal(h.element('bookingPushDevice').checked,false);
 });
