@@ -719,8 +719,6 @@ function resetRefundFormFeedback(){
     document.getElementById('refundFieldError').textContent='';
     form.querySelectorAll('[aria-invalid]').forEach(input=>input.removeAttribute('aria-invalid'));
 }
-document.getElementById('refundAccountForm')?.addEventListener('reset',resetRefundFormFeedback);
-document.getElementById('refundAccountForm')?.addEventListener('input',resetRefundFormFeedback);
 
 // ===== moveToCancelBoard =====
 function moveToCancelBoard() {

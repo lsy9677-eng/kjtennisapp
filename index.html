@@ -1070,7 +1070,7 @@
 </div>
 <p id="rfMsg" style="font-size:0.75rem; color:#c2410c; margin:5px 0 0; text-align:right;">-</p>
 </div>
-<form id="refundAccountForm" autocomplete="off" onsubmit="event.preventDefault();moveToCancelBoard()">
+<form id="refundAccountForm" autocomplete="off" oninput="resetRefundFormFeedback()" onreset="resetRefundFormFeedback()" onsubmit="event.preventDefault();moveToCancelBoard()">
 <fieldset class="refund-account-fields">
 <legend>환불받을 계좌</legend>
 <div class="inp-row"><label for="rfBankName">은행</label><input id="rfBankName" type="text" placeholder="예: 농협" maxlength="30" required/></div>
