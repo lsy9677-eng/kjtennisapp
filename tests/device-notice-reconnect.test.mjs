@@ -231,20 +231,21 @@ test('quiet hours and inbox save show their own confirmed toast without register
     assert.equal(h.count('register'),0);
 });
 
-test('bell stays before the account name and offers two focused views without marking history as read',async()=>{
+test('bell opens history directly and existing in-dialog settings remains reachable without marking history as read',async()=>{
     const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
     assert.match(html,/<details id="bookingHeaderNoticeMenu" hidden>[\s\S]*?id="bookingHeaderBell"[\s\S]*?id="bookingHeaderHistory"[\s\S]*?id="bookingHeaderSettings"[\s\S]*?<\/details>\s*<span id="welcomeMsg"/);
     const h=await harness({mobile:false});
     h.setUnread(3);h.auth('admin');await settle();
     assert.equal(h.element('bookingHeaderNoticeMenu').hidden,false);
     assert.equal(h.element('bookingHeaderUnread').textContent,'3');
-    h.element('bookingHeaderNoticeMenu').open=true;
-    await h.element('bookingHeaderHistory').onclick();
-    assert.equal(h.element('bookingHeaderNoticeMenu').open,false);
+    await h.element('bookingHeaderBell').onclick();
+    assert.equal(h.count('view'),0);
     assert.equal(h.element('bookingPushInboxPanel').hidden,false);
     assert.equal(h.element('bookingPushSettingsPanel').hidden,true);
     assert.equal(h.detailRequests,0);
-    await h.element('bookingHeaderSettings').onclick();
+    assert.equal(h.element('bookingPushDisplayMode').textContent,'알림 설정');
+    await h.element('bookingPushDisplayMode').onclick();
+    assert.equal(h.count('view'),1);
     assert.equal(h.element('bookingPushInboxPanel').hidden,true);
     assert.equal(h.element('bookingPushSettingsPanel').hidden,false);
     assert.equal(h.element('bookingHeaderUnread').textContent,'3');

@@ -617,28 +617,82 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         if($('bookingPushDialog')?.open)setButtons();
         return task.work;
     }
+    function mountNoticeDialogHeaders(){
+        if(typeof document.createElement!=='function')return;
+        const style=document.createElement('style');
+        style.textContent=`
+#bookingPushDialog .booking-notice-top,#bookingNoticeDetail .booking-notice-top{
+    position:sticky;top:0;z-index:3;display:grid;grid-template-columns:minmax(0,1fr) auto;
+    align-items:center;gap:6px 10px;padding:4px 0 9px;background:var(--court-panel,#fff);
+}
+#bookingPushDialog .booking-notice-top .modal-head,#bookingNoticeDetail .booking-notice-top .modal-head{
+    margin:0!important;text-align:left;
+}
+#bookingPushDialog .booking-notice-close,#bookingNoticeDetail .booking-notice-close{
+    display:grid;place-items:center;min-width:44px;min-height:44px;padding:0;
+    border:1px solid var(--court-line,#cbd5e1);border-radius:10px;
+    background:var(--court-panel,#fff);color:var(--court-ink,#172238);font-size:23px;line-height:1;cursor:pointer;
+}
+#bookingPushDialog #bookingPushDisplayMode{
+    grid-column:1/-1;justify-self:start;display:inline-flex;align-items:center;
+    min-height:42px;margin:0;padding:6px 13px;border:1px solid #1e40af;border-radius:10px;
+    background:#1d4ed8;color:white;font-size:14px;font-weight:750;cursor:pointer;
+}
+#bookingPushDialog #bookingPushDisplayMode:disabled{opacity:.65;cursor:wait}
+#bookingPushDialog #bookingPushDisplayMode:focus-visible,.booking-notice-close:focus-visible{
+    outline:2px solid var(--court-brand,#2563eb);outline-offset:2px;
+}
+body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;color:#102e61;border-color:#bfdbfe}
+`;
+        document.head.append(style);
+        for(const [id,titleId] of [['bookingPushDialog','bookingPushTitle'],['bookingNoticeDetail','bookingNoticeDetailTitle']]){
+            const dlg=$(id),title=$(titleId);
+            if(!dlg||!title)continue;
+            const header=document.createElement('div');
+            header.className='booking-notice-top';
+            const close=document.createElement('button');
+            close.type='button';
+            close.className='booking-notice-close';
+            close.textContent='×';
+            close.setAttribute('aria-label',id==='bookingPushDialog'?'알림 창 닫기':'알림 상세 닫기');
+            close.onclick=()=>dlg.close();
+            title.before(header);
+            header.append(title,close);
+            if(id==='bookingPushDialog')header.append($('bookingPushDisplayMode'));
+        }
+    }
+    function mountHeaderBell(){
+        const old=$('bookingHeaderNoticeMenu'),legacy=$('bookingHeaderBell');
+        if(!old||!legacy)return old;
+        let bell=legacy,wrapper=old;
+        if(old.tagName==='DETAILS'){
+            wrapper=document.createElement('div');
+            wrapper.id=old.id;
+            wrapper.hidden=old.hidden;
+            bell=document.createElement('button');
+            bell.type='button';
+            bell.id=legacy.id;
+            bell.setAttribute('aria-label',legacy.getAttribute('aria-label')||'예약 알림');
+            bell.setAttribute('aria-controls','bookingPushDialog');
+            bell.setAttribute('aria-haspopup','dialog');
+            bell.append(...legacy.childNodes);
+            wrapper.append(bell);
+            old.replaceWith(wrapper);
+        }
+        bell.onclick=event=>{
+            event?.preventDefault();
+            return openPushView(true);
+        };
+        return wrapper;
+    }
     window.addEventListener('DOMContentLoaded',()=>{
         const dialog=$('bookingPushDialog'); if(!dialog||!production())return;
         const welcome=$('bookingPushWelcome');
-        const menu=$('bookingHeaderNoticeMenu');
-        function selectPushView(history){
-            menu.open=false;
-            return openPushView(history);
-        }
-        $('bookingHeaderHistory').onclick=()=>selectPushView(true);
-        $('bookingHeaderSettings').onclick=()=>selectPushView(false);
+        mountNoticeDialogHeaders();
+        const menu=mountHeaderBell();
         $('bookingPushDisplayMode').onclick=()=>{
             if(!busy)return openPushView($('bookingPushInboxPanel').hidden);
         };
-        document.addEventListener?.('click',event=>{
-            if(menu.open&&!menu.contains?.(event.target))menu.open=false;
-        });
-        document.addEventListener?.('keydown',event=>{
-            if(event.key==='Escape'&&menu.open){
-                menu.open=false;
-                $('bookingHeaderBell').focus?.();
-            }
-        });
         dialog.addEventListener?.('close',clearSaveToast);
         $('bookingPushWelcomeOpen').onclick=async()=>{
             const uid=auth.currentUser?.uid;
@@ -877,7 +931,6 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
             }
             if(account!==user?.uid){
                 unreadSequence++;unreadTask=null;lastUnreadAt=0;openedInboxIds.clear();showUnread(0);
-                menu.open=false;
                 lastReconnect=null;logoutUid=null;blockedUid=null;
                 if(retryTimer)clearTimeout(retryTimer);retryTimer=null;
             }
@@ -895,7 +948,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
                 linkSequence++;
             }
             account=user?.uid??null;
-            menu.hidden=!user;
+            if(menu)menu.hidden=!user;
             if(user){void resumeDevice();void refreshUnread();}
             routeWhenSignedIn();
             if(user)void window.maybeOfferBookingPush(user.uid);
