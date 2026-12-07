@@ -705,14 +705,36 @@ function handleIndexError(err, list) {
     }
 }
 
+function formatRefundAccountFields(bank, number, holder) {
+    const tidy=value=>String(value||'').trim().replace(/\s+/g,' ');
+    const name=tidy(bank), acct=tidy(number), owner=tidy(holder);
+    if(!name)return {field:'rfBankName',message:'은행을 입력해 주세요.'};
+    const digits=acct.replace(/[ -]/g,'');
+    if(!/^[0-9]{6,24}$/.test(digits))return {field:'rfAccountNumber',message:'계좌번호를 확인해 주세요. 숫자만 입력해도 돼요.'};
+    if(!owner)return {field:'rfAccountHolder',message:'예금주를 입력해 주세요.'};
+    return {text:[name,digits,owner].join(' ')};
+}
+function resetRefundFormFeedback(){
+    const form=document.getElementById('refundAccountForm');
+    document.getElementById('refundFieldError').textContent='';
+    form.querySelectorAll('[aria-invalid]').forEach(input=>input.removeAttribute('aria-invalid'));
+}
+document.getElementById('refundAccountForm')?.addEventListener('reset',resetRefundFormFeedback);
+document.getElementById('refundAccountForm')?.addEventListener('input',resetRefundFormFeedback);
+
 // ===== moveToCancelBoard =====
 function moveToCancelBoard() {
-    // 1. 계좌 정보 입력 확인
-    const accountInfo = document.getElementById('rfAccount').value.trim();
-    if (!accountInfo) {
-        alert("환불받을 계좌 정보를 입력해주세요.");
+    resetRefundFormFeedback();
+    const read=id=>document.getElementById(id).value;
+    const account=formatRefundAccountFields(read('rfBankName'),read('rfAccountNumber'),read('rfAccountHolder'));
+    if(account.field){
+        document.getElementById('refundFieldError').textContent=account.message;
+        const field=document.getElementById(account.field);
+        field.setAttribute('aria-invalid','true');
+        field.focus();
         return;
     }
+    const accountInfo=account.text;
 
     // 2. 환불 불가 내역 경고 확인 (전역변수 tempCancelTargets 사용)
     const hasNoRefund = tempCancelTargets.some(t => t.refundRate === 0);
@@ -749,7 +771,7 @@ ${detailsTxt}
     // 5. 글쓰기 폼에 데이터 자동 입력
     // 카테고리 설정
     const catSelect = document.getElementById('pstCat');
-    if(catSelect) catSelect.value = "취소/환불";
+    if(catSelect){catSelect.value="취소/환불";catSelect.disabled=true;}
     toggleFileBox();
     
     // 제목 및 내용 설정
