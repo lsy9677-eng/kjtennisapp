@@ -114,7 +114,10 @@ export function approvalTarget(rows, notice, now){
            epoch(d.at)!==notice.bookingAt||!slotOk(d)||id!==['국제',d.date,d.court,d.time].join('_')||
            Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')<=now)continue;
         first??=d;
-        details.push({id,time:d.time,court:d.court,approvalIdentity:JSON.stringify([d.requestId,d.uid,epoch(d.at),d.name||'',d.phone||'',d.center,d.date,d.court,d.time])});
+        // Admin SDK floors to milliseconds; the browser approval guard retains fractional milliseconds.
+        const clientStamp=Number.isInteger(d.at?.seconds)&&Number.isInteger(d.at?.nanoseconds)
+            ? d.at.seconds*1000+d.at.nanoseconds/1000000 : epoch(d.at);
+        details.push({id,time:d.time,court:d.court,approvalIdentity:JSON.stringify([d.requestId,d.uid,clientStamp,d.name||'',d.phone||'',d.center,d.date,d.court,d.time])});
     }
     return first?{details,name:safeLine(first.name,40),phone:typeof first.phone==='string'?first.phone:'',date:first.date,center:'국제'}:null;
 }
