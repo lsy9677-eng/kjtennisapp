@@ -58,6 +58,9 @@ function drawGrid() {
     }
 
     tbl.innerHTML = h;
+    adminBatchGridScope = "";
+    syncAdminBatchScope();
+    updateAdminBatchButton();
     updateBookingContext();
 
     // [중요] 클릭 감지기를 여기서 중복 없이 한 번만 설정합니다.
@@ -583,39 +586,11 @@ function onCellClick(e) {
     const c = parseInt(el.dataset.c);
     const t = parseInt(el.dataset.t);
 
-    // [1] 관리자 일괄 취소 모드
-    if (typeof isBatchMode !== 'undefined' && isBatchMode) {
-        if (el.classList.contains('booked') || el.classList.contains('fixed') || el.classList.contains('pending')) {
-            const id = el.dataset.id;
-            const coll = el.dataset.coll;
-
-            // ▼▼▼ [핵심] 현재 보고 있는 날짜도 함께 저장 ▼▼▼
-            const currentDate = document.getElementById('hiddenDate').value;
-
-            // 이미 선택된 건지 확인 (ID와 날짜가 모두 같은지)
-            const exists = deleteQueue.some(item => item.id === id && item.date === currentDate);
-
-            if (exists) {
-                // 선택 해제
-                deleteQueue = deleteQueue.filter(item => !(item.id === id && item.date === currentDate));
-                el.classList.remove('delete-select');
-            } else {
-                // 선택 추가 (날짜 포함)
-                deleteQueue.push({ id: id, coll: coll, date: currentDate });
-                el.classList.add('delete-select');
-            }
-
-            const btn = document.getElementById('btnBatchExec');
-            if(btn) btn.style.display = deleteQueue.length > 0 ? 'block' : 'none';
-        }
+    if (isAdmin && isBatchMode) {
+        toggleAdminBatchCell(el);
         return;
     }
 
-    // ... (이하 기존 로직 동일) ...
-    // [2] 본인 예약 클릭, [3] 예약된 칸 방어, [4] 선택 해제, [5] 신규 선택 등...
-    // 기존 코드 그대로 두시면 됩니다.
-
-    // ▼▼▼ 아래는 기존 코드 유지용 (복사해서 덮어쓰실 때 참고하세요) ▼▼▼
     if(memberCancelableCell(el)||_reservationUiCellIsMine(el)) {
         openCancel(el); return;
     }
@@ -803,6 +778,7 @@ function paint(d, id, coll) {
     el.dataset.memberDate=d.date||'';
     el.dataset.memberCenter=d.center||'';
     el.dataset.memberStamp=memberGridSlotStamp(d);
+    el.dataset.adminBatchIdentity = isAdmin ? adminBatchReservationIdentity(d) : "";
     el.dataset.approvalIdentity = isAdmin && d.status === "PENDING" ? reservationApprovalIdentity(d) : "";
 
     let txt = d.name;

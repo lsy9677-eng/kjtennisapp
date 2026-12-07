@@ -723,8 +723,8 @@ body.dark-mode .blocked-orb {
         .delete-select .orb {
             border: 3px solid #ef4444;
             box-shadow: 0 0 0 2px #fff inset;
-            transform: scale(0.9);
-            filter: brightness(0.9);
+            outline: 2px solid #ef4444;
+            outline-offset: -1px;
         }
 
         /* [추가] 리스트 뷰 (전체 내역) 스타일 */

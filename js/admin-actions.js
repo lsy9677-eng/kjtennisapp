@@ -467,8 +467,8 @@ function openCancel(el) {
                   <div class="recurring-secondary-content">
                     <button class="cancel-member-secondary recurring-action-button" type="button" onclick="startAdminAdditionalBooking()">이 예약자로 추가 대관</button>
                     <button class="cancel-member-secondary recurring-action-button" type="button" onclick="handleCancelClick('DAY')">이 예약자의 이 날짜 전체 휴강</button>
-                    <button class="cancel-member-secondary recurring-action-button recurring-delete-button" type="button" onclick="handleCancelClick('ALL')">정기 대관 규칙 삭제</button>
-                    <small>규칙을 삭제하면 그 규칙에 속한 일정도 함께 없어져요.</small>
+                    <button class="cancel-member-secondary recurring-action-button recurring-delete-button" type="button" onclick="handleCancelClick('ALL')">정기 대관 전체 취소 (영구 삭제)</button>
+                    <small>선택한 시간만 휴강하는 게 아니라 반복 일정 자체를 삭제해요. 같은 반복 일정에 포함된 다른 요일도 함께 없어질 수 있어요.</small>
                   </div>
                 </details>
             `;
@@ -872,10 +872,10 @@ async function processAdminCancel(mode) {
             if(targetDocs.length === 0) return alert("해당 요일의 규칙을 찾지 못했습니다.");
 
             // 🔥 [안전장치]
-            const msg = `⚠️ [위험 - 영구 삭제]\n\n` +
+            const msg = `⚠️ [정기 대관 전체 취소 · 영구 삭제]\n\n` +
                         `예약자: ${searchName} (${searchPhone})\n` +
                         `대상 요일의 시간: ${timeListStr}\n\n` +
-                        `이 정기 예약 규칙(${targetDocs.length}건)을 완전히 삭제하시겠습니까?\n` +
+                        `이 정기 대관의 반복 일정(${targetDocs.length}개 규칙)을 영구 삭제할까요?\n` +
                         `(삭제한 규칙에 속한 다른 요일 일정도 없어질 수 있습니다.)`;
 
             if(!confirm(msg)) return;
@@ -1018,32 +1018,124 @@ async function processUserCancel(mode) {
     if (APP_ENV.isDevelopment) devEffect('sms-mock', `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`); else location.href = `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`;
 }
 
-    function toggleBatchMode() {
-        isBatchMode = document.getElementById('chkBatchDel').checked;
-        deleteQueue = []; 
-        const btnBatchExec = document.getElementById('btnBatchExec');
-        if (btnBatchExec) btnBatchExec.style.display = 'none';
-        
-        document.querySelectorAll('.delete-select').forEach(el => el.classList.remove('delete-select'));
-        // 안내 팝업 제거: 버튼 ON/OFF만 조용히 전환합니다.
+let adminBatchGridScope = "";
+let adminBatchSelectionScope = "";
+let adminBatchBusy = false;
+
+function adminBatchScope() {
+    return JSON.stringify([currentCenter, document.getElementById('hiddenDate')?.value || '']);
+}
+
+function adminBatchReservationIdentity(d) {
+    return JSON.stringify([reservationApprovalIdentity(d), d.status || '', d.ownerId || '',
+        d.startDate || '', d.endDate || '', d.weekDays || [], d.excludeHoliday === true]);
+}
+
+function adminBatchCellEntry(el) {
+    const {id, coll, c, t, adminBatchIdentity: identity} = el.dataset;
+    if (!id || !identity || !['reservations','recurring'].includes(coll) ||
+        !['booked','fixed','pending'].some(status => el.classList.contains(status))) return null;
+    return {id, coll, center: currentCenter, date: document.getElementById('hiddenDate').value,
+        court: Number(c), time: Number(t), identity};
+}
+
+function adminBatchEntryKey(entry) {
+    return JSON.stringify([entry.coll, entry.id, entry.center, entry.date, entry.court, entry.time, entry.identity]);
+}
+
+function syncAdminBatchScope() {
+    const scope = adminBatchScope();
+    if (isAdmin && adminBatchSelectionScope === scope) return;
+    adminBatchSelectionScope = scope;
+    deleteQueue = [];
+    document.querySelectorAll('.delete-select').forEach(el => el.classList.remove('delete-select'));
+    if (!isAdmin) {
+        isBatchMode = false;
+        const toggle = document.getElementById('chkBatchDel');
+        if (toggle) toggle.checked = false;
     }
+}
+
+function updateAdminBatchButton() {
+    const button = document.getElementById('btnBatchExec');
+    if (!button) return;
+    const count = isAdmin && isBatchMode ? deleteQueue.length : 0;
+    button.style.display = count ? 'inline-block' : 'none';
+    button.textContent = adminBatchBusy ? '처리 중' : count + '건 취소';
+    button.disabled = !count || adminBatchBusy || loadDBInFlight || adminBatchGridScope !== adminBatchScope();
+}
+
+function renderAdminBatchSelection() {
+    syncAdminBatchScope();
+    const keys = new Set(deleteQueue.map(adminBatchEntryKey));
+    const visible = new Set();
+    const active = isAdmin && isBatchMode && adminBatchGridScope === adminBatchScope();
+    document.querySelectorAll('.data-cell').forEach(el => {
+        const entry = active && adminBatchCellEntry(el);
+        const key = entry && adminBatchEntryKey(entry);
+        const checked = Boolean(key && keys.has(key));
+        el.classList.toggle('delete-select', checked);
+        if (checked) visible.add(key);
+    });
+    deleteQueue = deleteQueue.filter(entry => visible.has(adminBatchEntryKey(entry)));
+    updateAdminBatchButton();
+}
+
+function toggleBatchMode() {
+    const toggle = document.getElementById('chkBatchDel');
+    if (adminBatchBusy) { toggle.checked = isBatchMode; return; }
+    isBatchMode = isAdmin && toggle.checked;
+    deleteQueue = [];
+    renderAdminBatchSelection();
+}
+
+function toggleAdminBatchCell(el) {
+    if (!isAdmin || !isBatchMode || adminBatchBusy || adminBatchGridScope !== adminBatchScope()) return;
+    syncAdminBatchScope();
+    const entry = adminBatchCellEntry(el);
+    if (!entry) return;
+    const key = adminBatchEntryKey(entry);
+    const index = deleteQueue.findIndex(item => adminBatchEntryKey(item) === key);
+    if (index < 0) deleteQueue.push(entry);
+    else deleteQueue.splice(index, 1);
+    renderAdminBatchSelection();
+}
 
 async function doBatchDelete() {
-    if(deleteQueue.length === 0) return;
+    if (!isAdmin || !isBatchMode || adminBatchBusy || loadDBInFlight || adminBatchGridScope !== adminBatchScope()) return;
+    renderAdminBatchSelection();
+    if (!deleteQueue.length) return;
+    const entries = [...deleteQueue].sort((a,b) => a.court-b.court || a.time-b.time);
+    const details = entries.map(item => item.court + '코트 ' + item.time + '시' +
+        (item.coll === 'recurring' ? ' (정기 휴강)' : '')).join('\n');
+    if (!confirm(entries[0].date + ' · ' + entries[0].center + '\n' +
+        '선택한 ' + entries.length + '건을 취소할까요?\n\n' + details +
+        '\n\n정기 대관은 선택한 날짜·시간만 휴강하고, 일반 예약은 삭제합니다.')) return;
 
-    if(!confirm(`선택한 ${deleteQueue.length}건을 처리하시겠습니까?
-
-- 정기 대관: 해당 날짜만 휴강됨
-- 일반 예약: 영구 삭제됨`)) return;
-
-    const recurringQueue = deleteQueue.filter(item => item.coll === 'recurring');
-    const reservationIds = deleteQueue.filter(item => item.coll !== 'recurring').map(item => item.id);
+    const scope = adminBatchScope();
+    const uid = auth.currentUser?.uid;
+    const stillActive = () => isAdmin && uid && auth.currentUser?.uid === uid && adminBatchScope() === scope;
+    const recurringQueue = entries.filter(item => item.coll === 'recurring');
+    const reservationIds = entries.filter(item => item.coll === 'reservations').map(item => item.id);
+    adminBatchBusy = true;
+    updateAdminBatchButton();
 
     try {
+        const docs = await Promise.all(entries.map(item => db.collection(item.coll).doc(item.id).get({source:'server'})));
+        if (!stillActive()) throw Error('날짜나 구장이 바뀌었어요. 다시 선택해 주세요.');
+        if (docs.some((doc,i) => {
+            const item=entries[i], d=doc.data();
+            return !d || adminBatchReservationIdentity(d) !== item.identity ||
+                (item.coll === 'recurring' && !recurringRuleMatchesDate(d,item.date));
+        })) {
+            _invalidateRecurringCache(entries[0].center);
+            throw Error('선택한 예약이 바뀌었어요. 갱신된 화면에서 확인해 주세요.');
+        }
         if (recurringQueue.length) {
             if (typeof recoveryBackupCollectionIds === 'function') {
                 await recoveryBackupCollectionIds('recurring', recurringQueue.map(item => item.id), `달력 일괄처리 정기예약 ${recurringQueue.length}건 변경 전`, 'RECURRING_EXCEPTION');
             }
+            if (!stillActive()) throw Error('날짜나 구장이 바뀌었어요. 다시 선택해 주세요.');
             const batch = db.batch();
             recurringQueue.forEach(item => {
                 const ref = db.collection(item.coll).doc(item.id);
@@ -1055,19 +1147,25 @@ async function doBatchDelete() {
         }
 
         if (reservationIds.length) {
+            if (!stillActive()) throw Error('날짜나 구장이 바뀌었어요. 처리된 항목을 다시 확인해 주세요.');
             window.__RECOVERY_LABEL__ = `달력 일괄삭제 일반예약 ${reservationIds.length}건 실행 전`;
             try { await deleteReservationsWithLocksByIds(reservationIds); } finally { window.__RECOVERY_LABEL__ = ''; }
         }
 
         alert('처리가 완료되었습니다.');
-        deleteQueue = [];
-        document.getElementById('btnBatchExec').style.display = 'none';
-        document.getElementById('chkBatchDel').checked = false;
+        const toggle = document.getElementById('chkBatchDel');
+        toggle.checked = false;
         isBatchMode = false;
-        _invalidateReservationsCache(currentCenter); // 일괄삭제 → 캐시 무효화
-        scheduleLoadDB(0);
+        deleteQueue = [];
+        renderAdminBatchSelection();
     } catch(e) {
         alert('오류 발생: ' + e.message);
+    } finally {
+        adminBatchBusy = false;
+        _invalidateReservationsCache(entries[0].center, entries[0].date);
+        if (recurringQueue.length) _invalidateRecurringCache(entries[0].center);
+        scheduleLoadDB(0);
+        updateAdminBatchButton();
     }
 }
 

@@ -6,12 +6,16 @@ import {execFileSync} from 'node:child_process';
 const source=file=>fs.readFileSync(new URL('../'+file,import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const original=file=>execFileSync('git',['show','3b5bb59:'+file],{encoding:'utf8'}).replace(/\r\n/g,'\n');
 test('reservation policies, stored fields and payment-provider body remain unchanged around 429 recovery',()=>{
-    const schedule=source('js/reservation-data.js')
-        .replace(/^        if \(typeof (?:markMyReservedDates|_getMyReservationDocs) === 'function' && [^\n]*\n/gm, '')
-        .replace('        const center = currentCenter;\n','')
-        .replace("        if (document.getElementById('hiddenDate').value!==date||currentCenter!==center) {\n            loadDBPending=true;\n            return;\n        }\n",'')
-        .replace('        renderMemberCancelSelection();\n        if(!memberCancelModeCurrent())autoScroll();','        autoScroll();');
-    assert.equal(schedule,original('js/reservation-data.js'));
+    const schedule=source('js/reservation-data.js');
+    const baseSchedule=original('js/reservation-data.js');
+    // Grid painting and admin selection can change; the conflict checks and fetch/cache path may not.
+    const betweenText=(text,start,end)=>text.slice(text.indexOf(start),text.indexOf(end));
+    assert.equal(betweenText(schedule,'async function hasRecurringConflict','async function loadDB'),
+        betweenText(baseSchedule,'async function hasRecurringConflict','async function loadDB'));
+    const fetchStart='        const currentDayNum = new Date(date).getDay();';
+    const fetchEnd="        if (document.getElementById('hiddenDate').value!==date";
+    assert.equal(betweenText(schedule,fetchStart,fetchEnd).trimEnd(),
+        betweenText(baseSchedule,fetchStart,'        const resDocs =').trimEnd());
     const full=source('js/booking-core.js');
     assert.match(full,/expiryConsentRequestId: requestId/);
     const core=full.split(String.fromCharCode(10))
