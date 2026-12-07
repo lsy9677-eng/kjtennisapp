@@ -8,6 +8,8 @@
 var loadDBInFlight = false;
 var loadDBPending = false;
 var loadDBTimer = null;
+var loadDBTask = null;
+var courtCacheRevision = 0;
 
 // ── Firestore 읽기 절약을 위한 캐시 ──
 // recurring(고정예약): 센터별로 메모리에 보관, 30분 TTL
@@ -21,11 +23,13 @@ var _myReservedDatesCache = {};
 var MY_RESERVED_DATES_TTL = 15 * 60 * 1000; // 내 예약 dot 반복 읽기 절감
 
 function _invalidateRecurringCache(center) {
+        courtCacheRevision++;
         if (center) delete _recurringCache[center];
         else Object.keys(_recurringCache).forEach(k => delete _recurringCache[k]);
     }
 
 function _invalidateReservationsCache(center, date) {
+        courtCacheRevision++;
         const prefix = (center || currentCenter) + '_';
         if (date) delete _reservationsCache[prefix + date];
         else Object.keys(_reservationsCache).filter(k => k.startsWith(prefix)).forEach(k => delete _reservationsCache[k]);
@@ -40,38 +44,47 @@ function _invalidateMyReservedDatesCache(center, phone, monthStart) {
     }
 
 function scheduleLoadDB(delay = 0) {
-        if (loadDBTimer) clearTimeout(loadDBTimer);
-        loadDBTimer = setTimeout(() => loadDB(), delay);
+    if (loadDBInFlight) {
+        loadDBPending = true;
+        return;
     }
+    if (loadDBTimer !== null) clearTimeout(loadDBTimer);
+    loadDBTimer = setTimeout(() => {
+        loadDBTimer = null;
+        void loadDB();
+    }, delay);
+}
 
-function manualRefreshReservations() {
-        const btn = document.getElementById('btnRefreshReservations');
-        const oldText = btn ? btn.innerText : '';
+// Committed changes invalidate the affected scope. Only the visible date is re-read.
+function refreshAfterCourtMutation(center, date, {recurring = false, phone} = {}) {
+    if (recurring) _invalidateRecurringCache(center);
+    else _invalidateReservationsCache(center, date);
+    if (phone) _invalidateMyReservedDatesCache(center, phone);
+    const visibleDate = document.getElementById('hiddenDate')?.value;
+    if ((!center || center === currentCenter) && (recurring || !date || date === visibleDate)) scheduleLoadDB(0);
+}
+
+async function manualRefreshReservations() {
+    const btn = document.getElementById('btnRefreshReservations');
+    if (btn?.disabled) return;
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '갱신 중';
+    }
+    try {
+        const date = document.getElementById('hiddenDate')?.value;
+        _invalidateReservationsCache(currentCenter, date);
+        _invalidateRecurringCache(currentCenter);
+        if (currentUser?.phone) _invalidateMyReservedDatesCache(currentCenter, currentUser.phone);
+        await loadDB();
+        drawCalendar();
+    } finally {
         if (btn) {
-            btn.disabled = true;
-            btn.innerText = '갱신중';
-        }
-        try {
-            const date = document.getElementById('hiddenDate') ? document.getElementById('hiddenDate').value : '';
-            _invalidateReservationsCache(currentCenter, date);
-            if (currentUser && currentUser.phone) _invalidateMyReservedDatesCache(currentCenter, currentUser.phone);
-            return loadDB().then(() => {
-                try { refreshTodayMyReservationCard(true); } catch (_) {}
-                try { drawCalendar(); } catch (_) {}
-            }).finally(() => {
-                if (btn) {
-                    btn.disabled = false;
-                    btn.innerText = oldText || '새로고침';
-                }
-            });
-        } catch (e) {
-            if (btn) {
-                btn.disabled = false;
-                btn.innerText = oldText || '새로고침';
-            }
-            alert('새로고침 실패: ' + (e && e.message ? e.message : e));
+            btn.disabled = false;
+            btn.textContent = '새로고침';
         }
     }
+}
 
 async function hasRecurringConflict(center, date, court, time) {
         const dayNum = new Date(date).getDay();
@@ -133,16 +146,34 @@ async function addRecurringOccupiedSlotsToMap(center, dateStr, occupiedMap) {
 
 async function loadDB() {
     syncAdminBatchScope();
+    if (loadDBTimer !== null) {
+        clearTimeout(loadDBTimer);
+        loadDBTimer = null;
+    }
     if (loadDBInFlight) {
-        updateAdminBatchButton();
         loadDBPending = true;
-        return;
+        updateAdminBatchButton();
+        return loadDBTask;
     }
     loadDBInFlight = true;
+    loadDBTask = (async () => {
+        do {
+            loadDBPending = false;
+            await loadCourtGridOnce();
+        } while (loadDBPending);
+    })().finally(() => {
+        loadDBInFlight = false;
+        loadDBTask = null;
+        updateAdminBatchButton();
+    });
+    return loadDBTask;
+}
 
+async function loadCourtGridOnce() {
     try {
         const date = document.getElementById('hiddenDate').value;
         const center = currentCenter;
+        const revision = courtCacheRevision;
         updateAdminBatchButton();
         // Keep visible checks during same-day refresh, but never show old slots for a new date.
         const keepBatchMarks = isAdmin && isBatchMode && adminBatchGridScope === adminBatchScope();
@@ -179,6 +210,11 @@ async function loadDB() {
             recNeedsFetch ? db.collection("recurring").where("center","==",currentCenter).get() : Promise.resolve(null)
         ]);
 
+        if (revision !== courtCacheRevision) {
+            // A write or manual refresh completed while the previous fetch was in flight.
+            loadDBPending = true;
+            return;
+        }
         if (resSnap) {
             const docs = []; resSnap.forEach(d => docs.push({ id: d.id, data: d.data() }));
             _reservationsCache[resCacheKey] = { docs, ts: Date.now() };
@@ -222,12 +258,5 @@ async function loadDB() {
         refreshTodayMyReservationCard(todayReservationRows);
     } catch (err) {
         console.error('예약 데이터 로딩 실패:', err);
-    } finally {
-        loadDBInFlight = false;
-        updateAdminBatchButton();
-        if (loadDBPending) {
-            loadDBPending = false;
-            scheduleLoadDB(120);
-        }
     }
 }

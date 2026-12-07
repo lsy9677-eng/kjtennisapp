@@ -67,9 +67,9 @@ async function doBulkReserve() {
     }
     totalBatches.push(currentBatch.commit());
     await Promise.all(totalBatches);
+    refreshAfterCourtMutation(currentCenter);
     alert(`단체 대관 ${count}건 완료!`);
     closeModal('modalSet');
-    scheduleLoadDB(0);
 }
 
 function reservationApprovalIdentity(d) {
@@ -82,7 +82,7 @@ function reservationApprovalIdentity(d) {
 let pendingGroupIdentities = new Map();
 async function approveUnchangedPending(entries) {
     if (!isAdmin || !entries.length || entries.length > 400) throw new Error('승인 대상이 올바르지 않습니다.');
-    return db.runTransaction(async t => {
+    const items = await db.runTransaction(async t => {
         const docs = await Promise.all(entries.map(e => t.get(db.collection('reservations').doc(e.id))));
         const items = docs.map((doc,i) => {
             const d = doc.data();
@@ -95,6 +95,8 @@ async function approveUnchangedPending(entries) {
             ...(items[i].expiryConsentRequestId ? { approvalRequestId:items[i].requestId } : {})}));
         return items;
     });
+    for (const d of items) refreshAfterCourtMutation(d.center,d.date);
+    return items;
 }
 
 function openGroupApprove(jsonStr) {
@@ -210,7 +212,6 @@ async function doRangeDelete() {
     try { deletedCount = await deleteReservationsWithLocksByIds(ids); } finally { window.__RECOVERY_LABEL__ = ''; }
     alert(`${deletedCount}건 삭제 완료!`);
     closeModal('modalSet');
-    scheduleLoadDB(0);
 }
 
 async function doBlock(isRecur) {
@@ -330,9 +331,7 @@ async function doBlock(isRecur) {
         window.__adminAdditionalBookingPreset = null;
         alert(isRecur ? "정기 예약(월 계약)이 설정되었습니다." : "예약 완료"); 
         closeModal('modalBook'); 
-        _invalidateReservationsCache(currentCenter); // 예약 완료 → 캐시 무효화
-        if(isRecur) _invalidateRecurringCache(currentCenter); // 정기예약 추가 → recurring 캐시 무효화
-        scheduleLoadDB(0); 
+        refreshAfterCourtMutation(currentCenter,date,{recurring:isRecur});
     }).catch(err => alert("오류: " + err.message))
     .finally(() => {
         if (btn) {
@@ -641,9 +640,8 @@ async function loadAdminApprovalPopup(target){
             button.textContent=count&&pending?'선택한 '+count+'건 승인':'선택 승인';
         };
         const finish=(msg)=>{
-            if(typeof _invalidateReservationsCache==='function')_invalidateReservationsCache(center);
+            refreshAfterCourtMutation(center,target.date);
             if(live()){hideEdit();closeModal('modalCancel');alert(msg);}
-            scheduleLoadDB(0);
         };
         list.onchange=()=>{hideEdit();refresh();};
         button.onclick=()=>{
@@ -654,7 +652,6 @@ async function loadAdminApprovalPopup(target){
             return run(async()=>{
                 const items=await approveUnchangedPending(choices);
                 if(live()){alert('선택한 '+items.length+'건을 승인했어요.');finishApprove(items);}
-                else scheduleLoadDB(0);
             });
         };
         cancel.onclick=()=>{
@@ -720,7 +717,7 @@ async function processAdminCancel(mode) {
         if(!docSnap.exists) {
             alert("이미 삭제된 예약입니다.");
             closeModal('modalCancel');
-            scheduleLoadDB(0);
+            refreshAfterCourtMutation(currentCenter,target.date,{recurring:target.coll==='recurring'});
             return;
         }
         
@@ -890,9 +887,8 @@ async function processAdminCancel(mode) {
         }
 
         closeModal('modalCancel');
-        _invalidateReservationsCache(currentCenter); // 취소/삭제 → 캐시 무효화
-        _invalidateMyReservedDatesCache(currentCenter, searchPhone);
-        scheduleLoadDB(0); 
+        if(target.coll==='recurring')refreshAfterCourtMutation(searchCenter,target.date,{recurring:true});
+        _invalidateMyReservedDatesCache(searchCenter, searchPhone);
         drawCalendar();
 
     } catch(err) {
@@ -1117,6 +1113,7 @@ async function doBatchDelete() {
     const stillActive = () => isAdmin && uid && auth.currentUser?.uid === uid && adminBatchScope() === scope;
     const recurringQueue = entries.filter(item => item.coll === 'recurring');
     const reservationIds = entries.filter(item => item.coll === 'reservations').map(item => item.id);
+    let recurringChanged = false;
     adminBatchBusy = true;
     updateAdminBatchButton();
 
@@ -1128,7 +1125,8 @@ async function doBatchDelete() {
             return !d || adminBatchReservationIdentity(d) !== item.identity ||
                 (item.coll === 'recurring' && !recurringRuleMatchesDate(d,item.date));
         })) {
-            _invalidateRecurringCache(entries[0].center);
+            refreshAfterCourtMutation(entries[0].center,entries[0].date);
+            if(recurringQueue.length)refreshAfterCourtMutation(entries[0].center,entries[0].date,{recurring:true});
             throw Error('선택한 예약이 바뀌었어요. 갱신된 화면에서 확인해 주세요.');
         }
         if (recurringQueue.length) {
@@ -1144,6 +1142,7 @@ async function doBatchDelete() {
                 });
             });
             await batch.commit();
+            recurringChanged = true;
         }
 
         if (reservationIds.length) {
@@ -1161,10 +1160,8 @@ async function doBatchDelete() {
     } catch(e) {
         alert('오류 발생: ' + e.message);
     } finally {
+        if(recurringChanged)refreshAfterCourtMutation(entries[0].center,entries[0].date,{recurring:true});
         adminBatchBusy = false;
-        _invalidateReservationsCache(entries[0].center, entries[0].date);
-        if (recurringQueue.length) _invalidateRecurringCache(entries[0].center);
-        scheduleLoadDB(0);
         updateAdminBatchButton();
     }
 }
@@ -1230,7 +1227,7 @@ async function deleteGroupBooking(ids, collectionName) {
         });
 
         await batch.commit();
-        _invalidateRecurringCache(currentCenter); // 정기예약 삭제 → recurring 캐시 무효화
+        refreshAfterCourtMutation(currentCenter,null,{recurring:true});
         alert("삭제되었습니다.");
         
         // 화면 새로고침
@@ -1238,7 +1235,6 @@ async function deleteGroupBooking(ids, collectionName) {
         else if(document.getElementById('btnListFix')?.classList.contains('bg-blue')) loadAllRes('recurring');
         else loadAllRes('general');
         
-        if(document.getElementById('view-res')?.classList.contains('active')) loadDB();
         
         return;
     }
@@ -1257,7 +1253,6 @@ async function deleteGroupBooking(ids, collectionName) {
         else if(document.getElementById('btnListFix')?.classList.contains('bg-blue')) loadAllRes('recurring');
         else loadAllRes('general');
         
-        if(document.getElementById('view-res')?.classList.contains('active')) loadDB();
 
     }).catch(err => alert('삭제 실패: ' + err.message))
       .finally(() => { window.__RECOVERY_LABEL__ = ''; });
@@ -1369,6 +1364,7 @@ function openPendingCancellationNotice(target) {
                     if(slotLocksEnabled)tx.delete(db.collection('slot_locks').doc(buildSlotLockId(d.center,d.date,d.court,d.time)));
                 }
             });
+            for(const entry of entries)refreshAfterCourtMutation('국제',entry.date);
             if(backup&&typeof confirmBookingCancellationNotice==='function')void confirmBookingCancellationNotice(backup);
             closeModal('modalGroupDetail');
             goTab('list');
@@ -1396,6 +1392,7 @@ async function doPartialGroupDelete() {
             const batch = db.batch();
             checked.forEach(el => batch.delete(db.collection(collectionName).doc(el.value)));
             await batch.commit();
+            refreshAfterCourtMutation(currentCenter,null,{recurring:true});
         } else {
             const idsToDelete = Array.from(checked).map(el => el.value);
             window.__RECOVERY_LABEL__ = `일반예약 부분삭제 ${idsToDelete.length}건 실행 전`;
@@ -1442,7 +1439,6 @@ async function doApprove(mode) {
 
 function finishApprove(items) {
     closeModal('modalCancel');
-    scheduleLoadDB(0);
     
     if(confirm("회원에게 '입금 확인 및 예약 확정' 안내 문자를 보내시겠습니까?")) {
         const target = window.cancelTarget;
