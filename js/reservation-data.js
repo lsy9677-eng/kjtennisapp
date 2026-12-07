@@ -186,6 +186,7 @@ async function loadCourtGridOnce() {
             selected = [];
             document.getElementById('selCnt').innerText = "0";
             document.getElementById('btnMainBook').disabled = true;
+            if (typeof updateSelectionSummary === 'function') updateSelectionSummary();
 
             const selZero = new Date(date); selZero.setHours(0,0,0,0);
             const todayZero = new Date(); todayZero.setHours(0,0,0,0);

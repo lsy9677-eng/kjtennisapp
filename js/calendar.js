@@ -348,21 +348,91 @@ function applyWeatherToCalendar(data) {
     }
 }
 
-function toggleCalendar() {
+// Keep a separate selected-day label; the month heading follows calendar scrolling.
+function syncCalendarFoldControl() {
     const wrap = document.getElementById('calendarWrap');
     const btn = document.getElementById('btnCalendarFold');
+    if (!wrap || !btn) return;
+    const folded = wrap.classList.contains('folded');
+    btn.textContent = folded ? '▼ 달력 펼치기' : '▲ 달력 접기';
+    btn.setAttribute('aria-controls', 'calBody');
+    btn.setAttribute('aria-expanded', String(!folded));
+    btn.title = folded ? '달력 펼치기' : '달력 접기';
+    const head = wrap.querySelector('.cal-head');
+    if (!head) return;
+    let label = document.getElementById('calendarFoldSelectedDate');
+    if (!label) {
+        label = document.createElement('time');
+        label.id = 'calendarFoldSelectedDate';
+        label.setAttribute('aria-live', 'polite');
+        head.prepend(label);
+    }
+    const value = document.getElementById('hiddenDate')?.value;
+    if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        const date = new Date(value + 'T12:00:00');
+        const weekday = ['일','월','화','수','목','금','토'][date.getDay()];
+        const text = '선택일 ' + value.replace(/-/g, '.') + ' (' + weekday + ')';
+        if (label.textContent !== text) label.textContent = text;
+        label.dateTime = value;
+    } else {
+        label.textContent = '';
+        label.removeAttribute('datetime');
+    }
+    label.hidden = !folded || !label.textContent;
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('DOMContentLoaded', () => {
+    const style = document.createElement('style');
+    style.textContent = `
+body #view-res { --booking-fold-height: 48px; }
+body.admin-mode #view-res { --booking-fold-height: 74px; }
+body #view-res #calendarWrap #btnCalendarFold {
+    display:inline-flex!important; align-items:center; justify-content:center;
+    box-sizing:border-box; height:36px!important; min-height:36px!important;
+    padding:0 10px!important; margin:0!important;
+    border:1px solid #123ca0!important; border-radius:9px!important;
+    color:#fff!important; background:#1947af!important;
+    font-size:13px!important; line-height:1!important; font-weight:850!important;
+    box-shadow:none!important; text-shadow:none!important;
+}
+body.dark-mode #view-res #calendarWrap #btnCalendarFold { background:#224b9c!important; border-color:#82a8ff!important; }
+body #view-res #calendarWrap #btnCalendarFold:focus-visible { outline:2px solid var(--court-brand,#1d4ed8); outline-offset:2px; }
+body #view-res #calendarWrap.calendar-wrap.folded { padding:4px 8px!important; }
+body #view-res #calendarWrap.calendar-wrap.folded .cal-head {
+    display:flex!important; flex-wrap:wrap; align-items:center; justify-content:space-between;
+    gap:2px 6px!important; height:auto!important; margin:0!important; width:100%;
+}
+body #view-res #calendarWrap.folded .cal-head > :is(.cal-nav,#calTitle),
+body #view-res #calendarWrap.folded .calendar-header-tools > .weather-toggle-wrap { display:none!important; }
+body #view-res #calendarWrap.folded .calendar-header-tools { display:contents!important; }
+body #view-res #calendarFoldSelectedDate {
+    font-size:12px; font-weight:800; white-space:nowrap; color:var(--court-ink,#17243c);
+}
+body #view-res #calendarFoldSelectedDate[hidden] { display:none!important; }
+body.admin-mode #view-res #calendarWrap.folded .calendar-header-tools > #inlineBatchControls {
+    width:100%; justify-content:flex-end; height:24px; margin-left:0;
+}
+@media(max-width:1099px) {
+    body #view-res.content-area.active:has(#calendarWrap.folded) {
+        grid-template-rows:20px var(--booking-fold-height) auto var(--court-guide-row,18px) minmax(0,1fr) auto!important;
+    }
+}
+`;
+    document.head.append(style);
+    syncCalendarFoldControl();
+});
+
+function toggleCalendar() {
+    const wrap = document.getElementById('calendarWrap');
     const grid = document.getElementById('gridArea');
     if (!wrap) return;
 
     const folded = wrap.classList.toggle('folded');
 
     if (folded) {
-        // 기존 CSS에 min-height:258px 같은 !important 보정이 남아 있어도
-        // 접었을 때는 달력 영역을 실제로 34px만 차지하게 강제한다.
-        wrap.style.setProperty('height', '34px', 'important');
-        wrap.style.setProperty('min-height', '34px', 'important');
-        wrap.style.setProperty('max-height', '34px', 'important');
-        wrap.style.setProperty('flex', '0 0 34px', 'important');
+        // Reserve one row for the selected day and expand control, plus the admin toolbar.
+        const height = 'var(--booking-fold-height, 48px)';
+        ['height','min-height','max-height','flex-basis'].forEach(p => wrap.style.setProperty(p, height, 'important'));
         wrap.style.setProperty('overflow', 'hidden', 'important');
         if (grid) {
             grid.style.setProperty('flex', '1 1 auto', 'important');
@@ -371,7 +441,7 @@ function toggleCalendar() {
         }
     } else {
         // 펼칠 때는 인라인 강제를 제거해서 기존 연속 달력 스크롤 설정으로 복귀
-        ['height','min-height','max-height','flex','overflow'].forEach(p => wrap.style.removeProperty(p));
+        ['height','min-height','max-height','flex-basis','overflow'].forEach(p => wrap.style.removeProperty(p));
         if (grid) {
             grid.style.removeProperty('flex');
             grid.style.removeProperty('min-height');
@@ -379,7 +449,7 @@ function toggleCalendar() {
         }
     }
 
-    if (btn) btn.innerText = folded ? '달력펼치기' : '달력접기';
+    syncCalendarFoldControl();
 
     setTimeout(() => {
         try {
@@ -456,6 +526,7 @@ function pickDate(s) {
     const hidden = document.getElementById('hiddenDate');
     if(hidden.value!==s)stopMemberCancelSelection();
     hidden.value = s;
+    syncCalendarFoldControl();
     updateBookingContext();
 
     const parts = getDatePartsFromStr(s);
