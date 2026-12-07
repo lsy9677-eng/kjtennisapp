@@ -54,7 +54,7 @@ test('off, card, and other venues have no expiry deadline', () => {
         assert.equal(c.bookingResultExpiryMinutes({...booking,...change}),null);
     }
 });
-test('bank transfer confirmation retains the old popup verbatim when off and adds the same approval window when on', async () => {
+test('bank transfer confirms a provisional request and only displays the window when enabled', async () => {
     const c = setup();
     Object.assign(c,{
         isAdmin:false,currentUser:{uid:'synthetic-member'},currentPayMethod:'TRANSFER',
@@ -69,7 +69,7 @@ test('bank transfer confirmation retains the old popup verbatim when off and add
     c.confirm = msg => {popups.push(msg); return false;};
     c.loadTransferExpiryTerms = async () => null;
     await c.executeBookingPayment();
-    const original='📅 2026-12-09\n3코트 18시, 19시\n\n💰 14,000원\n\n테스트은행 000-TEST로 입금하시겠습니까?';
+    const original='📅 2026-12-09\n3코트 18시, 19시\n\n💰 14,000원\n\n테스트은행 000-TEST\n가예약을 신청하시겠습니까?';
     assert.equal(popups[0],original);
     c.loadTransferExpiryTerms = async () => terms;
     await c.executeBookingPayment();

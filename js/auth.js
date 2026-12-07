@@ -402,6 +402,7 @@ function initAuthStateListener() {
 
                 updateAdminUI();
                 showAutomationPolicyLoginNoticeOnce();
+                window.onDepositProfileReady?.(user.uid);
                 window.maybeOfferBookingPush?.(user.uid);
                 try {
                     if (_authRefreshTimer) clearTimeout(_authRefreshTimer);

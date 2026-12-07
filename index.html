@@ -225,6 +225,10 @@
 <div class="tab" onclick="goTab('board')">게시판</div>
 </div>
 <div class="content-area active" id="view-res">
+<section class="settings-section" id="memberDepositBanner" aria-label="입금 안내" hidden style="margin:10px 12px">
+<strong>입금하셨나요?</strong><p style="margin:5px 0 8px">이체를 마쳤다면 관리자에게 문자로 알려주세요.</p>
+<button type="button" class="account-secondary" id="memberDepositBannerOpen">입금 완료 문자 보내기</button>
+</section>
 <div aria-hidden="true" class="admin-toolbar admin-toolbar-legacy-hidden" id="adminToolbar"></div>
 <section class="reservation-intro" id="reservationIntro">
 <div><p class="booking-eyebrow">GIMHAE TENNIS</p><h2 id="bookingCenterName">장유 국제테니스장</h2><p id="bookingDateLabel" aria-live="polite"></p></div>
@@ -973,6 +977,7 @@
 <span class="modal-close" onclick="closeModal('modalGroupDetail')">×</span>
 <div class="modal-head">단체 대관 상세 / 부분 취소</div>
 <p style="font-size:0.85rem; color:#64748b; margin-bottom:10px;">취소할 항목을 선택하고 삭제 버튼을 누르세요.</p>
+<p id="depositApproverHint" hidden style="font-weight:600;color:#92400e">회원이 보낸 입금 안내입니다. 은행 입금 내역을 확인한 후 승인하세요.</p>
 <div id="groupDetailList" style="max-height: 300px; overflow-y: auto; margin-bottom: 15px; border:1px solid #eee; border-radius:8px; padding:10px;"></div>
 <button class="btn-full bg-red" id="btnGroupAction" onclick="doPartialGroupDelete()">선택한 항목 삭제하기</button>
 </div>
@@ -1134,11 +1139,11 @@
 <script src="./js/utils.js?v=20260619-step20"></script>
 <script src="./js/policy-settings.js?v=20260716-policy-v1"></script>
 <script src="./js/reservation-data.js?v=20261207-court-refresh"></script>
-<script src="./js/auth.js?v=20261207-member-push-onboarding"></script>
+<script src="./js/auth.js?v=20261207-deposit-flow"></script>
 <script src="./js/calendar.js?v=20261207-member-cancel"></script>
 <script src="./js/reservation-ui.js?expiry-guard=1&v=20261207-batch-selection"></script>
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
-<script src="./js/booking-core.js?v=20261207-court-refresh"></script>
+<script src="./js/booking-core.js?v=20261207-deposit-flow"></script>
 <script src="./js/recovery-center.js?v=20260813-recovery-v1"></script>
 <script src="./js/admin-actions.js?expiry-guard=1&v=20261207-court-refresh"></script>
 
@@ -1846,7 +1851,7 @@ window.addEventListener('load', () => {
 });
 
 /* ========== 축하 애니메이션 ========== */
-function showSuccessAnimation(expiryMinutes = null) {
+function showSuccessAnimation(expiryMinutes = null, stagedTransfer = false) {
     document.getElementById('bookingResultDialog')?.remove();
     const pending = !isAdmin;
     const transfer = currentPayMethod === 'TRANSFER';
@@ -1862,7 +1867,7 @@ function showSuccessAnimation(expiryMinutes = null) {
     const title = document.createElement('h2');title.id = 'bookingResultTitle';
     title.textContent = pending ? '예약 신청을 접수했어요' : '예약이 완료되었어요';
     const description = document.createElement('p');
-    description.textContent = pending ? (transfer ? '입금 확인 후 예약이 최종 확정됩니다.' : '관리자 확인 후 예약이 최종 확정됩니다.') : '내 예약에서 이용 일정을 확인할 수 있습니다.';
+    description.textContent = pending ? (transfer ? (stagedTransfer?'계좌이체 후 내 예약에서 입금 완료 문자를 보내 주세요. 관리자가 확인하면 예약이 확정됩니다.':'입금 확인 후 예약이 최종 확정됩니다.') : '관리자 확인 후 예약이 최종 확정됩니다.') : '내 예약에서 이용 일정을 확인할 수 있습니다.';
     const summary = document.getElementById('modalInfo').cloneNode(true);summary.removeAttribute('id');summary.className = 'booking-result-summary';
     const amount = document.createElement('div');amount.className = 'booking-result-amount';
     amount.textContent = '이용 금액 ' + document.getElementById('txtPrice').innerText + '원';
@@ -1882,6 +1887,14 @@ function showSuccessAnimation(expiryMinutes = null) {
         const bank = document.createElement('p');bank.className = 'booking-result-bank';
         bank.textContent = '입금 계좌 · ' + document.getElementById('dispBank').textContent + ' ' + document.getElementById('dispAcc').textContent;
         panel.append(bank);
+        const number = document.getElementById('dispAcc').textContent.trim();
+        if (stagedTransfer && number) {
+            const copy = document.createElement('button');copy.type='button';copy.className='booking-result-secondary';
+            copy.textContent='계좌번호 복사';
+            const feedback=document.createElement('p');feedback.setAttribute('role','status');
+            copy.onclick=()=>window.copyBookingReceiptAccount(number,feedback);
+            panel.append(copy,feedback);
+        }
     }
     const close = () => overlay.remove();
     const next = document.createElement('button');next.type = 'button';next.className = 'booking-result-primary';next.textContent = '내 예약 확인';next.onclick = () => { close(); openMyResList(); };
@@ -1890,7 +1903,9 @@ function showSuccessAnimation(expiryMinutes = null) {
     overlay.addEventListener('keydown',event => {
         if (event.key === 'Escape') close();
         if (event.key === 'Tab') {
-            event.preventDefault();(document.activeElement === next ? back : next).focus();
+            const buttons=[...panel.querySelectorAll('button')];
+            const pos=buttons.indexOf(document.activeElement);
+            event.preventDefault();buttons[(pos+(event.shiftKey?-1:1)+buttons.length)%buttons.length].focus();
         }
     });
 }
@@ -3302,6 +3317,7 @@ async function cancelFromList(id, coll) {
 }
 /* step13-booking-core-extracted: setPayMethod/copyAcc moved to ./js/booking-core.js */
     function openModal(id) {
+        if(id==='modalGroupDetail')document.getElementById('depositApproverHint').hidden=true;
         if(id==='modalCancel'){
             const modal=document.getElementById(id);
             modal.classList.toggle('admin-checklist-active',Boolean(isAdmin&&window.cancelTarget?.checklistActive));
@@ -3747,7 +3763,8 @@ let scoreChart = null;
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
 <script src="./js/booking-push.js?v=20261207-member-push-onboarding"></script>
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
-<script src="./js/my-reservations.js?v=20261207-cancel-notice"></script>
+<script src="./js/my-reservations.js?v=20261207-deposit-flow"></script>
+<script src="./js/deposit-notice.js?v=20261207-deposit-flow"></script>
 <script src="./js/board.js?v=20261207-refund-details"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
@@ -3891,6 +3908,25 @@ let scoreChart = null;
 </section><button type="button" id="btnUserSettingsLogout" class="account-secondary" onclick="doLogout()">로그아웃</button><button type="button" class="account-secondary" onclick="closeModal('modalUserSettings')">닫기</button>
 </div></div>
 <!-- ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲ -->
+<dialog id="depositNotice" aria-labelledby="depositNoticeTitle" style="width:min(460px,calc(100% - 28px));max-height:calc(100dvh - 28px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">
+<div class="modal-win" style="width:100%;max-width:none;box-sizing:border-box;">
+<h2 class="modal-head" id="depositNoticeTitle">입금 완료 문자 보내기</h2>
+<p>실제로 계좌이체를 완료한 뒤 보내 주세요. 관리자가 입금을 확인하면 예약이 확정돼요.</p>
+<p id="depositNoticeDetails" class="booking-result-summary"></p>
+<p id="depositNoticeDeadline" hidden></p>
+<div class="inp-row"><label for="depositAmount">실제 이체한 금액 (원)</label><input id="depositAmount" type="number" min="1" max="100000000" step="1" inputmode="numeric"></div>
+<div class="inp-row"><label for="depositMessageBody">문자 미리보기</label><textarea id="depositMessageBody" rows="7" readonly></textarea></div>
+<p id="depositNoticeStatus" role="status"></p>
+<button id="depositOpenSms" class="btn-full bg-blue" type="button" disabled>문자 앱 열기</button>
+<button id="depositCopyText" class="btn-full bg-gray" type="button" disabled>본문 복사</button>
+<form method="dialog"><button type="submit" class="btn-full bg-gray">닫기</button></form>
+</div></dialog>
+<dialog id="depositLinkStatus" aria-labelledby="depositLinkStatusTitle" style="width:min(420px,calc(100% - 28px));padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">
+<div class="modal-win" style="width:100%;box-sizing:border-box;">
+<h2 class="modal-head" id="depositLinkStatusTitle">입금 완료 문자 · 예약 확인</h2>
+<p id="depositLinkStatusText" role="status"></p>
+<form method="dialog"><button type="submit" class="btn-full bg-gray">닫기</button></form>
+</div></dialog>
 <dialog id="bookingPushWelcome" aria-labelledby="bookingPushWelcomeTitle" style="width:min(420px,calc(100% - 30px));max-height:calc(100dvh - 30px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">
 <div class="modal-win" style="width:100%;max-width:none;box-sizing:border-box;">
 <h2 class="modal-head" id="bookingPushWelcomeTitle">예약 알림을 받아보세요</h2>

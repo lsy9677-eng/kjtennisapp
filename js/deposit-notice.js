@@ -1,0 +1,220 @@
+/* A member can report a transfer, but only the existing admin approval changes the booking. */
+(function(){
+    'use strict';
+    const $=id=>document.getElementById(id);
+    const requestOK=v=>typeof v==='string'&&/^req_[A-Za-z0-9_-]{5,120}$/.test(v);
+    const slotId=(date,court,time)=>['국제',date,court,time].join('_');
+    const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00+09:00'));
+    const startOf=d=>Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00');
+    const amountOK=v=>Number.isSafeInteger(v)&&v>0&&v<=100000000;
+    const epoch=at=>at?.toMillis?.()??0;
+    const kst=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    const semanticallySame=(d,seed)=>d.uid===seed.uid&&d.date===seed.date&&epoch(d.at)===epoch(seed.at)&&d.requestId===seed.requestId;
+    const isLive=(id,d,now=Date.now())=>d?.status==='PENDING'&&d.center==='국제'&&d.paymentUid==='TRANSFER'&&d.actorRole==='USER'&&
+        d.source==='WEB_APP_V10'&&requestOK(d.requestId)&&typeof d.uid==='string'&&d.uid.length>0&&validDate(d.date)&&
+        Number.isInteger(d.court)&&d.court>=1&&d.court<=8&&Number.isInteger(d.time)&&d.time>=0&&d.time<=23&&
+        id===slotId(d.date,d.court,d.time)&&epoch(d.at)>0&&startOf(d)>now;
+    const activeUser=()=>auth.currentUser?.uid;
+    const getMember=uid=>uid&&uid===activeUser()&&currentUser?.uid===uid&&!isAdmin;
+    const noticeKey='kj-pending-deposit-admin-link-v1';
+    let adminLink=null, linkBusy=false, previewEpoch=0, bannerEpoch=0, lastCheck=null, preview=null;
+    async function fingerprint(d){
+        const original=JSON.stringify(['kj-deposit',d.requestId,d.uid,epoch(d.at),d.date,d.court,d.time]);
+        const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(original));
+        return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
+    }
+    function parseLink(value){
+        const m=/^(\d{4}-\d{2}-\d{2})\.([1-8])\.([0-9]|1[0-9]|2[0-3])\.([a-f0-9]{32})$/.exec(value||'');
+        return m&&validDate(m[1])?{date:m[1],court:Number(m[2]),time:Number(m[3]),tag:m[4]}:null;
+    }
+    const encodeLink=async d=>location.origin+'/#deposit='+[d.date,d.court,d.time,await fingerprint(d)].join('.');
+    function captureLink(){
+        if(!location.hash.startsWith('#deposit='))return;
+        const raw=location.hash.slice(9);
+        adminLink=parseLink(raw);
+        try{
+            if(adminLink)sessionStorage.setItem(noticeKey,raw);
+            else sessionStorage.removeItem(noticeKey);
+            const url=new URL(location.href);url.hash='';history.replaceState(history.state,'',url);
+        }catch(_){}
+    }
+    function renderAdminStatus(text){
+        const el=$('depositLinkStatus');
+        $('depositLinkStatusText').textContent=text;
+        if(!el.open)el.showModal();
+    }
+    const cleanName=v=>typeof v==='string'?v.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,40):'';
+    async function fetchGroup(seed){
+        const docs=await db.collection('reservations').where('requestId','==',seed.requestId).limit(25).get({source:'server'});
+        if(docs.size>24)throw Error('예약을 정확히 확인할 수 없어요. 예약현황에서 확인해 주세요.');
+        return docs.docs.map(doc=>({id:doc.id,d:doc.data()}))
+            .filter(({id,d})=>isLive(id,d)&&semanticallySame(d,seed))
+            .sort((a,b)=>a.d.court-b.d.court||a.d.time-b.d.time);
+    }
+    async function openAdminLink(uid){
+        if(!adminLink||linkBusy||uid!==activeUser()||currentUser?.uid!==uid)return;
+        linkBusy=true;
+        const link=adminLink;
+        const still=()=>activeUser()===uid&&currentUser?.uid===uid&&adminLink===link;
+        try{
+            const actor=(await db.collection('users').doc(uid).get({source:'server'})).data();
+            if(!still())return;
+            adminLink=null;
+            try{sessionStorage.removeItem(noticeKey);}catch(_){}
+            if(actor?.isAdmin!==true||!isAdmin){renderAdminStatus('관리자 계정에서만 이 예약 승인 링크를 열 수 있어요.');return;}
+            renderAdminStatus('해당 가예약을 확인하고 있어요…');
+            const anchor=slotId(link.date,link.court,link.time);
+            const seed=(await db.collection('reservations').doc(anchor).get({source:'server'})).data();
+            const current=()=>activeUser()===uid&&isAdmin&&$('depositLinkStatus').open;
+            if(!current())return;
+            if(!seed||seed.date!==link.date||seed.court!==link.court||seed.time!==link.time||!requestOK(seed.requestId)||await fingerprint(seed)!==link.tag){
+                if(current())renderAdminStatus('원래 가예약을 찾을 수 없어요. 같은 시간에 다시 들어온 다른 예약은 열지 않습니다.');
+                return;
+            }
+            const found=await fetchGroup(seed);
+            if(!current())return;
+            if(!found.length){renderAdminStatus('현재 승인할 수 있는 가예약이 없어요. 이미 확정·취소되었거나 이용 시간이 지났을 수 있습니다.');return;}
+            $('depositLinkStatus').close();
+            for(const id of ['modalLogin','modalSet','modalUserSettings'])if($(id)?.style.display==='flex')closeModal(id);
+            goTab('list');
+            openGroupApprove(encodeURIComponent(JSON.stringify({
+                name:cleanName(seed.name),phone:typeof seed.phone==='string'?seed.phone:'',date:seed.date,center:'국제',
+                details:found.map(({id,d})=>({id,court:d.court,time:d.time,approvalIdentity:reservationApprovalIdentity(d)})),
+            })));
+            const hint=$('depositApproverHint');
+            if(hint)hint.hidden=false;
+        }catch(_){
+            if(activeUser()===uid)renderAdminStatus('예약을 불러오지 못했어요. 문자 링크를 다시 열거나 예약현황에서 확인해 주세요.');
+        }finally{
+            linkBusy=false;
+            if(adminLink&&adminLink!==link&&activeUser()&&currentUser?.uid===activeUser())void openAdminLink(activeUser());
+        }
+    }
+    async function copy(text){
+        try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);return true;}}catch(_){}
+        const el=document.createElement('textarea');
+        el.value=text;el.style.position='fixed';el.style.opacity='0';
+        (document.querySelector('dialog[open]')||document.body).append(el);
+        el.select();
+        try{return document.execCommand('copy');}catch(_){return false;}finally{el.remove();}
+    }
+    window.copyBookingReceiptAccount=async (number,output)=>{
+        if(!number)return;
+        output.textContent=await copy(number)?'계좌번호를 복사했어요.':'계좌번호를 길게 눌러 복사해 주세요.';
+    };
+    function formatBody(item,amount){
+        return ['[장유국제테니스장 입금 완료 알림]','예약자: '+item.name,'예약일: '+item.date,
+            '예약: '+item.schedule,'입금액(회원 신고): '+amount.toLocaleString('ko-KR')+'원',
+            '입금 내역 확인 후 승인해 주세요.','해당 예약 열기: '+item.link].join('\n');
+    }
+    function renderPreview(){
+        const v=Number($('depositAmount').value);
+        const ready=preview&&preview.uid===activeUser()&&amountOK(v);
+        const text=ready?formatBody(preview,v):'';
+        $('depositMessageBody').value=text;
+        $('depositCopyText').disabled=!ready;
+        $('depositOpenSms').disabled=!ready||!preview?.phone;
+    }
+    window.isMemberDepositSlot=(id,d)=>getMember(d?.uid)&&isLive(id,d);
+    window.openMemberDepositNotice=async id=>{
+        const uid=activeUser();
+        if(!getMember(uid)||typeof id!=='string'||!/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(id))return;
+        const seq=++previewEpoch;
+        const dialog=$('depositNotice');
+        preview=null;
+        $('depositAmount').value='';$('depositMessageBody').value='';
+        $('depositNoticeDetails').textContent='';
+        $('depositNoticeDeadline').hidden=true;
+        $('depositNoticeStatus').textContent='본인의 가예약을 확인하고 있어요…';
+        renderPreview();
+        if(!dialog.open)dialog.showModal();
+        const still=()=>seq===previewEpoch&&getMember(uid)&&dialog.open;
+        try{
+            const seed=(await db.collection('reservations').doc(id).get({source:'server'})).data();
+            if(!still())return;
+            if(!isLive(id,seed)||seed.uid!==uid)throw Error('이 가예약은 이미 처리되었거나 이용 시간이 지났어요. 내 예약을 다시 확인해 주세요.');
+            const found=await fetchGroup(seed);
+            if(!still())return;
+            if(!found.some(row=>row.id===id))throw Error('가예약 상태가 바뀌었어요. 내 예약에서 다시 확인해 주세요.');
+            const schedule=formatCourtTimeSummary(found.map(({d})=>({court:d.court,time:d.time})));
+            const link=await encodeLink(seed);
+            if(typeof loadConfig==='function')await loadConfig().catch(()=>{});
+            if(!still())return;
+            const phone=String(admPh||'').replace(/[^0-9]/g,'');
+            const validPhone=/^0[0-9]{8,10}$/.test(phone)&&!/^0100+$/.test(phone);
+            const original=found.length===seed.requestSlotCount&&amountOK(seed.transferQuoteWon)&&found.every(({d})=>d.transferQuoteWon===seed.transferQuoteWon);
+            preview={uid,name:cleanName(seed.name)||'예약 회원',date:seed.date,schedule,link,phone:validPhone?phone:''};
+            $('depositNoticeDetails').textContent=seed.date+' · '+schedule;
+            $('depositAmount').value=original?String(seed.transferQuoteWon):'';
+            if(seed.expiryConsentRequestId===seed.requestId&&Number.isInteger(seed.expiryMinutes)&&seed.expiryMinutes>=15&&seed.expiryMinutes<=10080){
+                const deadline=$('depositNoticeDeadline');
+                deadline.textContent='가예약 때 안내된 승인 기한: '+kst.format(epoch(seed.at)+seed.expiryMinutes*60000)+'. 문자만 보내면 자동취소가 중단되지는 않아요.';
+                deadline.hidden=false;
+            }
+            $('depositNoticeStatus').textContent=!validPhone?'관리자 문자 번호가 아직 설정되지 않았어요. 본문은 복사할 수 있습니다.':
+                original?'실제 이체한 금액을 확인해 주세요.':'실제로 이체한 금액을 입력해 주세요.';
+            renderPreview();
+        }catch(e){if(still())$('depositNoticeStatus').textContent=e.message||'예약을 확인하지 못했어요.';}
+    };
+    window.refreshMemberDepositBanner=async function(uid=activeUser(),force=false){
+        const banner=$('memberDepositBanner');
+        if(!banner)return;
+        if(!getMember(uid)){banner.hidden=true;return;}
+        if(!force&&lastCheck?.uid===uid&&Date.now()-lastCheck.at<8000)return;
+        lastCheck={uid,at:Date.now()};
+        const seq=++bannerEpoch;
+        try{
+            const snap=await db.collection('reservations').where('uid','==',uid).where('status','==','PENDING')
+                .where('paymentUid','==','TRANSFER').limit(40).get({source:'server'});
+            if(seq!==bannerEpoch||!getMember(uid))return;
+            const groups=new Map();
+            snap.docs.forEach(doc=>{
+                const d=doc.data();
+                if(isLive(doc.id,d)&&d.uid===uid&&!groups.has(d.requestId))groups.set(d.requestId,doc.id);
+            });
+            const button=$('memberDepositBannerOpen');
+            button.onclick=groups.size===1?()=>window.openMemberDepositNotice(groups.values().next().value):()=>openMyResList();
+            button.textContent=groups.size===1?'입금 완료 문자 보내기':'내 예약에서 선택';
+            banner.hidden=!groups.size;
+        }catch(_){if(seq===bannerEpoch)banner.hidden=true;}
+    };
+    window.onDepositProfileReady=uid=>{
+        if(adminLink)void openAdminLink(uid);
+        else void window.refreshMemberDepositBanner(uid);
+    };
+    window.addEventListener('DOMContentLoaded',()=>{
+        if(!$('depositNotice')||APP_ENV.mode==='blocked')return;
+        try{adminLink=parseLink(sessionStorage.getItem(noticeKey));}catch(_){}
+        captureLink();
+        $('depositAmount').addEventListener('input',renderPreview);
+        $('depositCopyText').onclick=async()=>{
+            const copied=await copy($('depositMessageBody').value);
+            if($('depositNotice').open)$('depositNoticeStatus').textContent=copied?'문자 본문을 복사했어요.':'본문을 길게 눌러 복사해 주세요.';
+        };
+        $('depositOpenSms').onclick=()=>{
+            if(!preview||!getMember(preview.uid)||$('depositOpenSms').disabled)return;
+            const body=$('depositMessageBody').value;
+            const sep=/iphone|ipad|ipod/i.test(navigator.userAgent)?'&':'?';
+            const href='sms:'+preview.phone+sep+'body='+encodeURIComponent(body);
+            $('depositNoticeStatus').textContent='문자 앱에서 내용을 확인하고 직접 보내 주세요. 전송 여부는 앱에서 확인하지 않아요.';
+            if(APP_ENV.isDevelopment)devEffect('deposit-sms-mock',href);
+            else location.href=href;
+        };
+        function fromLink(){
+            const uid=activeUser();
+            if(!adminLink)return;
+            if(!uid){openModal('modalLogin');return;}
+            if(currentUser?.uid===uid)void openAdminLink(uid);
+        }
+        auth.onAuthStateChanged(user=>{
+            previewEpoch++;preview=null;
+            $('depositNotice').close();$('depositLinkStatus').close();
+            bannerEpoch++;lastCheck=null;$('memberDepositBanner').hidden=true;
+            if(user&&currentUser?.uid===user.uid)window.onDepositProfileReady(user.uid);
+            if(!user)fromLink();
+        });
+        window.addEventListener('hashchange',()=>{captureLink();fromLink();});
+        window.addEventListener('pageshow',()=>{if(document.visibilityState==='visible')void window.refreshMemberDepositBanner();});
+        document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void window.refreshMemberDepositBanner();});
+    });
+}());
