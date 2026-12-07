@@ -39,6 +39,7 @@
     let linkSequence=0,inboxSequence=0,inboxPage=1,inboxPages=1;
     let unreadSequence=0,unreadTask=null,lastUnreadAt=0,pushViewSequence=0;
     let account=null, view=null, busy=false, sdkPromise, foreground=false, offeredUid=null;
+    const openedInboxIds=new Set();
     let reconnect=null, lastReconnect=null, logoutUid=null, retryTimer=null, blockedUid=null;
     const defaultNotes=Object.freeze({
         member:'예약 상세의 계좌와 금액을 확인해 입금해 주세요. 관리자 승인 후 예약이 확정됩니다.',
@@ -180,7 +181,42 @@
         }catch(_){} // No silent reset of an existing badge during a transient network failure.
         finally{if(unreadTask===task)unreadTask=null;}
     }
+    function ensureInboxReadStyles(){
+        if($('bookingInboxReadStyles'))return;
+        const style=document.createElement('style');
+        style.id='bookingInboxReadStyles';
+        style.textContent=`
+#bookingPushInbox .booking-inbox-item{border:2px solid #cbd5e1}
+#bookingPushInbox .booking-inbox-item[data-read-state="unread"]{border-color:#1d4ed8}
+#bookingPushInbox .booking-inbox-select input{flex:none}
+.booking-inbox-title{min-width:0;overflow-wrap:anywhere;font-weight:500}
+.booking-inbox-message{white-space:pre-line}
+.booking-inbox-item[data-read-state="unread"] :is(.booking-inbox-title,.booking-inbox-message){font-weight:750}
+.booking-inbox-state{margin-inline-start:auto;font-size:.75rem;font-weight:650;color:#475569;white-space:nowrap}
+.booking-inbox-item[data-read-state="unread"] .booking-inbox-state{color:#1e40af;font-weight:750}
+body.dark-mode #bookingPushInbox .booking-inbox-item{border-color:#64748b!important}
+body.dark-mode #bookingPushInbox .booking-inbox-item[data-read-state="unread"]{border-color:#93c5fd!important}
+body.dark-mode .booking-inbox-state{color:#cbd5e1}
+body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-state{color:#bfdbfe}`;
+        document.head.append(style);
+    }
+    const inboxReadLabels=Object.freeze({unread:'안 읽음',read:'읽음',legacy:'이전 알림'});
+    // Match the server's original read-tracking rollout. Older rows had no read status.
+    const inboxReadTrackingSince=Date.parse('2026-12-07T07:22:00Z');
+    function setInboxReadStyle(item,marker,state){
+        item.dataset.readState=state;
+        marker.textContent=inboxReadLabels[state];
+    }
+    function markInboxItemRead(id){
+        if(openedInboxIds.size>=100)openedInboxIds.delete(openedInboxIds.values().next().value);
+        openedInboxIds.add(id);
+        // Called only for an authenticated, confirmed server read; id has already been validated.
+        const item=$('bookingPushInbox').querySelector('[data-notice-id="'+id+'"]');
+        const marker=item?.querySelector('.booking-inbox-state');
+        if(marker&&item.dataset.readState==='unread')setInboxReadStyle(item,marker,'read');
+    }
     async function loadInbox(page=inboxPage){
+        ensureInboxReadStyles();
         const user=auth.currentUser?.uid, seq=++inboxSequence;
         const unreadSeq=++unreadSequence;
         const list=$('bookingPushInbox');
@@ -205,30 +241,32 @@
             if(!entries.length){list.textContent='저장된 예약 알림이 없어요.';return;}
             entries.forEach(n=>{
                 const item=document.createElement('article');
-                item.className='settings-section';
-                const h=document.createElement('strong');h.textContent=n.title;
+                item.className='settings-section booking-inbox-item';
+                if(noticeIdOk(n.id))item.dataset.noticeId=n.id;
+                const h=document.createElement('span');h.className='booking-inbox-title';h.textContent=n.title;
                 const label=document.createElement('label'), check=document.createElement('input');
                 label.className='booking-inbox-select';
                 check.type='checkbox';check.value=n.id;
                 check.setAttribute('aria-label',n.title+' 알림 삭제 선택');
                 check.onchange=()=>$('bookingInboxDelete').disabled=!list.querySelector('input:checked');
                 label.append(check,h);
-                if(n.unread){
-                    const marker=document.createElement('span');
-                    marker.className='booking-inbox-unread';marker.textContent='미확인';
-                    label.append(marker);
-                }
+                const marker=document.createElement('span');marker.className='booking-inbox-state';
+                const state=Number.isFinite(n.bookingAt)&&n.bookingAt>=inboxReadTrackingSince
+                    ? n.unread===true&&!openedInboxIds.has(n.id)?'unread':'read'
+                    : 'legacy';
+                setInboxReadStyle(item,marker,state);
+                label.append(marker);
                 item.append(label);
                 const stamp=document.createElement('small');
                 if(Number.isFinite(n.bookingAt))stamp.textContent=new Date(n.bookingAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'});
                 if(stamp.textContent)item.append(stamp);
-                const p=document.createElement('p');p.textContent=n.body;p.style.whiteSpace='pre-line';
+                const p=document.createElement('p');p.className='booking-inbox-message';p.textContent=n.body;
                 item.append(p);
                 if(n.bank){const bank=document.createElement('p');bank.textContent='입금 계좌: '+n.bank;item.append(bank);}
                 if(n.role==='admin'&&message[n.delivery]){
                     const report=document.createElement('small');report.textContent=message[n.delivery];item.append(report);
                 }
-                if(n.kind&&noticeIdOk(n.id)){
+                if(noticeIdOk(n.id)){
                     const button=document.createElement('button');
                     button.type='button';button.className='account-secondary';
                     button.textContent=n.kind==='refund_requested'&&n.role==='admin'?'취소 요청 글 열기':
@@ -325,8 +363,11 @@
         showNoticeDetail('예약 알림','알림을 불러오는 중…');
         try{
             const notice=await call('detail',{id,markRead:true});
+            if(auth.currentUser?.uid===uid){
+                markInboxItemRead(id);
+                void refreshUnread(true);
+            }
             if(!stillCurrent())return;
-            void refreshUnread(true);
             const staff=notice.role==='admin';
             const received=staff&&notice.kind==='received';
             const deposit=staff&&notice.kind==='deposit_reported';
@@ -835,7 +876,7 @@
                 offeredUid=null;
             }
             if(account!==user?.uid){
-                unreadSequence++;unreadTask=null;lastUnreadAt=0;showUnread(0);
+                unreadSequence++;unreadTask=null;lastUnreadAt=0;openedInboxIds.clear();showUnread(0);
                 menu.open=false;
                 lastReconnect=null;logoutUid=null;blockedUid=null;
                 if(retryTimer)clearTimeout(retryTimer);retryTimer=null;
