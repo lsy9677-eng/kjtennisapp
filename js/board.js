@@ -6,12 +6,41 @@
 
 
 let privateRefundDraftId=null;
+let privateRefundSmsDraft=null;
+
+function refundRequestSms(postId, name, slots=[]) {
+    if(!/^[A-Za-z0-9]{20}$/.test(postId||''))throw Error('비공개 요청글 주소를 만들지 못했어요.');
+    const link='https://tenniskj-app.pages.dev/#refund-post='+postId;
+    const booker=String(name||'').replace(/[\s\u0000-\u001f\u007f]+/g,' ').trim().slice(0,40)||'회원';
+    const rows=[];
+    for(const {date,court,time} of slots){
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isInteger(court)||court<1||court>8||
+            !Number.isInteger(time)||time<0||time>23)continue;
+        rows.push({date,court,time});
+    }
+    rows.sort((a,b)=>a.date.localeCompare(b.date)||a.court-b.court||a.time-b.time);
+    const ranges=[];
+    for(const row of rows){
+        const prev=ranges.at(-1);
+        if(prev&&prev.date===row.date&&prev.court===row.court&&row.time<=prev.end)prev.end=Math.max(prev.end,row.time+1);
+        else ranges.push({...row,end:row.time+1});
+    }
+    const hm=h=>String(h).padStart(2,'0')+':00';
+    const maxLines=10;
+    return ['[장유국제테니스장 예약 취소 요청]','예약자: '+booker,
+        ...(ranges.length?ranges.slice(0,maxLines).map(r=>r.date+' '+r.court+'코트 '+hm(r.time)+'~'+hm(r.end)):
+            ['취소 요청이 등록됐어요. 자세한 내용은 아래 글에서 확인해 주세요.']),
+        ...(ranges.length>maxLines?['외 '+(ranges.length-maxLines)+'개 시간대 (전체 내역은 아래 글)']:[]),
+        '', '비공개 요청글에서 환불계좌 확인 (로그인 필요)', link].join('\n');
+}
+
 
 // ===== openWrite =====
 function openWrite() {
     // [추가] 새 글 작성 모드로 초기화
     editTargetId = null;
     privateRefundDraftId=null;
+    privateRefundSmsDraft=null;
     document.getElementById('pstCat').disabled=false;
     document.querySelector('#modalWrite .modal-head').innerText = "글쓰기";
     document.querySelector('#modalWrite .btn-full').innerText = "등록";
@@ -69,19 +98,32 @@ async function savePost() {
         if(privateRefundEdit||privateRefundNew){
             const international=currentCenter==='국제';
             if(!editTargetId&&!privateRefundDraftId)privateRefundDraftId=db.collection('posts').doc().id;
-            const result=await bookingRefundPost('saveRefundPost',{postId:editTargetId||privateRefundDraftId,
+            const postId=editTargetId||privateRefundDraftId;
+            const uid=auth.currentUser?.uid;
+            const name=currentUser?.uid===uid?currentUser?.name:'회원';
+            const draft=privateRefundSmsDraft;
+            const slots=uid&&draft&&draft.uid===uid&&content.includes(draft.detailsSection)?draft.slots:[];
+            const result=await bookingRefundPost('saveRefundPost',{postId,
                 edit:privateRefundEdit,title,content,international});
-            if(privateRefundNew&&international){
-                if(confirm((result.queued?'취소 요청을 등록하고 관리자 앱 알림을 요청했습니다.':'취소 요청은 게시판에 등록했습니다.')+'\n관리자에게 문자도 보낼까요?')){
+            if(privateRefundNew&&international&&uid&&auth.currentUser?.uid===uid){
+                if(confirm((result.queued?'취소 요청을 등록하고 관리자 앱 알림을 요청했습니다.':'취소 요청은 게시판에 등록했습니다.')+'\n관리자에게 문자도 보낼까요? 계좌번호는 문자에 포함되지 않아요.')){
                     try{
-                        const adminPhone=await getAdminPhoneNumber();
-                        const msg='[예약 취소 요청] 회원이 앱 게시판에 취소 요청을 등록했습니다. 취소/환불 게시판을 확인해 주세요.';
-                        const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
-                        location.href='sms:'+adminPhone+(isIOS?'&':'?')+'body='+encodeURIComponent(msg);
+                        const adminPhone=String(await getAdminPhoneNumber()).replace(/[ -]/g,'');
+                        if(auth.currentUser?.uid!==uid)return;
+                        if(!/^01[016789][0-9]{7,8}$/.test(adminPhone)||adminPhone==='01000000000'){
+                            alert('게시글은 등록됐지만 관리자 문자 번호가 설정되지 않았어요.');
+                        }else{
+                            const msg=refundRequestSms(postId,name,slots);
+                            const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
+                            const uri='sms:'+adminPhone+(isIOS?'&':'?')+'body='+encodeURIComponent(msg);
+                            if(APP_ENV.isDevelopment)devEffect('sms-mock',uri);
+                            else location.href=uri;
+                        }
                     }catch(_){alert('게시글은 등록됐지만 문자 앱을 열지 못했어요.');}
                 }
             }else alert(privateRefundEdit?'수정되었습니다.':'등록되었습니다.');
             privateRefundDraftId=null;
+            privateRefundSmsDraft=null;
             closeModal('modalWrite');
             loadPosts();
             return;
@@ -765,6 +807,11 @@ ${detailsTxt}
     // 4. 모달 전환 (환불 모달 닫기 -> 글쓰기 모달 열기)
     closeModal('modalRefund');
     openWrite(); // 글쓰기 창 열기 (초기화됨)
+    privateRefundSmsDraft={
+        uid:currentUser?.uid,
+        slots:tempCancelTargets.map(t=>({date:String(t.date||''),court:Number(t.court),time:Number(t.time)})),
+        detailsSection:'[취소 대상]\n'+detailsTxt+'\n------------------',
+    };
 
     // 5. 글쓰기 폼에 데이터 자동 입력
     // 카테고리 설정
