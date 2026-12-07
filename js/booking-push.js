@@ -4,6 +4,9 @@
     const root=window.location.origin+'/';
     const route='https://asia-northeast3-tenniskj.cloudfunctions.net/bookingPushSettings';
     const key='kj-booking-push-device-v1';
+    const noticeIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
+    const noticeSessionKey='kjtennis-booking-notice-link';
+    let linkSequence=0;
     let account=null, view=null, busy=false, sdkPromise, foreground=false;
     const defaultNotes=Object.freeze({
         member:'예약 상세의 계좌와 금액을 확인해 입금해 주세요. 관리자 승인 후 예약이 확정됩니다.',
@@ -49,7 +52,7 @@
                     if(Notification.permission==='granted'&&p.notification?.title&&local()?.uid===auth.currentUser?.uid) {
                         reg.showNotification(p.notification.title,{
                             body:p.notification.body,icon:'/abc-192.png',tag:p.messageId ? 'booking-fg-'+p.messageId : undefined,
-                            data:{bookingForeground:true},
+                            data:{bookingForeground:true,noticeId:noticeIdOk(p.data?.bookingNoticeId)?p.data.bookingNoticeId:null},
                         }).catch(()=>{});
                     }
                     if($('bookingPushDialog')?.open)loadInbox();
@@ -89,7 +92,7 @@
             const {entries}=await call('inbox');
             if(user!==auth.currentUser?.uid)return;
             list.replaceChildren();
-            if(!entries.length){list.textContent='아직 새 가예약 알림이 없어요.';return;}
+            if(!entries.length){list.textContent='아직 가예약·취소 알림이 없어요.';return;}
             entries.forEach(n=>{
                 const item=document.createElement('article');
                 item.className='settings-section';
@@ -100,10 +103,59 @@
                 if(n.role==='admin'&&message[n.delivery]){
                     const report=document.createElement('small');report.textContent=message[n.delivery];item.append(report);
                 }
+                if(n.kind&&noticeIdOk(n.id)){
+                    const button=document.createElement('button');
+                    button.type='button';button.className='account-secondary';
+                    button.textContent=n.kind==='received'&&n.role==='admin'?'해당 예약 열기':'알림 자세히 보기';
+                    button.onclick=()=>openNotice(n.id);
+                    item.append(button);
+                }
                 list.append(item);
             });
         }catch(e){if(user===auth.currentUser?.uid)list.textContent=e.message;}
     }
+    function showNoticeDetail(title,body){
+        const detail=$('bookingNoticeDetail');
+        $('bookingNoticeDetailTitle').textContent=title;
+        $('bookingNoticeDetailBody').textContent=body;
+        if(!detail.open)detail.showModal();
+    }
+    async function openNotice(id){
+        const uid=auth.currentUser?.uid;
+        if(!uid||!noticeIdOk(id))return;
+        const seq=++linkSequence;
+        const stillCurrent=()=>seq===linkSequence&&auth.currentUser?.uid===uid;
+        if($('bookingPushDialog').open)$('bookingPushDialog').close();
+        showNoticeDetail('예약 알림','알림을 불러오는 중…');
+        try{
+            const notice=await call('detail',{id});
+            if(!stillCurrent())return;
+            const fromAdmin=notice.kind==='received'&&notice.role==='admin';
+            if(fromAdmin&&notice.approval){
+                // The existing account profile subscription enables the regular
+                // approval UI. It never grants permission based on this link.
+                for(let i=0;i<40&&stillCurrent()&&!(currentUser?.uid===uid&&isAdmin);i++){
+                    if(!$('bookingNoticeDetail').open)return;
+                    await new Promise(resolve=>setTimeout(resolve,125));
+                }
+                if(!stillCurrent()||!$('bookingNoticeDetail').open)return;
+                if(currentUser?.uid!==uid||!isAdmin)throw Error('관리자 정보를 아직 불러오지 못했어요. 알림을 다시 열어 주세요.');
+                $('bookingNoticeDetail').close();
+                goTab('list');
+                openGroupApprove(encodeURIComponent(JSON.stringify(notice.approval)));
+                return;
+            }
+            if(!$('bookingNoticeDetail').open)return;
+            showNoticeDetail(notice.title,[notice.body,notice.bank?'입금 계좌: '+notice.bank:'',fromAdmin?'이미 승인·취소되었거나 이용 시간이 지나 승인할 수 없어요.':''].filter(Boolean).join('\n'));
+        }catch(error){
+            if(stillCurrent()&&$('bookingNoticeDetail').open)showNoticeDetail('예약 알림',error.message);
+        }
+    }
+    window.queueBookingCancelNotice=async (target)=>{
+        if(!production()||!auth.currentUser)return false;
+        try{return (await call('cancelRequest',target)).queued===true;}
+        catch(_){return false;} // Existing manual SMS or board remains available.
+    };
     window.openBookingPush=async function(){
         if(!auth.currentUser){alert('로그인 후 이용해 주세요.');return;}
         const uid=auth.currentUser.uid;
@@ -196,16 +248,36 @@
             }catch(e){status(e.message);}
             finally{busy=false;setButtons();}
         };
-        auth.onAuthStateChanged(user=>{
-            if(account&&account!==user?.uid)dialog.close();
-            account=user?.uid??null;
-            if(user){
-                refreshDevice(user);
-                if(new URLSearchParams(location.search).get('notice')==='1'){
-                    const url=new URL(location.href);url.searchParams.delete('notice');history.replaceState(history.state,'',url.href);
-                    openBookingPush();
-                }
+        const url=new URL(location.href);
+        const fromUrl=url.searchParams.get('notice');
+        let pending=fromUrl==='1'||noticeIdOk(fromUrl)?fromUrl:null;
+        try{
+            if(pending)sessionStorage.setItem(noticeSessionKey,pending);
+            else{
+                const saved=sessionStorage.getItem(noticeSessionKey);
+                if(saved==='1'||noticeIdOk(saved))pending=saved;
             }
+        }catch(_){}
+        if(url.searchParams.has('notice')){
+            url.searchParams.delete('notice');history.replaceState(history.state,'',url.href);
+        }
+        auth.onAuthStateChanged(user=>{
+            if(account&&account!==user?.uid){
+                dialog.close();
+                $('bookingNoticeDetail').close();
+                if($('modalGroupDetail')?.style.display==='flex')closeModal('modalGroupDetail');
+                linkSequence++;
+            }
+            account=user?.uid??null;
+            if(!user){
+                if(pending)openModal('modalLogin');
+                return;
+            }
+            refreshDevice(user);
+            const target=pending;pending=null;
+            try{sessionStorage.removeItem(noticeSessionKey);}catch(_){}
+            if(target==='1')openBookingPush();
+            else if(noticeIdOk(target))openNotice(target);
         });
     });
 }());

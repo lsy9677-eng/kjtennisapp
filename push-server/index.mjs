@@ -5,7 +5,7 @@ import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices} from './core.mjs';
+import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,planCancellation,approvalTarget} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -22,10 +22,12 @@ const inboxFor=uid=>db.collection('_bookingNoticeUsers').doc(uid).collection('in
 const ready=()=>readyFlag.value() && /^[A-Za-z0-9_-]{87}$/.test(vapid.value());
 const tokenOk=t=>typeof t==='string'&&/^[A-Za-z0-9:_-]{20,512}$/.test(t);
 const testDelay=30_000;
-const sendOptions=(t,body,tag,title,url=APP+'?notice=1')=>({
+const noticeIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
+const sendOptions=(t,body,tag,title,id)=>({
   token:t,
+  ...(noticeIdOk(id)?{data:{bookingNoticeId:id}}:{}),
   webpush:{headers:{TTL:'1800'},notification:{title,body,tag,icon:APP+'abc-192.png'},
-      fcmOptions:{link:url}},
+      fcmOptions:{link:APP+'?notice='+(noticeIdOk(id)?id:'1')}},
 });
 const invalidToken=e=>['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(e?.code);
 async function adminRole(uid) {
@@ -93,11 +95,68 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         }
         return {accepted:true};
     }
+    case 'cancelRequest': {
+        if(!ready())return {queued:false};
+        const now=Date.now();
+        const postId=typeof data.postId==='string'&&/^[A-Za-z0-9]{20}$/.test(data.postId)?data.postId:null;
+        const ids=Array.isArray(data.ids)?[...new Set(data.ids)]:[];
+        if(!postId&&(!ids.length||ids.length>60||!ids.every(id=>typeof id==='string'&&/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(id))))throw new HttpsError('invalid-argument','알림을 보낼 예약을 확인해 주세요.');
+        return db.runTransaction(async tx=>{
+            const cfg=normalizeSettings((await tx.get(settingsRef)).data());
+            if(!cfg.admin||cfg.adminSince>now)return {queued:false};
+            const owner=(await tx.get(db.collection('users').doc(uid))).data();
+            if(!owner)return {queued:false};
+            let key,details,title;
+            if(postId){
+                const post=(await tx.get(db.collection('posts').doc(postId))).data();
+                const at=post?.at?.toMillis?.()??0;
+                if(post?.uid!==uid||post.category!=='취소/환불'||post.cancelCenter!=='국제'||post.isNotice===true||
+                   !at||at>now+60000||now-at>900000)return {queued:false};
+                key='post:'+postId;
+                details='게시판의 취소/환불 요청을 확인해 주세요.';
+                title='국제테니스장 예약 취소 요청';
+            }else{
+                const docs=await tx.getAll(...ids.map(id=>db.collection('reservations').doc(id)));
+                const active=docs.map(doc=>({id:doc.id,d:doc.data()})).filter(({id,d})=>d?.uid===uid&&d.status==='PENDING'&&cancellationSlot(d,id,now));
+                if(active.length!==ids.length)throw new HttpsError('failed-precondition','가예약의 상태가 바뀌었어요. 예약 내역을 다시 확인해 주세요.');
+                const slots=active.map(({d})=>d.date+' '+d.court+'코트 '+d.time+'시').sort();
+                key='pending:'+idHash(active.map(({id,d})=>id+':'+(d.requestId||d.at?.toMillis?.()||'')).sort().join('|'));
+                details=slots.length>3?slots.slice(0,3).join(' · ')+' 외 '+(slots.length-3)+'칸':slots.join(' · ');
+                title='국제테니스장 가예약 취소 요청';
+            }
+            const event=seen.doc(idHash(uid+':cancel-request:'+key));
+            if((await tx.get(event)).exists)return {queued:true};
+            const budget=seen.doc(idHash(uid+':cancel-request-rate:'+Math.floor(now/60000)));
+            const count=(await tx.get(budget)).data()?.count??0;
+            if(count>=4)return {queued:false};
+            const admins=(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs.filter(d=>d.id!==uid);
+            if(!admins.length)return {queued:false};
+            const name=safeLine(owner.name,40);
+            const body=[name?'예약자: '+name:'',details,'요청 접수 상태이며 아직 취소 또는 환불이 완료되지 않았습니다.'].filter(Boolean).join('\n');
+            tx.create(event,{bookingAt:now,total:admins.length});
+            tx.set(budget,{bookingAt:now,count:count+1});
+            for(const admin of admins)stageNotice(tx,{uid:admin.id,id:idHash(event.id+':'+admin.id),role:'admin',
+                kind:'cancel_requested',bookingAt:now,title,body,bank:'',lockedScreenBody:[name?'예약자: '+name:'',details].filter(Boolean).join(' · ').slice(0,160)});
+            return {queued:true};
+        });
+    }
+    case 'detail': {
+        if(!noticeIdOk(data.id))throw new HttpsError('invalid-argument','유효하지 않은 알림입니다.');
+        const item=(await inboxFor(uid).doc(data.id).get()).data();
+        if(!item||(item.role==='admin'&&!await adminRole(uid)))throw new HttpsError('not-found','이 계정에서 열 수 있는 알림이 아닙니다.');
+        const detail={id:data.id,title:item.title,body:item.body,bank:item.bank,kind:item.kind||null,role:item.role};
+        if(item.role!=='admin'||item.kind!=='received')return detail;
+        // A link grants no privileges and performs no booking write.
+        if(typeof item.requestId!=='string'||item.requestId.length>200)return {...detail,approval:null};
+        const docs=await db.collection('reservations').where('requestId','==',item.requestId).limit(25).get();
+        const rows=docs.docs.map(doc=>({id:doc.id,d:doc.data()}));
+        return {...detail,approval:approvalTarget(rows,item,Date.now())};
+    }
     case 'inbox': {
         const [docs,admin]=await Promise.all([inboxFor(uid).orderBy('bookingAt','desc').limit(20).get(),adminRole(uid)]);
         return {entries:docs.docs.filter(d=>admin||d.data().role!=='admin').map(x=>{
-            const {title,body,bank,bookingAt,role,delivery}=x.data();
-            return {id:x.id,title,body,bank,bookingAt,role,delivery};
+            const {title,body,bank,bookingAt,role,delivery,kind}=x.data();
+            return {id:x.id,title,body,bank,bookingAt,role,delivery,kind:kind||null};
         })};
     }
     default: throw new HttpsError('invalid-argument','지원하지 않는 요청입니다.');
@@ -123,17 +182,53 @@ async function enqueue(base) {
         const plan=planNotices(group,prefs,admins,bank,expiry);
         if(!plan.length)return;
         tx.create(event,{bookingAt:group.at,total:plan.length});
-        for(const entry of plan){
-            const {uid,id,role,bookingAt,body,lockedScreenBody,bank:account,title}=entry;
-            tx.create(inboxFor(uid).doc(id),{title,body,bank:account,bookingAt,role,delivery:'queued'});
-            tx.create(jobs.doc(id),{uid,role,bookingAt,state:'queued',title,lockedScreenBody});
-        }
+        for(const entry of plan)stageNotice(tx,entry);
+    });
+}
+function stageNotice(tx,entry){
+    const {uid,id,role,kind,bookingAt,body,lockedScreenBody,bank,title,...target}=entry;
+    tx.create(inboxFor(uid).doc(id),{title,body,bank,bookingAt,role,kind,delivery:'queued',...target});
+    tx.create(jobs.doc(id),{uid,role,kind,bookingAt,state:'queued',title,lockedScreenBody});
+}
+async function enqueueCancellation(record,key){
+    if(!ready()||!record||record.at>Date.now()+15000||Date.now()-record.at>DEFAULT_TTL)return;
+    const ref=seen.doc(idHash('cancellation:'+key));
+    await db.runTransaction(async tx=>{
+        if((await tx.get(ref)).exists)return;
+        const prefs=(await tx.get(settingsRef)).data();
+        if(!prefs?.member&&!prefs?.admin)return;
+        const owner=await tx.get(db.collection('users').doc(record.uid));
+        if(!owner.exists)return;
+        const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs.map(d=>d.id):[];
+        const plan=planCancellation(record,key,prefs,admins);
+        if(!plan.length)return;
+        tx.create(ref,{bookingAt:record.at,total:plan.length});
+        for(const entry of plan)stageNotice(tx,entry);
     });
 }
 export const enqueueBookingPush=onDocumentWritten({...opt,document:'reservations/{id}'},async event=>{
     const before=event.data?.before.data(), after=event.data?.after.data();
+    if(before&&(!after||after.status==='CANCELED')){
+        if(!ready())return;
+        const at=Date.parse(event.time);
+        const record=cancellationSlot(before,event.params.id,at);
+        if(!record)return;
+        if(!after&&before.status==='PENDING'&&typeof before.requestId==='string'){
+            const audit=(await db.collection('_reservationExpiryAudit').doc(idHash(before.requestId)).get()).data();
+            const expired=expiryCancellation(audit);
+            // Expiry emits one grouped notice from its atomic audit instead.
+            if(expired&&expired.uid===record.uid&&Math.abs(expired.at-at)<60000&&
+               expired.slots.some(slot=>slot.court===before.court&&slot.time===before.time))return;
+        }
+        await enqueueCancellation(record,'slot:'+event.id+':'+event.params.id);
+        return;
+    }
     if(!after||before?.requestId===after.requestId)return;
     await enqueue(after);
+});
+export const enqueueBookingExpiryPush=onDocumentCreated({...opt,retry:true,document:'_reservationExpiryAudit/{id}'},async event=>{
+    const record=expiryCancellation(event.data?.data());
+    if(record)await enqueueCancellation(record,'expiry:'+event.params.id);
 });
 
 async function deliver(jobRef) {
@@ -162,7 +257,7 @@ async function deliver(jobRef) {
                 const d=(await snapshot.ref.get()).data();
                 if(d?.uid!==claim.uid||Date.now()-d.lastSeenMs>7_776_000_000)continue;
                 try{
-                    await getMessaging().send(sendOptions(d.token,claim.lockedScreenBody,'booking-'+jobRef.id,claim.title));
+                    await getMessaging().send(sendOptions(d.token,claim.lockedScreenBody,'booking-'+jobRef.id,claim.title,claim.kind?jobRef.id:undefined));
                     accepted++;
                 }catch(e){
                     failed++;

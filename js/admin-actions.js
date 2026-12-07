@@ -107,7 +107,7 @@ function openGroupApprove(jsonStr) {
         name: data.name,
         phone: data.phone,
         date: data.date,
-        center: currentCenter
+        center: data.center==='국제'?'국제':currentCenter
     };
 
     const listContainer = document.getElementById('groupDetailList');
@@ -115,7 +115,9 @@ function openGroupApprove(jsonStr) {
     
     // 모달 제목 설정 (초록색)
     const modalTitle = document.querySelector('#modalGroupDetail .modal-head');
-    modalTitle.innerText = "✅ 가승인 건 승인 처리";
+    modalTitle.innerText = data.center==='국제'&&data.name
+        ? "✅ 가승인 건 승인 처리 · "+data.name+" · "+data.date
+        : "✅ 가승인 건 승인 처리";
     modalTitle.style.color = "#059669";
 
     // [핵심] 버튼을 '승인 모드'로 변경
@@ -785,7 +787,8 @@ async function processUserCancel(mode) {
     }
 
     // 3. 가승인 상태만 문자 취소 요청
-    if (!confirm("가승인(입금 대기) 상태의 예약입니다.\n관리자에게 가승인 취소 요청 문자를 보내시겠습니까?")) return;
+    if (!confirm("가승인 취소 요청을 접수할까요?\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.")) return;
+    if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:targetList.map(t=>t.id)});
 
     const adminPhone = await getAdminPhoneNumber();
     const userName = currentUser ? currentUser.name : "회원";

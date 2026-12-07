@@ -12,7 +12,9 @@ self.addEventListener('notificationclick', event=>{
   event.stopImmediatePropagation();
   event.notification.close();
   event.waitUntil((async()=>{
-    const url=new URL('/?notice=1',self.location.origin).href;
+    const id=event.notification.data.noticeId;
+    const notice=typeof id==='string'&&/^[0-9a-f]{64}$/.test(id)?id:'1';
+    const url=new URL('/?notice='+notice,self.location.origin).href;
     const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
     const client=windows.find(c=>new URL(c.url).origin===self.location.origin);
     if(client){await client.navigate(url);return client.focus();}
