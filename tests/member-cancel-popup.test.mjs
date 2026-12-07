@@ -70,7 +70,7 @@ test('administrator clicks one waiting reservation, can select same owner and da
     const js=readFileSync(new URL('../js/admin-actions.js',import.meta.url),'utf8');
     const start=js.indexOf('let adminApprovalPopupSequence=0');
     const file=js.slice(start,js.indexOf('function handleCancelClick',start));
-    const el=()=>({textContent:'',children:[],style:{display:'flex'},append(...x){this.children.push(...x);}});
+    const el=()=>({textContent:'',children:[],style:{display:'flex'},append(...x){this.children.push(...x);},setAttribute(){}});
     const status=el(),list=el(),button=el(),root={querySelector:s=>s==='p'?status:s==='button'?button:list};
     const date='2099-01-02',center='국제';
     const target={date,id:'x',approvalIdentity:'original'};
@@ -82,19 +82,33 @@ test('administrator clicks one waiting reservation, can select same owner and da
     const action=[];
     const query={where:()=>query,get:async()=>({docs:Object.entries(records).map(([id,x])=>({id,data:()=>x}))})};
     const c={auth:{currentUser:{uid:'admin'}},currentCenter:center,window:{cancelTarget:target},isAdmin:true,
-        db:{collection:()=>query},reservationApprovalIdentity:x=>x.key,confirm:()=>true,alert:()=>{},
+        db:{collection:()=>query},reservationApprovalIdentity:x=>x.key,memberGridSlotStamp:x=>x.key,confirm:()=>true,alert:()=>{},
         document:{getElementById:id=>id==='adminApproveBtns'?root:el(),createElement:el},
         buildCancelDetailText:()=>'',scheduleLoadDB:()=>{},finishApprove:()=>{},
         approveUnchangedPending:async choices=>{action.push(Array.from(choices,x=>[x.id,x.identity]));return choices;}
     };
     vm.createContext(c);vm.runInContext(file,c);
     await c.loadAdminApprovalPopup(target);
-    assert.equal(list.children.length,2);
-    assert.deepEqual(list.children.map(row=>row.children[0].checked),[true,false]);
+    assert.equal(list.children.length,3);
+    assert.deepEqual(list.children.map(row=>row.children[0].checked),[true,false,undefined]);
+    assert.equal(list.children[2].children[2].textContent,'예약 확정');
     await button.onclick();
     assert.deepEqual(action[0],[['x','original']]);
     list.children[1].children[0].checked=true;
     list.onchange();
     await button.onclick();
     assert.deepEqual(action[1],[['x','original'],['y','second']]);
+    list.children.length=0;
+    const booked={date,id:'done',memberStamp:'booked',name:records.done.name,phone:records.done.phone};
+    c.window.cancelTarget=booked;
+    await c.loadAdminApprovalPopup(booked);
+    assert.deepEqual(list.children.map(row=>row.children[0].checked),[false,false,undefined]);
+    assert.equal(button.disabled,true);
+    assert.equal(action.length,2);
+    list.children.length=0;
+    records.x.status=records.y.status='BOOKED';
+    await c.loadAdminApprovalPopup(booked);
+    assert.equal(list.children.length,3);
+    assert.equal(button.hidden,true);
+    assert.match(status.textContent,/승인할 입금 대기 예약이 없어요/);
 });

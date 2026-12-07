@@ -12,7 +12,7 @@ function view(admin,selectable){
             classList:{toggle:(name,on)=>storage.get(id).member=on}});
         return storage.get(id);
     }};
-    const c={document,window:{},isAdmin:admin,memberCancelableCell:()=>selectable,_reservationUiCellIsMine:()=>true,openModal(){},loadMemberCancelPopup(){}};
+    const c={document,window:{},isAdmin:admin,memberCancelableCell:()=>selectable,_reservationUiCellIsMine:()=>true,openModal(){},loadMemberCancelPopup(){},loadAdminApprovalPopup(){storage.get('adminApproveBtns').loaded=true;}};
     const start=js.indexOf('function openCancel(el)');
     vm.createContext(c);vm.runInContext(js.slice(start,js.indexOf('function handleCancelClick',start)),c);
     c.openCancel({dataset:{id:'mock',coll:'reservations',status:'BOOKED',t:'17',c:'3',info:'가상회원'}});
@@ -33,5 +33,7 @@ test('admin cancellation retains its edit and existing cancellation controls',()
     const v=view(true,false);
     assert.equal(v.get('modalCancel').member,false);
     assert.equal(v.get('btnEditBook').style.display,'block');
+    assert.equal(v.get('adminApproveBtns').style.display,'block');
+    assert.equal(v.get('adminApproveBtns').loaded,true);
     assert.match(v.get('cancelBtnGroup').innerHTML,/이 예약 1건만 취소/);
 });

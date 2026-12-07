@@ -406,7 +406,7 @@ function openCancel(el) {
     document.getElementById('dtInfo').dataset.memberUid = (el.dataset.uid || el.dataset.ownerId || '');
     
     window.cancelTarget = { 
-        id: id, coll: coll, name: name, phone: phone, date: date, time: time, court: parseInt(el.dataset.c), status: status, approvalIdentity: el.dataset.approvalIdentity
+        id: id, coll: coll, name: name, phone: phone, date: date, time: time, court: parseInt(el.dataset.c), status: status, approvalIdentity: el.dataset.approvalIdentity, memberStamp:el.dataset.memberStamp
     };
     
     const btnApproveGroup = document.getElementById('adminApproveBtns');
@@ -418,6 +418,7 @@ function openCancel(el) {
     cancelGroup.style.display = 'none';
 
     const canSelect=!isAdmin&&memberCancelableCell(el);
+    const showAdminList=isAdmin&&coll==='reservations'&&['PENDING','BOOKED','FIXED'].includes(status);
     document.getElementById('modalCancel').classList.toggle('member-cancel-layout',!isAdmin);
     const slotStatus={PENDING:'입금 대기',BOOKED:'예약 확정',FIXED:'정기 예약'};
     document.getElementById('memberCancelSummary').textContent=isAdmin?'':canSelect?date+' 내 예약':[
@@ -465,7 +466,7 @@ function openCancel(el) {
                 </div>
             `;
         }
-        if(status==='PENDING'&&coll==='reservations')btnApproveGroup.style.display='block';
+        if(showAdminList)btnApproveGroup.style.display='block';
 
     } else {
         // === [일반 사용자 모드] (수정됨) ===
@@ -491,7 +492,7 @@ function openCancel(el) {
     }
     openModal('modalCancel');
     if(canSelect)void loadMemberCancelPopup(window.cancelTarget,el.dataset.memberStamp);
-    if(isAdmin&&status==='PENDING'&&coll==='reservations')void loadAdminApprovalPopup(window.cancelTarget);
+    if(showAdminList)void loadAdminApprovalPopup(window.cancelTarget);
 }
 
 let adminApprovalPopupSequence=0;
@@ -508,9 +509,9 @@ async function loadAdminApprovalPopup(target){
     const live=()=>seq===adminApprovalPopupSequence&&isAdmin&&uid&&auth.currentUser?.uid===uid&&
         window.cancelTarget===target&&currentCenter===center&&document.getElementById('modalCancel').style.display==='flex';
     if(!root||!live())return;
-    root.innerHTML=`<section class="admin-approval-checklist" aria-label="승인할 예약">
-        <strong>같은 날짜 승인 대기</strong>
-        <p class="cancel-member-help" role="status">이 예약자의 대기 건을 불러오는 중이에요.</p>
+    root.innerHTML=`<section class="admin-approval-checklist" aria-label="이 예약자의 같은 날짜 예약">
+        <strong>이 예약자의 같은 날짜 예약</strong>
+        <p class="cancel-member-help" role="status">이 예약자의 예약을 불러오는 중이에요.</p>
         <div class="member-cancel-popup-rows"></div>
         <button class="btn-full bg-blue" type="button" disabled>선택한 예약 승인</button>
     </section>`;
@@ -520,29 +521,42 @@ async function loadAdminApprovalPopup(target){
         if(!live())return;
         const selected=snap.docs.find(doc=>doc.id===target.id);
         const original=selected?.data();
-        if(!original||original.status!=='PENDING'||reservationApprovalIdentity(original)!==target.approvalIdentity){
-            status.textContent='이 예약은 이미 처리되었거나 변경되었어요. 코트현황을 새로고침해 주세요.';
+        const allowed=['PENDING','BOOKED','FIXED'];
+        const sameOriginal=original&&(target.approvalIdentity
+            ?reservationApprovalIdentity(original)===target.approvalIdentity
+            :Boolean(target.memberStamp)&&memberGridSlotStamp(original)===target.memberStamp&&
+             String(original.name||'')===String(target.name||'')&&String(original.phone||'')===String(target.phone||''));
+        if(!sameOriginal||!allowed.includes(original.status)||original.center!==center||original.date!==target.date){
+            status.textContent='이 예약이 변경되었어요. 코트현황을 새로고침해 주세요.';
+            button.hidden=true;
             return;
         }
-        const rows=snap.docs.map(doc=>({id:doc.id,d:doc.data()})).filter(({d})=>
-            d.status==='PENDING'&&d.date===target.date&&d.center===center&&sameApprovalBooker(original,d))
+        const rows=snap.docs.map(doc=>({id:doc.id,d:doc.data()})).filter(({id,d})=>
+            allowed.includes(d.status)&&d.date===target.date&&d.center===center&&
+            (id===target.id||sameApprovalBooker(original,d)))
             .sort((a,b)=>a.d.time-b.d.time||a.d.court-b.d.court);
         const entries=new Map();
         for(const {id,d} of rows){
-            const label=document.createElement('label');
-            label.className='member-cancel-popup-row';
-            const check=document.createElement('input');
-            check.type='checkbox';check.checked=id===target.id;
+            const pending=d.status==='PENDING';
+            const row=document.createElement(pending?'label':'div');
+            row.className='member-cancel-popup-row'+(pending?'':' admin-confirmed-reservation-row');
+            const marker=document.createElement(pending?'input':'span');
+            if(pending){
+                marker.type='checkbox';marker.checked=id===target.id;
+                entries.set(marker,{id,identity:reservationApprovalIdentity(d),date:d.date,time:d.time,court:d.court});
+            }else marker.setAttribute('aria-hidden','true');
             const title=document.createElement('strong');
             const time=h=>String(h).padStart(2,'0')+':00';
             title.textContent=time(d.time)+'~'+time(Number(d.time)+1)+' · '+d.court+'코트';
-            label.append(check,title);list.append(label);
-            entries.set(check,{id,identity:reservationApprovalIdentity(d),date:d.date,time:d.time,court:d.court});
+            const badge=document.createElement('small');
+            badge.textContent=pending?'입금 대기':d.status==='FIXED'?'정기 예약':'예약 확정';
+            row.append(marker,title,badge);list.append(row);
         }
         const checked=()=>[...entries].filter(([input])=>input.checked).map(([,entry])=>entry);
         const refresh=()=>{
             const count=checked().length;
-            status.textContent='입금 확인한 시간만 체크해 주세요.';
+            status.textContent=entries.size?'입금 확인한 시간만 체크해 주세요.':'이 날짜에 승인할 입금 대기 예약이 없어요.';
+            button.hidden=!entries.size;
             button.disabled=!count;
             button.textContent=count?'선택한 '+count+'건 승인':'선택한 예약 승인';
         };
