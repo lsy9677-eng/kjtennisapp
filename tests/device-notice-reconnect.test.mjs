@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const script=fs.readFileSync(new URL('../js/booking-push.js',import.meta.url),'utf8');
+const host='https://tenniskj-app.pages.dev',key='kj-booking-push-device-v1';
+function storage(){
+    const data=new Map();
+    return {getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+}
+async function harness(){
+    const win=new Map(), dom=new Map(), perm=new Map(), el=new Map(), requests=[], timers=new Set();
+    const element=id=>{
+        if(!el.has(id))el.set(id,{open:false,style:{},checked:false,value:'',
+            showModal(){this.open=true;},close(){this.open=false;},replaceChildren(){}});
+        return el.get(id);
+    };
+    const listen=(where)=>(id,cb)=>where.set(id,cb);
+    const event=(type)=>({type});
+    const user=uid=>({uid,getIdToken:async()=>uid});
+    let failRegister=0,prompts=0,onAuth;
+    const auth={currentUser:null,onAuthStateChanged(cb){onAuth=cb;}};
+    const notification={permission:'denied',async requestPermission(){prompts++;return this.permission;}};
+    const ls=storage();const ms=()=>({getToken:async()=>'opaque-token',onMessage(){},deleteToken:async()=>{}});
+    ms.isSupported=async()=>true;
+    const document={getElementById:element,visibilityState:'visible',referrer:'',
+        addEventListener:listen(dom),head:{append(){throw Error('SDK should be stubbed');}}};
+    const window={location:{origin:host},addEventListener:listen(win),Notification:notification,matchMedia:()=>({matches:true}),PushManager:{}};
+    const navigator={userAgent:'Android',serviceWorker:{ready:Promise.resolve({}),register:async()=>({}),addEventListener(){}},
+        permissions:{query:async()=>({addEventListener:listen(perm)})}};
+    const c={window,document,navigator,location:{href:host+'/'},history:{replaceState(){}},URL,AbortSignal,
+        setTimeout(fn,wait){const t={fn,wait};timers.add(t);return t;},clearTimeout:t=>timers.delete(t),
+        APP_ENV:{mode:'production'},firebase:{messaging:ms},Notification:notification,auth,currentUser:null,isAdmin:false,currPost:null,
+        localStorage:ls,sessionStorage:storage(),openModal(){},closeModal(){},
+        fetch:async(_url,{body,headers})=>{
+            const {data}=JSON.parse(body);requests.push({...data,who:headers.Authorization});
+            const responses={view:{ready:true,publicKey:'key',admin:false},inbox:{entries:[],total:0}};
+            if(data.action==='register'&&failRegister-- >0)throw Error('temporary error');
+            return {ok:true,json:async()=>({result:responses[data.action]??{registered:true}})};
+        }};
+    vm.createContext(c);vm.runInContext(script,c);
+    c.openBookingPush=window.openBookingPush;
+    win.get('DOMContentLoaded')();
+    await settle();
+    return {ls,element,notification,requests,document,timers,get prompts(){return prompts;},
+        auth(uid,admin=true){
+            c.isAdmin=admin;c.currentUser=uid?{uid}:null;auth.currentUser=uid?user(uid):null;onAuth(auth.currentUser);
+        },
+        failNext(){failRegister=1;},
+        open:window.openBookingPush,
+        setSwitch:checked=>element('bookingPushDevice').onchange({currentTarget:Object.assign(element('bookingPushDevice'),{checked})}),
+        fire:(type,from='window')=>({window:win,document:dom,permission:perm})[from].get(type)?.(event(type)),
+        count:action=>requests.filter(r=>r.action===action).length};
+}
+const settle=async()=>{for(let n=0;n<6;n++)await new Promise(setImmediate);};
+
+test('blocked permission stays blocked but remembers a deliberate choice; returning after system permission connects without relogin',async()=>{
+    const h=await harness();
+    h.auth('admin');await h.open();await h.setSwitch(true);
+    assert.equal(h.prompts,1);
+    assert.equal(h.count('register'),0);
+    assert.match(h.element('bookingPushDeviceHelp').textContent,/알림 차단 중/);
+    assert.equal(h.element('bookingPushTest').disabled,true);
+    assert.equal(h.ls.getItem(key+':opt-in:admin'),'1');
+    h.notification.permission='granted';h.document.visibilityState='hidden';
+    h.fire('change','permission');await settle();assert.equal(h.count('register'),0);
+    h.document.visibilityState='visible';h.fire('visibilitychange','document');h.fire('pageshow');h.fire('focus');
+    await settle();
+    assert.equal(h.prompts,1);
+    assert.equal(h.count('register'),1);
+    assert.equal(h.element('bookingPushTest').disabled,false);
+    assert.equal(JSON.parse(h.ls.getItem(key)).uid,'admin');
+    assert.match(h.element('bookingPushStatus').textContent,/자동으로 연결/);
+});
+test('never registers a new account merely because the device browser already granted permission',async()=>{
+    const h=await harness();
+    h.notification.permission='granted';
+    h.ls.setItem(key+':opt-in:former','1');
+    h.auth('new-account');h.fire('focus');await settle();
+    assert.equal(h.count('register'),0);
+    assert.equal(h.prompts,0);
+    h.auth('former');await settle();assert.equal(h.count('register'),1);
+});
+test('an explicit opt-out stays off on permission changes and focus',async()=>{
+    const h=await harness();
+    h.auth('admin');await h.open();await h.setSwitch(true);await h.setSwitch(false);
+    assert.equal(h.ls.getItem(key+':opt-in:admin'),null);
+    h.notification.permission='granted';h.fire('change','permission');h.fire('focus');await settle();
+    assert.equal(h.count('register'),0);
+    assert.equal(h.element('bookingPushDevice').checked,false);
+});
+test('the old subscription gets refreshed on login and transient registration can recover when network returns',async()=>{
+    const h=await harness();
+    h.notification.permission='granted';
+    h.ls.setItem(key,JSON.stringify({uid:'person',token:'old-token'}));
+    h.failNext();h.auth('person');await settle();
+    assert.equal(h.count('register'),1);
+    assert.equal(JSON.parse(h.ls.getItem(key)).token,'old-token');
+    h.fire('online');await settle();
+    assert.equal(h.count('register'),2);
+    assert.equal(h.prompts,0);
+    assert.equal(h.requests.find(r=>r.action==='unregister')?.token,'old-token');
+    assert.equal(JSON.parse(h.ls.getItem(key)).token,'opaque-token');
+});
