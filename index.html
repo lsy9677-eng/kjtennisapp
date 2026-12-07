@@ -30,6 +30,9 @@
 #bookingPushDialog .push-switch-on,#bookingPushDialog input:checked ~ .push-switch-off{display:none}
 #bookingPushDialog input:checked ~ .push-switch-on{display:inline}
 #bookingPushDialog .push-switch-track,#bookingPushDialog .push-switch-track::before{forced-color-adjust:none}
+#bookingPushSaveToast{position:fixed;z-index:10;inset-inline:0;bottom:max(18px,env(safe-area-inset-bottom));margin:0 auto;width:max-content;max-width:min(440px,calc(100vw - 32px));box-sizing:border-box;padding:12px 18px;border-radius:12px;border:1px solid #fff4;background:#1e3a5f;color:#fff;font-weight:700;text-align:center;box-shadow:0 5px 24px #0005;pointer-events:none}
+#bookingPushSaveToast[data-state="saved"]{background:#14532d}
+#bookingPushSaveToast[data-state="error"]{background:#7f1d1d}
 #bookingPushDialog .push-settings-help{margin:0 0 10px;font-size:.86rem}
 #bookingPushDialog .push-note{box-sizing:border-box;width:100%;min-height:64px;resize:vertical;padding:9px;border:1px solid #64748b;border-radius:8px;background:var(--court-panel,#fff);color:inherit;font:inherit}
 </style>
@@ -3757,7 +3760,7 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261207-citizen-manual"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
-<script src="./js/booking-push.js?v=20261207-notice-setup-status"></script>
+<script src="./js/booking-push.js?v=20261207-notice-save-feedback"></script>
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-flow"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-flow"></script>
@@ -3934,6 +3937,7 @@ let scoreChart = null;
 <div class="modal-win" style="width:100%;max-width:none;max-height:none;box-sizing:border-box;overflow:visible;">
 <h2 class="modal-head" id="bookingPushTitle">예약 접수 알림 설정</h2>
 <p id="bookingPushStatus" role="status"></p>
+<div id="bookingPushSaveToast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 <section class="settings-section" aria-label="이 기기의 알림">
 <label class="push-switch-row" for="bookingPushDevice"><span>이 기기 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushDevice" aria-describedby="bookingPushDeviceHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
 <p id="bookingPushDeviceHelp" class="push-settings-help">알림을 받을 휴대폰마다 켜 주세요.</p>

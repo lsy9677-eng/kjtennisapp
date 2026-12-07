@@ -12,14 +12,14 @@ function storage(){
 async function harness({mobile=true,stored=null,adminView=false}={}){
     const win=new Map(), dom=new Map(), perm=new Map(), el=new Map(), requests=[], timers=new Set();
     const element=id=>{
-        if(!el.has(id))el.set(id,{open:false,style:{},checked:false,value:'',
+        if(!el.has(id))el.set(id,{open:false,style:{},dataset:{},checked:false,value:'',
             showModal(){this.open=true;},close(){this.open=false;},replaceChildren(){}});
         return el.get(id);
     };
     const listen=(where)=>(id,cb)=>where.set(id,cb);
     const event=(type)=>({type});
     const user=uid=>({uid,getIdToken:async()=>uid});
-    let failRegister=0,prompts=0,onAuth,sdkError,nextPermission;
+    let failRegister=0,prompts=0,onAuth,sdkError,nextPermission,saveGate,failSave=false;
     const interactions=[];
     const auth={currentUser:null,onAuthStateChanged(cb){onAuth=cb;}};
     const notification={permission:'denied',async requestPermission(){prompts++;interactions.push('permission');if(nextPermission)this.permission=nextPermission;return this.permission;}};
@@ -32,12 +32,17 @@ async function harness({mobile=true,stored=null,adminView=false}={}){
         permissions:{query:async()=>({addEventListener:listen(perm)})}};
     const c={window,document,navigator,location:{href:host+'/'},history:{replaceState(){}},URL,AbortSignal,
         setTimeout(fn,wait){const t={fn,wait};timers.add(t);return t;},clearTimeout:t=>timers.delete(t),
-        APP_ENV:{mode:'production'},firebase:{messaging:ms},Notification:notification,auth,currentUser:null,isAdmin:false,currPost:null,
+        confirm:()=>true,APP_ENV:{mode:'production'},firebase:{messaging:ms},Notification:notification,auth,currentUser:null,isAdmin:false,currPost:null,
         localStorage:ls,sessionStorage:storage(),openModal(){},closeModal(){},
         fetch:async(_url,{body,headers})=>{
             const {data}=JSON.parse(body);interactions.push(data.action);requests.push({...data,who:headers.Authorization});
             const settings={member:false,admin:false,memberNote:'',adminNote:''};
-            const responses={view:{ready:true,publicKey:'key',admin:adminView,settings},inbox:{entries:[],total:0},config:{...settings,...data}};
+            const quiet={enabled:false,start:'22:00',end:'07:00'};
+            const responses={view:{ready:true,publicKey:'key',admin:adminView,settings,adminQuietHours:adminView?quiet:null},
+                inbox:{entries:[],total:0},config:{...settings,...data},saveAdminQuietHours:{adminQuietHours:{...quiet,...data}},
+                saveInboxPolicy:{policy:{days:data.days,count:data.count}}};
+            if(data.action==='config'&&saveGate)await saveGate;
+            if(data.action==='config'&&failSave)return {ok:false,json:async()=>({error:{status:'PERMISSION_DENIED',message:'관리자 권한이 필요해요.'}})};
             if(data.action==='register'&&failRegister-- >0)throw Error('temporary error');
             return {ok:true,json:async()=>({result:responses[data.action]??{registered:true}})};
         }};
@@ -49,6 +54,8 @@ async function harness({mobile=true,stored=null,adminView=false}={}){
         auth(uid,admin=true){
             c.isAdmin=admin;c.currentUser=uid?{uid}:null;auth.currentUser=uid?user(uid):null;onAuth(auth.currentUser);
         },
+        holdSave(){let resolve;saveGate=new Promise(r=>{resolve=r;});return resolve;},
+        rejectSave(){failSave=true;},
         failNext(){failRegister=1;}, blockSDK(){sdkError=Object.assign(Error('Messaging: permission-blocked'),{code:'messaging/permission-blocked'});},
         open:window.openBookingPush,
         setSwitch:checked=>element('bookingPushDevice').onchange({currentTarget:Object.assign(element('bookingPushDevice'),{checked})}),
@@ -182,4 +189,41 @@ test('common admin settings confirm beside save without claiming the device is c
     assert.match(h.element('bookingPushAdminSaveStatus').textContent,/공통 설정을 저장/);
     assert.equal(h.count('register'),0);
     assert.equal(h.element('bookingPushDevice').checked,false);
+});
+
+test('common save is visibly pending and reports success only after the server confirms it',async()=>{
+    const h=await harness({adminView:true});h.auth('admin');await h.open();
+    const release=h.holdSave(),task=h.element('bookingPushAdminSave').onclick();
+    await settle();
+    const toast=h.element('bookingPushSaveToast');
+    assert.equal(toast.hidden,false);
+    assert.equal(toast.dataset.state,'saving');
+    assert.equal(h.element('bookingPushAdminSave').disabled,true);
+    await h.element('bookingPushAdminSave').onclick();
+    assert.equal(h.count('config'),1);
+    release();await task;
+    assert.equal(toast.dataset.state,'saved');
+    assert.match(toast.textContent,/저장 완료/);
+    assert.equal(h.element('bookingPushAdminSave').disabled,false);
+    const timer=[...h.timers].find(t=>t.wait===5000);assert.ok(timer);
+    timer.fn();assert.equal(toast.hidden,true);
+});
+test('common save errors stay visible and never claim success',async()=>{
+    const h=await harness({adminView:true});h.auth('admin');await h.open();
+    h.rejectSave();await h.element('bookingPushAdminSave').onclick();
+    const toast=h.element('bookingPushSaveToast');
+    assert.equal(toast.dataset.state,'error');
+    assert.match(toast.textContent,/관리자 권한/);
+    assert.equal(toast.hidden,false);
+    assert.equal(h.element('bookingPushAdminSave').disabled,false);
+});
+test('quiet hours and inbox save show their own confirmed toast without registering the device',async()=>{
+    const h=await harness({adminView:true});h.auth('admin');await h.open();
+    h.element('bookingPushQuietEnabled').checked=true;
+    await h.element('bookingPushQuietSave').onclick();
+    assert.equal(h.element('bookingPushSaveToast').textContent,'방해 금지 시간 저장 완료');
+    h.element('bookingInboxDays').value='7';h.element('bookingInboxCount').value='20';
+    await h.element('bookingInboxSave').onclick();
+    assert.equal(h.element('bookingPushSaveToast').textContent,'알림 보관 설정 저장 완료');
+    assert.equal(h.count('register'),0);
 });
