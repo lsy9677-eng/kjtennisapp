@@ -6,7 +6,7 @@ import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
+import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,depositReportKey,depositReportGroup,planDepositNotices,depositReportApproval,activeDepositReports,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -20,6 +20,7 @@ const phones=db.collection('_bookingNoticeDevices');
 const jobs=db.collection('_bookingNoticeOutbox');
 const seen=db.collection('_bookingNoticeEvents');
 const noticeUsers=db.collection('_bookingNoticeUsers');
+const depositReports=db.collection('_bookingDepositReports');
 const inboxFor=uid=>noticeUsers.doc(uid).collection('inbox');
 const inboxPolicy=d=>({
     count:[10,20,50,100].includes(d?.count)?d.count:100,
@@ -339,6 +340,36 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             return {queued:admins.length>0};
         });
     }
+    case 'depositReportStatus': {
+        const reports=activeDepositReports((await depositReports.doc(idHash(uid)).get()).data(),Date.now());
+        return {keys:reports.map(r=>r.key)};
+    }
+    case 'reportDeposit': {
+        const key=depositReportKey(data.requestId,data.seconds,data.nanos);
+        if(!key||typeof data.anchor!=='string'||!/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(data.anchor)||
+           !Number.isSafeInteger(data.amount)||data.amount<1||data.amount>100000000)
+            throw new HttpsError('invalid-argument','가예약과 실제 이체한 금액을 다시 확인해 주세요.');
+        const now=Date.now(), receipt=depositReports.doc(idHash(uid));
+        return db.runTransaction(async tx=>{
+            const actor=(await tx.get(db.collection('users').doc(uid))).data();
+            if(!actor||actor.isAdmin===true)throw new HttpsError('permission-denied','예약자 본인만 입금 완료를 알릴 수 있어요.');
+            const query=await tx.get(db.collection('reservations').where('requestId','==',data.requestId).limit(25));
+            const group=depositReportGroup(query.docs.map(x=>({id:x.id,d:x.data()})),uid,data.anchor,key,now);
+            if(!group)throw new HttpsError('failed-precondition','승인 대기 중인 본인 가예약을 찾지 못했어요.');
+            const recent=activeDepositReports((await tx.get(receipt)).data(),now);
+            if(recent.some(r=>r.key===key))return {received:true,duplicate:true,key};
+            if(recent.length>=150||recent.filter(r=>r.at>=now-60000).length>=8)
+                throw new HttpsError('resource-exhausted','요청이 많아요. 잠시 뒤 다시 시도해 주세요.');
+            const cfg=normalizeSettings((await tx.get(settingsRef)).data());
+            const admins=(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs.map(d=>d.id);
+            const plan=planDepositNotices(group,data.amount,now,admins);
+            if(!plan.length)throw new HttpsError('failed-precondition','관리자에게 앱으로 전달할 수 없어요. 문자로 알려 주세요.');
+            const push=ready()&&cfg.admin&&cfg.adminSince<=now;
+            for(const entry of plan)stageNotice(tx,entry,push);
+            tx.set(receipt,{recent:[...recent,{key,at:now,until:group.until}]});
+            return {received:true,duplicate:false,key,push};
+        });
+    }
     case 'confirmCancellation': {
         if(!ready()||!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 처리할 수 있습니다.');
         const id=data.recoveryId;
@@ -383,11 +414,14 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         if(item.role==='admin'&&item.kind==='refund_requested'&&postIdOk(item.postId))return {...detail,postId:item.postId};
         if(item.role==='admin'&&item.kind==='cancel_requested'&&Array.isArray(item.pendingSlots))
             return {...detail,pendingCancel:await resolvePendingCancellation(item,Date.now())};
-        if(item.role!=='admin'||item.kind!=='received')return detail;
+        if(item.role!=='admin'||!['received','deposit_reported'].includes(item.kind))return detail;
         // A link grants no privileges and performs no booking write.
         if(typeof item.requestId!=='string'||item.requestId.length>200)return {...detail,approval:null};
         const docs=await db.collection('reservations').where('requestId','==',item.requestId).limit(25).get();
         const rows=docs.docs.map(doc=>({id:doc.id,d:doc.data()}));
+        if(item.kind==='deposit_reported'){
+            return {...detail,approval:depositReportApproval(rows,item,Date.now())};
+        }
         return {...detail,approval:approvalTarget(rows,item,Date.now())};
     }
     case 'inbox': {
@@ -477,10 +511,10 @@ function removalKey(id,data){
     const stamp=Number.isInteger(at?.seconds)?at.seconds+':'+at.nanoseconds:(at?.toMillis?.()||'');
     return 'removed:'+idHash(JSON.stringify([id,data?.uid,data?.requestId||'',stamp]));
 }
-function stageNotice(tx,entry){
+function stageNotice(tx,entry,push=true){
     const {uid,id,role,kind,bookingAt,body,lockedScreenBody,bank,title,...target}=entry;
-    tx.create(inboxFor(uid).doc(id),{title,body,bank,bookingAt,role,kind,delivery:'queued',...target});
-    tx.create(jobs.doc(id),{uid,role,kind,bookingAt,state:'queued',title,lockedScreenBody});
+    tx.create(inboxFor(uid).doc(id),{title,body,bank,bookingAt,role,kind,delivery:push?'queued':'inbox_only',...target});
+    if(push)tx.create(jobs.doc(id),{uid,role,kind,bookingAt,state:'queued',title,lockedScreenBody});
 }
 async function enqueueCancellation(record,key){
     if(!ready()||!record||record.at>Date.now()+15000||Date.now()-record.at>DEFAULT_TTL)return;

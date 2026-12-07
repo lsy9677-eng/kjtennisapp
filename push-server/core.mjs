@@ -191,6 +191,43 @@ export function approvalTarget(rows, notice, now){
     return first?{details,name:safeLine(first.name,40),phone:typeof first.phone==='string'?first.phone:'',date:first.date,center:'국제'}:null;
 }
 
+const depositIdOk=v=>typeof v==='string'&&/^req_[A-Za-z0-9_-]{5,120}$/.test(v);
+const depositStart=d=>Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00');
+export function depositReportKey(id,seconds,nanos){
+    return depositIdOk(id)&&Number.isSafeInteger(seconds)&&seconds>0&&
+        Number.isInteger(nanos)&&nanos>=0&&nanos<1e9?id+':'+seconds+':'+nanos:null;
+}
+export function depositReportGroup(rows,uid,anchor,key,now){
+    if(!userIdOK(uid)||!key||!Array.isArray(rows)||!rows.length||rows.length>24)return null;
+    const live=({id,d})=>d?.uid===uid&&d.source==='WEB_APP_V10'&&d.actorRole==='USER'&&d.paymentUid==='TRANSFER'&&
+        d.status==='PENDING'&&depositReportKey(d.requestId,d.at?.seconds,d.at?.nanoseconds)===key&&
+        cancellationSlot(d,id,now)&&depositStart(d)>now;
+    const seed=rows.find(r=>r.id===anchor&&live(r))?.d;
+    if(!seed)return null;
+    const slots=rows.filter(r=>live(r)&&r.d.date===seed.date).map(({d})=>({court:d.court,time:d.time}));
+    return {uid,requestId:seed.requestId,date:seed.date,name:safeLine(seed.name,40),reservationAt:epoch(seed.at),
+        key,slots,until:Math.max(...slots.map(s=>depositStart({...s,date:seed.date})))+3600000};
+}
+export function planDepositNotices(group,amount,at,adminIds){
+    const slots=group.date+' · '+slotLabel(group.slots);
+    const body=[group.name?'예약자: '+group.name:'',slots,'회원이 알린 이체 금액: '+amount.toLocaleString('ko-KR')+'원',
+        '입금이 확인된 것은 아니에요. 계좌 거래내역을 확인한 뒤 승인해 주세요.'].filter(Boolean).join('\n');
+    return [...new Set(adminIds)].filter(uid=>uid!==group.uid).map(uid=>({
+        uid,id:idHash('deposit-reported:'+group.uid+':'+group.key+':'+uid),role:'admin',kind:'deposit_reported',
+        bookingAt:at,title:'국제테니스장 입금 확인 요청',body,bank:'',
+        lockedScreenBody:'회원이 입금 완료를 알렸어요. 예약 앱에서 확인해 주세요.',
+        requestId:group.requestId,date:group.date,ownerUid:group.uid,reservationAt:group.reservationAt,reportKey:group.key,
+    }));
+}
+export function depositReportApproval(rows,item,now){
+    if(item?.kind!=='deposit_reported'||item.role!=='admin'||typeof item.reportKey!=='string')return null;
+    const exact=rows.filter(({d})=>depositReportKey(d?.requestId,d?.at?.seconds,d?.at?.nanoseconds)===item.reportKey);
+    return approvalTarget(exact,{...item,kind:'received',bookingAt:item.reservationAt},now);
+}
+export function activeDepositReports(doc,now){
+    return (Array.isArray(doc?.recent)?doc.recent:[]).filter(r=>typeof r?.key==='string'&&Number.isFinite(r.until)&&r.until>now);
+}
+
 export function approvalStamp(d){
     const at=d?.approvedAt;
     if(Number.isInteger(at?.seconds)&&Number.isInteger(at?.nanoseconds))return at.seconds+':'+at.nanoseconds;

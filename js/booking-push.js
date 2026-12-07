@@ -202,7 +202,7 @@
                     button.type='button';button.className='account-secondary';
                     button.textContent=n.kind==='refund_requested'&&n.role==='admin'?'취소 요청 글 열기':
                         n.pendingCancel?'가예약 취소 요청 열기':
-                        n.kind==='received'&&n.role==='admin'?'해당 예약 열기':
+                        ['received','deposit_reported'].includes(n.kind)&&n.role==='admin'?'해당 예약 열기':
                         n.role==='admin'&&n.kind==='cancel_requested'?'취소 요청 게시판 열기':
                         n.role==='admin'&&n.kind==='canceled'?'취소 내역 확인':'알림 자세히 보기';
                     button.onclick=()=>openNotice(n.id);
@@ -297,10 +297,11 @@
             if(!stillCurrent())return;
             const staff=notice.role==='admin';
             const received=staff&&notice.kind==='received';
+            const deposit=staff&&notice.kind==='deposit_reported';
             const refund=staff&&notice.kind==='refund_requested';
             const requested=staff&&notice.kind==='cancel_requested';
             const canceled=staff&&notice.kind==='canceled';
-            if(received||refund||requested||canceled){
+            if(received||deposit||refund||requested||canceled){
                 for(let i=0;i<40&&stillCurrent()&&!(currentUser?.uid===uid&&isAdmin);i++){
                     if(!$('bookingNoticeDetail').open)return;
                     await new Promise(resolve=>setTimeout(resolve,125));
@@ -335,6 +336,18 @@
                     }
                     return;
                 }
+                if(deposit){
+                    if(!notice.approval){
+                        showNoticeDetail(notice.title,[notice.body,'이미 확정·취소됐거나 이용 시간이 지나 현재 승인할 가예약이 없어요.'].join('\n\n'));
+                        return;
+                    }
+                    $('bookingNoticeDetail').close();
+                    goTab('list');
+                    openGroupApprove(encodeURIComponent(JSON.stringify(notice.approval)));
+                    const paymentHint=$('depositApproverHint');
+                    if(paymentHint)paymentHint.hidden=false;
+                    return;
+                }
                 $('bookingNoticeDetail').close();
                 if(hint){hint.textContent='';hint.hidden=true;}
                 if(refund||(requested&&!('pendingCancel' in notice))){
@@ -366,6 +379,8 @@
             if(stillCurrent()&&$('bookingNoticeDetail').open)showNoticeDetail('예약 알림',error.message);
         }
     }
+    window.sendBookingDepositReport=payload=>call('reportDeposit',payload);
+    window.readBookingDepositReports=()=>call('depositReportStatus');
     window.confirmBookingCancellationNotice=async recoveryId=>{
         if(!production()||!auth.currentUser)return;
         try{await call('confirmCancellation',{recoveryId});}catch(_){}
