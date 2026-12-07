@@ -2,11 +2,12 @@
 (function(){
   'use strict';
   let memberRows = [], selectedMemberId = '', ownerUid = '', generation = 0, loadSequence = 0;
-  let busy = false, loadingList = false, proofReview = null, unsubscribe = null;
+  let busy = false, loadingList = false, proofReview = null, manualReviewOpen = false, unsubscribe = null;
   const $=id=>document.getElementById(id);
   const modal=()=>$('modalMemberManager');
   const emailOk=value=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
   const statusOf=x=>x?.isCitizen===true?'APPROVED':String(x?.verifStatus||'NONE').toUpperCase();
+  const canManuallyVerify=x=>['NONE','REJECTED'].includes(statusOf(x));
   const statusLabel=x=>({APPROVED:'인증 완료',PENDING:'승인 대기',REJECTED:'반려',NONE:'미인증'}[statusOf(x)]||'미인증');
   const selected=()=>memberRows.find(r=>r.id===selectedMemberId);
   const status=(msg)=>{$('memberActionStatus').textContent=msg;};
@@ -26,6 +27,9 @@
     if($('memberCitizenReview'))$('memberCitizenReview').hidden=true;
     if($('memberCitizenAddress'))$('memberCitizenAddress').textContent='';
     if($('memberCitizenReviewed'))$('memberCitizenReviewed').checked=false;
+    manualReviewOpen=false;
+    if($('memberCitizenManualReview'))$('memberCitizenManualReview').hidden=true;
+    if($('memberCitizenManualAttested'))$('memberCitizenManualAttested').checked=false;
   }
   function ensureModal(){
     if(modal())return;
@@ -59,7 +63,13 @@
             <button id="memberCitizenProofBtn" type="button" class="btn-sm bg-gray" onclick="reviewMemberCitizenProof()" hidden>증빙 사진 확인</button>
             <button id="memberCitizenApproveBtn" type="button" class="btn-sm bg-blue" onclick="changeMemberCitizenStatus('APPROVED')" hidden disabled>승인</button>
             <button id="memberCitizenRejectBtn" type="button" class="btn-sm bg-gray" onclick="changeMemberCitizenStatus('REJECTED')" hidden>반려</button>
+            <button id="memberCitizenManualBtn" type="button" class="btn-sm bg-blue" aria-controls="memberCitizenManualReview" aria-expanded="false" onclick="openMemberCitizenManualReview()" hidden>인증하기</button>
             <button id="memberCitizenRevokeBtn" type="button" class="btn-sm bg-red" onclick="changeMemberCitizenStatus('REVOKED')" hidden>인증 취소</button>
+          </div>
+          <div id="memberCitizenManualReview" hidden style="margin-top:10px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;">
+            <p style="margin:0 0 8px;font-size:.84rem;">앱 밖에서 증빙을 확인한 경우에만 사용하세요. 증빙을 확인할 수 없다면 회원에게 앱에서 인증을 신청해 달라고 해 주세요. 여기에는 증빙 사진이나 번호를 입력하지 않습니다.</p>
+            <label style="display:flex;gap:7px;align-items:start;"><input type="checkbox" id="memberCitizenManualAttested" onchange="syncMemberCitizenButtons()"> 회원 본인과 일치하는 김해시 거주 증빙을 직접 확인했습니다.</label>
+            <button id="memberCitizenManualSubmit" type="button" class="btn-sm bg-blue" style="margin:8px 0 0;" onclick="manuallyVerifyMemberCitizen()" disabled>확인하고 인증하기</button>
           </div>
           <div id="memberCitizenReview" hidden style="margin-top:8px;">
             <p id="memberCitizenAddress" style="font-size:.8rem;overflow-wrap:anywhere;"></p>
@@ -82,7 +92,13 @@
     $('memberCitizenRejectBtn').hidden=current!=='PENDING';
     $('memberCitizenApproveBtn').hidden=current!=='PENDING';
     $('memberCitizenRevokeBtn').hidden=current!=='APPROVED';
-    for(const id of ['memberEditSaveBtn','memberPasswordResetBtn','memberCitizenProofBtn','memberCitizenRejectBtn','memberCitizenRevokeBtn'])
+    const manual=canManuallyVerify(member);
+    $('memberCitizenManualBtn').hidden=!manual;
+    $('memberCitizenManualBtn').setAttribute('aria-expanded',String(manual&&manualReviewOpen));
+    $('memberCitizenManualReview').hidden=!manual||!manualReviewOpen;
+    $('memberCitizenManualAttested').disabled=busy||loadingList;
+    $('memberCitizenManualSubmit').disabled=busy||loadingList||!manual||!manualReviewOpen||!$('memberCitizenManualAttested').checked;
+    for(const id of ['memberEditSaveBtn','memberPasswordResetBtn','memberCitizenProofBtn','memberCitizenRejectBtn','memberCitizenRevokeBtn','memberCitizenManualBtn'])
       $(id).disabled=busy||loadingList;
     $('memberCitizenApproveBtn').disabled=busy||loadingList||!proofReview?.loaded||!$('memberCitizenReviewed').checked;
   };
@@ -264,6 +280,39 @@
       window.syncMemberCitizenButtons();
     };
     image.src=url;
+  });
+
+  window.openMemberCitizenManualReview=function(){
+    if(busy||loadingList||!active(context())||!canManuallyVerify(selected()))return;
+    clearProof();
+    manualReviewOpen=true;
+    window.syncMemberCitizenButtons();
+    $('memberCitizenManualAttested').focus?.();
+  };
+
+  window.manuallyVerifyMemberCitizen=()=>run(async(ctx,member)=>{
+    if(!canManuallyVerify(member)||!manualReviewOpen||!$('memberCitizenManualAttested').checked)
+      throw Error('김해시 거주 증빙을 직접 확인한 뒤 확인란을 체크해 주세요.');
+    // Capture the current server state, not the editable member profile form.
+    const fresh=await db.collection('users').doc(ctx.id).get({source:'server'});
+    if(!active(ctx))return;
+    const profile=fresh.data();
+    if(!profile||statusOf(profile)!==statusOf(member)||profile.proofUrl)
+      throw Error('인증 신청이 바뀌었거나 등록된 증빙이 있어요. 새로고침 후 기존 신청을 확인해 주세요.');
+    const name=String(profile.name||'').trim();
+    if(!name)throw Error('회원 이름을 먼저 확인하고 저장해 주세요.');
+    if(!confirm(`${name} 회원을 김해시민으로 인증할까요?\n\n거주 증빙을 직접 확인했다는 기록이 남고, 인증 후 김해시민 요금이 적용됩니다.`))return;
+    if(!active(ctx)||!manualReviewOpen||!$('memberCitizenManualAttested').checked)return;
+    await updateCitizenFromMemberManager(ctx.id,'MANUAL_APPROVED',{
+      actorUid:ctx.uid,isCurrent:()=>active(ctx),expectedProof:'',expectedStatus:profile.verifStatus||'NONE',
+      expectedCitizen:profile.isCitizen===true,expectedName:profile.name,offlineProofReviewed:true
+    });
+    if(!active(ctx))return;
+    Object.assign(member,{isCitizen:true,verifStatus:'APPROVED'});
+    clearProof();
+    window.syncMemberCitizenButtons();
+    window.filterMemberManager();
+    status('김해시민 인증을 완료했어요.');
   });
 
   window.changeMemberCitizenStatus=decision=>run(async(ctx,member)=>{

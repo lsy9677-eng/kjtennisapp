@@ -16,7 +16,7 @@
 <meta content="yes" name="apple-mobile-web-app-capable"/>
 <meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"/>
 <meta content="#14233d" name="theme-color"/>
-<link href="./css/app.bundle.css?v=20261207-batch-selection" rel="stylesheet"/>
+<link href="./css/app.bundle.css?v=20261207-court-refresh-fit" rel="stylesheet"/>
 <style>
 #bookingPushDialog .push-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin:0;font-size:.95rem;font-weight:700;color:inherit;cursor:pointer}
 #bookingPushDialog .push-switch-control{display:inline-flex;align-items:center;gap:7px;position:relative;flex:none}
@@ -318,7 +318,7 @@
 <p id="myReservationEmpty">선택한 날짜의 내 예약이 여기에 표시됩니다.</p>
 </div>
 <div class="schedule-guide" id="scheduleGuide"><span>원하는 시간대를 선택하세요</span><div class="schedule-legend" aria-label="예약 상태 안내"><span><i class="legend-free"></i>가능</span><span><i class="legend-booked"></i>예약</span><span><i class="legend-pending"></i>입금대기</span><span><i class="legend-fixed"></i>정기</span><span><i class="legend-selected"></i>선택</span></div><small>시간표를 좌우로 밀어 확인하세요</small>
-<button class="btn-sm bg-gray" id="btnRefreshReservations" onclick="manualRefreshReservations()" type="button">새로고침</button></div>
+<button class="court-refresh-button" id="btnRefreshReservations" onclick="manualRefreshReservations()" type="button">새로고침</button></div>
 <aside id="memberCancelBar" aria-label="내 예약 일괄 취소" hidden>
 <span role="status">취소할 내 예약을 눌러 체크하세요. <strong id="memberCancelCount">0</strong>건 선택</span>
 <button type="button" class="btn-sm bg-red" id="memberCancelSubmit" onclick="submitMemberCancelSelection()" disabled>선택한 예약 취소 요청</button>
@@ -1121,6 +1121,7 @@
 <div class="inp-row"><label for="rfBankName">은행</label><input id="rfBankName" type="text" placeholder="예: 농협" maxlength="30" required/></div>
 <div class="inp-row"><label for="rfAccountNumber">계좌번호</label><input id="rfAccountNumber" type="text" inputmode="numeric" placeholder="계좌번호를 입력하세요" maxlength="36" required/></div>
 <div class="inp-row"><label for="rfAccountHolder">예금주</label><input id="rfAccountHolder" type="text" placeholder="예금주 이름을 입력하세요" maxlength="40" required/></div>
+<p id="refundAccountPrefillStatus" class="board-field-help" role="status" aria-live="polite"></p>
 <p id="refundFieldError" class="refund-account-error" role="alert"></p>
 </fieldset>
 <button type="submit" class="btn-full bg-red">취소 요청 내용 확인</button>
@@ -3308,12 +3309,14 @@ async function cancelFromList(id, coll) {
         }
         if(id==='modalRefund')document.getElementById('refundAccountForm')?.reset();
     document.getElementById(id).style.display = 'flex';
+    if(id==='modalRefund' && typeof prefillRefundAccount==='function')void prefillRefundAccount();
     if (id === 'modalJoin') {
         setTimeout(() => showJoinRealNameWarning(false), 80);
     }
 }
     function closeModal(id) {
         if(id==='modalUserSettings' && typeof clearLoginEmailChangeFields==='function')clearLoginEmailChangeFields(true);
+        if(id==='modalWrite' && typeof clearSecureRefundWrite==='function')clearSecureRefundWrite();
         if(id==='modalRefund')document.getElementById('refundAccountForm')?.reset();
         document.getElementById(id).style.display = 'none';
     }
@@ -3739,12 +3742,12 @@ let scoreChart = null;
 /* step19-my-reservations-extracted: drawScoreChart moved. */
 
 </script>
-<script src="./js/admin-settings.js?v=20261207-member-controls"></script>
+<script src="./js/admin-settings.js?v=20261207-citizen-manual"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
 <script src="./js/booking-push.js?v=20261207-refund-sms"></script>
-<script src="./js/member-manager.js?v=20261207-member-controls"></script>
+<script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-cancel-notice"></script>
-<script src="./js/board.js?v=20261207-refund-sms"></script>
+<script src="./js/board.js?v=20261207-refund-details"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
 <div class="modal-win" style="max-width:96vw; width:96vw; padding:14px;">

@@ -47,3 +47,54 @@ test('missing or malformed field stays on refund form and focuses the field',()=
         assert.equal(typeof els.refundFieldError.textContent,'string');
     }
 });
+
+function savedFixture(){
+    const ids=['rfBankName','rfAccountNumber','rfAccountHolder'];
+    const elements=Object.fromEntries(ids.map(id=>[id,{id,value:''}]));
+    const handlers=new Map(),calls=[],callbacks=[];
+    const form={
+        addEventListener(name,fn){handlers.set(name,fn);},
+        removeEventListener(name,fn){if(handlers.get(name)===fn)handlers.delete(name);},
+        reset(){handlers.get('reset')?.();for(const id of ids)elements[id].value='';}
+    };
+    Object.assign(elements,{refundAccountForm:form,modalRefund:{style:{display:'flex'}},pstContent:{value:''}});
+    const c={document:{getElementById:id=>elements[id]},window:{},
+        currentUser:{uid:'m1',name:'가상회원'},auth:{currentUser:{uid:'m1'},onAuthStateChanged:fn=>callbacks.push(fn)},
+        bookingRefundPost:async action=>{calls.push(action);return new Promise(resolve=>{c.reply=resolve;});},
+        closeModal:id=>{elements[id].style.display='none';},console};
+    vm.createContext(c);vm.runInContext(board,c);
+    return {c,elements,handlers,calls,callbacks,form};
+}
+test('first refund prefills editable holder; touching any field prevents mixing saved and new account data',async()=>{
+    const {c,elements,handlers,calls}=savedFixture();
+    const pending=c.prefillRefundAccount();
+    assert.equal(elements.rfAccountHolder.value,'가상회원');
+    elements.rfBankName.value='직접 쓴 은행';handlers.get('input')({target:elements.rfBankName});
+    elements.rfAccountHolder.value='다른 예금주';handlers.get('input')({target:elements.rfAccountHolder});
+    c.reply({account:{bank:'기존은행',number:'001239123456',holder:'이전 예금주'}});
+    await pending;
+    assert.equal(elements.rfBankName.value,'직접 쓴 은행');
+    assert.equal(elements.rfAccountNumber.value,'');
+    assert.equal(elements.rfAccountHolder.value,'다른 예금주');
+    assert.deepEqual(calls,['lastRefundAccount']);
+});
+test('prior refund account fills all fields and first-time fallback does not invent a bank',async()=>{
+    let f=savedFixture(),pending=f.c.prefillRefundAccount();
+    f.c.reply({account:{bank:'기존은행',number:'001239123456',holder:'이전 예금주'}});
+    await pending;
+    assert.deepEqual(['rfBankName','rfAccountNumber','rfAccountHolder'].map(k=>f.elements[k].value),['기존은행','001239123456','이전 예금주']);
+    f=savedFixture();pending=f.c.prefillRefundAccount();f.c.reply({account:null});await pending;
+    assert.equal(f.elements.rfBankName.value,'');assert.equal(f.elements.rfAccountHolder.value,'가상회원');
+});
+test('closing and switching accounts reject stale prefill and clear the private draft',async()=>{
+    let f=savedFixture(),pending=f.c.prefillRefundAccount();
+    f.form.reset();f.c.reply({account:{bank:'기존은행',number:'001239123456',holder:'이전 예금주'}});await pending;
+    assert.equal(f.elements.rfAccountNumber.value,'');
+    f=savedFixture();pending=f.c.prefillRefundAccount();
+    vm.runInContext("privateRefundSmsDraft={uid:'m1'};",f.c);f.elements.pstContent.value='private';
+    f.c.auth.currentUser={uid:'m2'};f.callbacks[0](f.c.auth.currentUser);
+    f.c.reply({account:{bank:'기존은행',number:'001239123456',holder:'이전 예금주'}});await pending;
+    assert.equal(f.elements.rfAccountNumber.value,'');
+    assert.equal(f.elements.rfAccountHolder.value,'');
+    assert.equal(f.elements.pstContent.value,'');
+});
