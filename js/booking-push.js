@@ -6,7 +6,7 @@
     const key='kj-booking-push-device-v1';
     const noticeIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
     const noticeSessionKey='kjtennis-booking-notice-link';
-    let linkSequence=0;
+    let linkSequence=0,inboxSequence=0,inboxPage=1,inboxPages=1;
     let account=null, view=null, busy=false, sdkPromise, foreground=false;
     const defaultNotes=Object.freeze({
         member:'예약 상세의 계좌와 금액을 확인해 입금해 주세요. 관리자 승인 후 예약이 확정됩니다.',
@@ -85,20 +85,42 @@
         }
         setButtons();
     }
-    async function loadInbox(){
-        const user=auth.currentUser?.uid;
+    async function loadInbox(page=inboxPage){
+        const user=auth.currentUser?.uid, seq=++inboxSequence;
         const list=$('bookingPushInbox');
+        const current=()=>user===auth.currentUser?.uid&&seq===inboxSequence;
+        $('bookingInboxPrevious').disabled=true;
+        $('bookingInboxNext').disabled=true;
+        $('bookingInboxDelete').disabled=true;
         try{
-            const {entries}=await call('inbox');
-            if(user!==auth.currentUser?.uid)return;
+            const {entries,policy,page:actual,pageCount,total}=await call('inbox',{page,pageSize:Number($('bookingInboxPageSize').value)});
+            if(!current())return;
+            inboxPage=actual||1;
+            inboxPages=pageCount||1;
+            $('bookingInboxPage').textContent=inboxPage+' / '+inboxPages+' 페이지 · '+(total??entries.length)+'개';
+            $('bookingInboxPrevious').disabled=inboxPage<=1;
+            $('bookingInboxNext').disabled=inboxPage>=inboxPages;
+            if(policy&&!$('bookingInboxRetention').open){
+                $('bookingInboxCount').value=String(policy.count);
+                $('bookingInboxDays').value=String(policy.days);
+            }
             list.replaceChildren();
-            if(!entries.length){list.textContent='아직 가예약·취소 알림이 없어요.';return;}
+            if(!entries.length){list.textContent='저장된 예약 알림이 없어요.';return;}
             entries.forEach(n=>{
                 const item=document.createElement('article');
                 item.className='settings-section';
                 const h=document.createElement('strong');h.textContent=n.title;
+                const label=document.createElement('label'), check=document.createElement('input');
+                label.className='booking-inbox-select';
+                check.type='checkbox';check.value=n.id;
+                check.setAttribute('aria-label',n.title+' 알림 삭제 선택');
+                check.onchange=()=>$('bookingInboxDelete').disabled=!list.querySelector('input:checked');
+                label.append(check,h);item.append(label);
+                const stamp=document.createElement('small');
+                if(Number.isFinite(n.bookingAt))stamp.textContent=new Date(n.bookingAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'});
+                if(stamp.textContent)item.append(stamp);
                 const p=document.createElement('p');p.textContent=n.body;p.style.whiteSpace='pre-line';
-                item.append(h,p);
+                item.append(p);
                 if(n.bank){const bank=document.createElement('p');bank.textContent='입금 계좌: '+n.bank;item.append(bank);}
                 if(n.role==='admin'&&message[n.delivery]){
                     const report=document.createElement('small');report.textContent=message[n.delivery];item.append(report);
@@ -107,13 +129,14 @@
                     const button=document.createElement('button');
                     button.type='button';button.className='account-secondary';
                     button.textContent=n.kind==='refund_requested'&&n.role==='admin'?'취소 요청 글 열기':
+                        n.pendingCancel?'가예약 취소 요청 열기':
                         n.kind==='received'&&n.role==='admin'?'해당 예약 열기':'알림 자세히 보기';
                     button.onclick=()=>openNotice(n.id);
                     item.append(button);
                 }
                 list.append(item);
             });
-        }catch(e){if(user===auth.currentUser?.uid)list.textContent=e.message;}
+        }catch(e){if(current())list.textContent=e.message;}
     }
     function showNoticeDetail(title,body){
         const detail=$('bookingNoticeDetail');
@@ -134,7 +157,8 @@
             if(!stillCurrent())return;
             const fromAdmin=notice.kind==='received'&&notice.role==='admin';
             const refundAdmin=notice.role==='admin'&&notice.kind==='refund_requested'&&typeof notice.postId==='string';
-            if((fromAdmin&&notice.approval)||refundAdmin){
+            const pendingAdmin=notice.role==='admin'&&notice.kind==='cancel_requested'&&notice.pendingCancel;
+            if((fromAdmin&&notice.approval)||refundAdmin||pendingAdmin){
                 for(let i=0;i<40&&stillCurrent()&&!(currentUser?.uid===uid&&isAdmin);i++){
                     if(!$('bookingNoticeDetail').open)return;
                     await new Promise(resolve=>setTimeout(resolve,125));
@@ -155,12 +179,13 @@
                 }else{
                     $('bookingNoticeDetail').close();
                     goTab('list');
-                    openGroupApprove(encodeURIComponent(JSON.stringify(notice.approval)));
+                    if(pendingAdmin)openPendingCancellationNotice(notice.pendingCancel);
+                    else openGroupApprove(encodeURIComponent(JSON.stringify(notice.approval)));
                 }
                 return;
             }
             if(!$('bookingNoticeDetail').open)return;
-            showNoticeDetail(notice.title,[notice.body,notice.bank?'입금 계좌: '+notice.bank:'',fromAdmin?'이미 승인·취소되었거나 이용 시간이 지나 승인할 수 없어요.':''].filter(Boolean).join('\n'));
+            showNoticeDetail(notice.title,[notice.body,notice.bank?'입금 계좌: '+notice.bank:'',fromAdmin?'이미 승인·취소되었거나 이용 시간이 지나 승인할 수 없어요.':'',notice.pendingCancel===null?'이미 처리되었거나 현재 취소할 수 있는 가예약이 없어요.':''].filter(Boolean).join('\n'));
         }catch(error){
             if(stillCurrent()&&$('bookingNoticeDetail').open)showNoticeDetail('예약 알림',error.message);
         }
@@ -179,7 +204,9 @@
         const uid=auth.currentUser.uid;
         const dlg=$('bookingPushDialog');
         if(!dlg.open)dlg.showModal();
-        view=null; $('bookingPushAdmin').hidden=true;
+        view=null; inboxPage=1;
+        $('bookingInboxRetention').open=false;
+        $('bookingPushAdmin').hidden=true;
         $('bookingPushInbox').replaceChildren();
         setButtons();
         status('설정을 불러오는 중…');
@@ -251,7 +278,29 @@
             try{await call('test',{token});status('테스트 알림을 요청했어요. 휴대폰에 실제로 뜨는지 확인해 주세요.');}catch(e){status(e.message);}
             finally{busy=false;setButtons();}
         };
-        $('bookingPushReload').onclick=loadInbox;
+        $('bookingPushReload').onclick=()=>loadInbox();
+        $('bookingInboxPrevious').onclick=()=>loadInbox(inboxPage-1);
+        $('bookingInboxNext').onclick=()=>loadInbox(inboxPage+1);
+        $('bookingInboxPageSize').onchange=()=>loadInbox(1);
+        $('bookingInboxDelete').onclick=async()=>{
+            const ids=[...$('bookingPushInbox').querySelectorAll('input:checked')].map(el=>el.value);
+            if(!ids.length||!confirm('선택한 알림 '+ids.length+'개를 지울까요? 예약과 게시글은 지워지지 않아요.'))return;
+            $('bookingInboxDelete').disabled=true;
+            try{await call('deleteInbox',{ids});await loadInbox();}
+            catch(e){status(e.message);$('bookingInboxDelete').disabled=false;}
+        };
+        $('bookingInboxSave').onclick=async()=>{
+            const days=Number($('bookingInboxDays').value),count=Number($('bookingInboxCount').value);
+            if(!confirm('이 계정의 알림을 최대 '+count+'개'+(days?', '+days+'일':'')+'까지만 보관할까요? 기준을 넘은 알림은 복구할 수 없어요.'))return;
+            $('bookingInboxSave').disabled=true;
+            try{
+                await call('saveInboxPolicy',{days,count});
+                $('bookingInboxRetention').open=false;
+                await loadInbox(1);
+                status('보관 설정을 저장했어요. 기준을 넘은 알림은 자동으로 정리돼요.');
+            }catch(e){status(e.message);}
+            finally{$('bookingInboxSave').disabled=false;}
+        };
         $('bookingPushAdminSave').onclick=async()=>{
             if(busy||!view?.admin)return;
             busy=true;setButtons();

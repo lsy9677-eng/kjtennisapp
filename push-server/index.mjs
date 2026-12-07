@@ -18,7 +18,44 @@ const settingsRef=db.doc('_bookingNoticeControl/settings');
 const phones=db.collection('_bookingNoticeDevices');
 const jobs=db.collection('_bookingNoticeOutbox');
 const seen=db.collection('_bookingNoticeEvents');
-const inboxFor=uid=>db.collection('_bookingNoticeUsers').doc(uid).collection('inbox');
+const noticeUsers=db.collection('_bookingNoticeUsers');
+const inboxFor=uid=>noticeUsers.doc(uid).collection('inbox');
+const inboxPolicy=d=>({
+    count:[10,20,50,100].includes(d?.count)?d.count:100,
+    days:[0,7,30,90].includes(d?.days)?d.days:0,
+});
+const dayMs=86400000;
+const inboxOrder=uid=>inboxFor(uid).orderBy('bookingAt','desc');
+async function trimInbox(uid,known){
+    const policy=known||inboxPolicy((await noticeUsers.doc(uid).get()).data());
+    const cutoff=policy.days?Date.now()-policy.days*dayMs:0;
+    // A bounded batch protects the reservation workload on the shared scheduler.
+    const old=await inboxOrder(uid).offset(policy.count).limit(150).get();
+    const aged=cutoff?await inboxFor(uid).where('bookingAt','<',cutoff).orderBy('bookingAt').limit(150).get():null;
+    const refs=new Map([...old.docs,...(aged?.docs||[])].map(d=>[d.id,d.ref]));
+    if(!refs.size)return false;
+    const batch=db.batch();
+    for(const ref of refs.values())batch.delete(ref);
+    await batch.commit();
+    return old.size===150||aged?.size===150;
+}
+async function trimDueInboxes(){
+    const now=Date.now();
+    const due=await noticeUsers.where('cleanupAt','<=',now).orderBy('cleanupAt').limit(20).get();
+    const start=Date.now();
+    for(const item of due.docs){
+        if(Date.now()-start>15000)break;
+        try{
+            const previous=item.data();
+            const more=await trimInbox(item.id,inboxPolicy(previous));
+            await db.runTransaction(async tx=>{
+                const fresh=(await tx.get(item.ref)).data();
+                if(!fresh||fresh.cleanupAt!==previous.cleanupAt)return;
+                tx.update(item.ref,{cleanupAt:fresh.days||more?Date.now()+(more?300000:3600000):FieldValue.delete()});
+            });
+        }catch{ /* One user's housekeeping must not block reservation delivery. */ }
+    }
+}
 const ready=()=>readyFlag.value() && /^[A-Za-z0-9_-]{87}$/.test(vapid.value());
 const tokenOk=t=>typeof t==='string'&&/^[A-Za-z0-9:_-]{20,512}$/.test(t);
 const testDelay=30_000;
@@ -175,7 +212,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             if(!memberOn&&!adminOn)return {queued:false};
             const owner=(await tx.get(db.collection('users').doc(uid))).data();
             if(!owner)return {queued:false};
-            let key,details,title;
+            let key,details,title,pendingSlots;
             if(postId){
                 const post=(await tx.get(db.collection('posts').doc(postId))).data();
                 const at=post?.at?.toMillis?.()??0;
@@ -188,6 +225,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
                 const docs=await tx.getAll(...ids.map(id=>db.collection('reservations').doc(id)));
                 const active=docs.map(doc=>({id:doc.id,d:doc.data()})).filter(({id,d})=>d?.uid===uid&&d.status==='PENDING'&&cancellationSlot(d,id,now));
                 if(active.length!==ids.length)throw new HttpsError('failed-precondition','가예약의 상태가 바뀌었어요. 예약 내역을 다시 확인해 주세요.');
+                pendingSlots=active.map(({id,d})=>({id,key:removalKey(id,d)}));
                 const slots=active.map(({d})=>d.date+' '+d.court+'코트 '+d.time+'시').sort();
                 key='pending:'+idHash(active.map(({id,d})=>id+':'+(d.requestId||d.at?.toMillis?.()||'')).sort().join('|'));
                 details=slots.length>3?slots.slice(0,3).join(' · ')+' 외 '+(slots.length-3)+'칸':slots.join(' · ');
@@ -206,7 +244,9 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             tx.create(event,{bookingAt:now,total:admins.length+Number(memberOn),adminQueued:admins.length>0});
             tx.set(budget,{bookingAt:now,count:count+1});
             for(const admin of admins)stageNotice(tx,{uid:admin.id,id:idHash(event.id+':'+admin.id),role:'admin',
-                kind:'cancel_requested',bookingAt:now,title,body,bank:'',lockedScreenBody:[name?'예약자: '+name:'',details].filter(Boolean).join(' · ').slice(0,160)});
+                kind:'cancel_requested',bookingAt:now,title,body,bank:'',
+                ...(pendingSlots?{pendingOwner:uid,pendingSlots}:{}),
+                lockedScreenBody:[name?'예약자: '+name:'',details].filter(Boolean).join(' · ').slice(0,160)});
             if(memberOn){
                 const memberDetails=postId?'취소/환불 게시판에 요청이 등록되었습니다.':details;
                 stageNotice(tx,{uid,id:idHash(event.id+':'+uid),role:'member',kind:'cancel_requested',bookingAt:now,title:title+' 접수',
@@ -251,9 +291,14 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
     case 'detail': {
         if(!noticeIdOk(data.id))throw new HttpsError('invalid-argument','유효하지 않은 알림입니다.');
         const item=(await inboxFor(uid).doc(data.id).get()).data();
-        if(!item||(item.role==='admin'&&!await adminRole(uid)))throw new HttpsError('not-found','이 계정에서 열 수 있는 알림이 아닙니다.');
+        const policy=inboxPolicy((await noticeUsers.doc(uid).get()).data());
+        if(!item||(item.role==='admin'&&!await adminRole(uid))||
+           (policy.days&&item.bookingAt<Date.now()-policy.days*dayMs))
+            throw new HttpsError('not-found','삭제되었거나 이 계정에서 열 수 없는 알림이에요.');
         const detail={id:data.id,title:item.title,body:item.body,bank:item.bank,kind:item.kind||null,role:item.role};
         if(item.role==='admin'&&item.kind==='refund_requested'&&postIdOk(item.postId))return {...detail,postId:item.postId};
+        if(item.role==='admin'&&item.kind==='cancel_requested'&&Array.isArray(item.pendingSlots))
+            return {...detail,pendingCancel:await resolvePendingCancellation(item,Date.now())};
         if(item.role!=='admin'||item.kind!=='received')return detail;
         // A link grants no privileges and performs no booking write.
         if(typeof item.requestId!=='string'||item.requestId.length>200)return {...detail,approval:null};
@@ -262,16 +307,65 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         return {...detail,approval:approvalTarget(rows,item,Date.now())};
     }
     case 'inbox': {
-        const [docs,admin]=await Promise.all([inboxFor(uid).orderBy('bookingAt','desc').limit(20).get(),adminRole(uid)]);
-        return {entries:docs.docs.filter(d=>admin||d.data().role!=='admin').map(x=>{
-            const {title,body,bank,bookingAt,role,delivery,kind}=x.data();
-            return {id:x.id,title,body,bank,bookingAt,role,delivery,kind:kind||null};
+        const pageSize=data.pageSize===20?20:10;
+        const user=noticeUsers.doc(uid);
+        const [admin,profile]=await Promise.all([adminRole(uid),user.get()]);
+        const policy=inboxPolicy(profile.data());
+        const cutoff=policy.days?Date.now()-policy.days*dayMs:0;
+        const docs=await inboxOrder(uid).limit(policy.count+1).get();
+        if(docs.size>policy.count||docs.docs.some(d=>cutoff&&(d.data().bookingAt||0)<cutoff)){
+            if(!profile.data()?.cleanupAt)await user.set({cleanupAt:Date.now()},{merge:true});
+        }
+        const allowed=docs.docs.slice(0,policy.count).filter(d=>(admin||d.data().role!=='admin')&&(d.data().bookingAt||0)>=cutoff);
+        const pageCount=Math.max(1,Math.ceil(allowed.length/pageSize));
+        const page=Number.isInteger(data.page)?Math.min(pageCount,Math.max(1,data.page)):1;
+        // Clients from before paging still receive the entries array.
+        return {page,pageCount,total:allowed.length,policy,entries:allowed.slice((page-1)*pageSize,page*pageSize).map(x=>{
+            const {title,body,bank,bookingAt,role,delivery,kind,pendingSlots}=x.data();
+            return {id:x.id,title,body,bank,bookingAt,role,delivery,kind:kind||null,
+                pendingCancel:role==='admin'&&kind==='cancel_requested'&&Array.isArray(pendingSlots)};
         })};
+    }
+    case 'saveInboxPolicy': {
+        const policy=inboxPolicy(data);
+        if(data.count!==policy.count||data.days!==policy.days)
+            throw new HttpsError('invalid-argument','보관 개수와 기간을 다시 선택해 주세요.');
+        const ref=noticeUsers.doc(uid);
+        await ref.set({...policy,cleanupAt:Date.now()},{merge:true});
+        return {policy};
+    }
+    case 'deleteInbox': {
+        const ids=Array.isArray(data.ids)?[...new Set(data.ids)]:[];
+        if(!ids.length||ids.length>20||!ids.every(noticeIdOk))
+            throw new HttpsError('invalid-argument','지울 알림을 선택해 주세요.');
+        const batch=db.batch();
+        for(const id of ids)batch.delete(inboxFor(uid).doc(id));
+        await batch.commit();
+        return {removed:ids.length};
     }
     default: throw new HttpsError('invalid-argument','지원하지 않는 요청입니다.');
     }
 });
 
+async function resolvePendingCancellation(item,now){
+    if(!item.pendingSlots.length||item.pendingSlots.length>60||typeof item.pendingOwner!=='string')return null;
+    const refs=item.pendingSlots.filter(e=>typeof e?.id==='string'&&/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(e.id));
+    if(refs.length!==item.pendingSlots.length)return null;
+    const docs=await db.getAll(...refs.map(e=>db.collection('reservations').doc(e.id)));
+    const details=[];
+    let name='';
+    docs.forEach((doc,i)=>{
+        const d=doc.data();
+        if(d?.uid!==item.pendingOwner||d?.status!=='PENDING'||!cancellationSlot(d,doc.id,now)||removalKey(doc.id,d)!==refs[i].key||
+            Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')<=now)return;
+        const at=d.at||d.createdAt||d.pendingAt;
+        const stamp=Number.isInteger(at?.seconds)?at.seconds*1000+(at.nanoseconds||0)/1000000:(at?.toMillis?.()||null);
+        const identity=JSON.stringify([d.requestId||null,d.uid||null,stamp,d.name||'',d.phone||'',d.center||'',d.date||'',d.court,d.time]);
+        name||=safeLine(d.name,40);
+        details.push({id:doc.id,date:d.date,court:d.court,time:d.time,identity});
+    });
+    return details.length?{name,details}:null;
+}
 async function enqueue(base) {
     if(!ready()||base?.center!=='국제'||base?.status!=='PENDING'||base?.paymentUid!=='TRANSFER'||
         typeof base?.requestId!=='string'||base.requestId.length>200)return;
@@ -388,6 +482,11 @@ async function deliver(jobRef) {
     const claim=await db.runTransaction(async tx=>{
         const j=(await tx.get(jobRef)).data();
         if(!j||j.state!=='queued')return null;
+        const inbox=inboxFor(j.uid).doc(jobRef.id);
+        if(!(await tx.get(inbox)).exists){
+            tx.update(jobRef,{state:'stopped',finishedAt:FieldValue.serverTimestamp()});
+            return null;
+        }
         const cfg=normalizeSettings((await tx.get(settingsRef)).data());
         const selected=cfg[j.role] && j.bookingAt>=cfg[j.role+'Since'];
         const fresh=Date.now()-j.bookingAt<=DEFAULT_TTL;
@@ -422,10 +521,19 @@ async function deliver(jobRef) {
         }
     }catch(_){delivery='unknown';}
     // Do not blindly retry after a lost provider response; the inbox remains the source of truth.
-    const batch=db.batch();
-    batch.update(jobRef,{state:'finished',delivery,accepted,failed,finishedAt:FieldValue.serverTimestamp()});
-    batch.update(inboxFor(claim.uid).doc(jobRef.id),{delivery});
-    await batch.commit();
+    const inbox=inboxFor(claim.uid).doc(jobRef.id);
+    await db.runTransaction(async tx=>{
+        const exists=(await tx.get(inbox)).exists;
+        tx.update(jobRef,{state:'finished',delivery,accepted,failed,finishedAt:FieldValue.serverTimestamp()});
+        if(exists)tx.update(inbox,{delivery});
+    });
+    // Schedule retention independent of FCM success or device registration.
+    const owner=noticeUsers.doc(claim.uid);
+    await db.runTransaction(async tx=>{
+        const profile=(await tx.get(owner)).data();
+        if(!profile?.cleanupAt)tx.set(owner,{cleanupAt:Date.now()},{merge:true});
+    });
+
 }
 export const deliverBookingPush=onDocumentCreated({...opt,document:'_bookingNoticeOutbox/{id}'},async event=>{
     if(event.data)await deliver(event.data.ref);
@@ -437,11 +545,14 @@ export const recoverBookingPush=onSchedule({...opt,schedule:'every 5 minutes',ti
         await db.runTransaction(async tx=>{
             const j=(await tx.get(ref.ref)).data();
             if(j?.state==='sending'&&j.attemptAt<Date.now()-180_000){
+                const inbox=inboxFor(j.uid).doc(ref.id);
+                const exists=(await tx.get(inbox)).exists;
                 tx.update(ref.ref,{state:'finished',delivery:'unknown'});
-                tx.update(inboxFor(j.uid).doc(ref.id),{delivery:'unknown'});
+                if(exists)tx.update(inbox,{delivery:'unknown'});
             }
         });
     }
+    await trimDueInboxes().catch(()=>{});
     const queued=await jobs.where('state','==','queued').limit(40).get();
     for(const j of queued.docs)await deliver(j.ref);
     // An overlapping sweep recovers a missed Firestore event without a week of
