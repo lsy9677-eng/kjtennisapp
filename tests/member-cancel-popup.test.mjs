@@ -72,7 +72,7 @@ test('admin checklist groups by court, checks only the clicked confirmed slot, a
     const file=js.slice(start,js.indexOf('function handleCancelClick',start));
     const el=()=>({textContent:'',children:[],style:{display:'flex'},classList:{remove(){},add(){}},append(...x){this.children.push(...x);}});
     const status=el(),list=el(),button=el(),edit=el(),cancel=el(),save=el();
-    const root={querySelector(s){return s==='p'?status:s.includes('approve')?button:s.includes('edit')?edit:s.includes('cancel')?cancel:list;}};
+    const root={querySelector(s){return s==='p'?status:s.includes('action="approve"')?button:s.includes('action="edit"')?edit:s.includes('action="cancel"')?cancel:list;}};
     const date='2099-01-02',center='국제';
     const row=(time,court,uid,key,extra={})=>({uid,time,court,date,center,key,name:'동명이인',phone:'01000000000',status:'PENDING',...extra});
     const records={
