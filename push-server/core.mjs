@@ -118,25 +118,14 @@ export function planCancellation(event,key,settings,adminIds){
             lockedScreenBody:[who,details,reason].filter(Boolean).join(' · ').slice(0,160)};
     });
 }
-function noticeReservationRows(rows,notice){
-    if(notice.kind!=='received'||notice.role!=='admin'||!bookingIdRe.test(notice.requestId??'')||
-       !userIdOK(notice.ownerUid)||!isoDate(notice.date)||!Number.isFinite(notice.bookingAt)||notice.bookingAt<=0||
-       !Array.isArray(rows)||!rows.length||rows.length>24)return [];
-    return rows.filter(({id,d})=>d?.requestId===notice.requestId&&d.uid===notice.ownerUid&&d.date===notice.date&&d.center==='국제'&&
-        Math.floor(epoch(d.at))===Math.floor(notice.bookingAt)&&slotOk(d)&&id===['국제',d.date,d.court,d.time].join('_'));
-}
-export function noticeReservationTarget(rows,notice){
-    const matching=noticeReservationRows(rows,notice).filter(({d})=>['PENDING','BOOKED'].includes(d.status))
-        .sort((a,b)=>a.d.court-b.d.court||a.d.time-b.d.time);
-    if(!matching.length)return null;
-    const first=matching[0].d;
-    return {name:safeLine(first.name,40),date:first.date,center:'국제',
-        slots:matching.map(({d})=>({court:d.court,time:d.time,status:d.status}))};
-}
 export function approvalTarget(rows, notice, now){
+    if(notice.kind!=='received'||notice.role!=='admin'||!bookingIdRe.test(notice.requestId??'')||
+       !userIdOK(notice.ownerUid)||!isoDate(notice.date)||!rows.length||rows.length>24)return null;
     const details=[];let first;
-    for(const {id,d} of noticeReservationRows(rows,notice)){
-        if(d.status!=='PENDING'||d.paymentUid!=='TRANSFER'||d.source!=='WEB_APP_V10'||d.actorRole!=='USER'||
+    for(const {id,d} of rows){
+        if(d?.requestId!==notice.requestId||d.uid!==notice.ownerUid||d.date!==notice.date||d.center!=='국제'||
+           d.status!=='PENDING'||d.paymentUid!=='TRANSFER'||d.source!=='WEB_APP_V10'||d.actorRole!=='USER'||
+           epoch(d.at)!==notice.bookingAt||!slotOk(d)||id!==['국제',d.date,d.court,d.time].join('_')||
            Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')<=now)continue;
         first??=d;
         // Admin SDK floors to milliseconds; the browser approval guard retains fractional milliseconds.

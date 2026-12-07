@@ -200,6 +200,35 @@
         $('copyRefundAccount').onclick=null;
         $('copyRefundAccount').hidden=true;
     }
+    // Legacy stored notices expose the schedule, not the request ID. Read only
+    // those exact slots and verify the original server-issued notice fingerprint.
+    async function resolveOriginalBooking(notice, uid){
+        if(notice.role!=='admin'||notice.kind!=='received'||!isAdmin||
+           currentUser?.uid!==uid||!noticeIdOk(notice.id)||!window.crypto?.subtle)return null;
+        const line=typeof notice.body==='string'?notice.body.split('\n',1)[0]:'';
+        const [date,...groups]=line.split(' · ');
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!groups.length||groups.length>8)return null;
+        const slots=[];
+        for(const group of groups){
+            const match=/^([1-8])코트 ((?:(?:[0-9]|1[0-9]|2[0-3])시)(?:, (?:[0-9]|1[0-9]|2[0-3])시)*)$/.exec(group);
+            if(!match)continue;
+            for(const hour of match[2].split(', '))slots.push({court:Number(match[1]),time:Number(hour.slice(0,-1))});
+        }
+        if(!slots.length||slots.length>24)return null;
+        const results=await Promise.all(slots.map(async ({court,time})=>{
+            const id=['국제',date,court,time].join('_');
+            const snap=await db.collection('reservations').doc(id).get({source:'server'});
+            const data=snap.data();
+            if(!data||data.date!==date||data.center!=='국제'||data.court!==court||data.time!==time||
+               !['PENDING','BOOKED'].includes(data.status)||!/^[A-Za-z0-9_.:-]{1,200}$/.test(data.requestId??''))return null;
+            const digest=await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode('booking-received:'+data.requestId+':'+uid));
+            const fingerprint=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+            if(fingerprint!==notice.id)return null;
+            return {name:typeof data.name==='string'?data.name.slice(0,40):'',court,time,status:data.status};
+        }));
+        const found=results.filter(Boolean).sort((a,b)=>a.court-b.court||a.time-b.time);
+        return found.length?{name:found[0].name,date,slots:found}:null;
+    }
     async function openNotice(id){
         const uid=auth.currentUser?.uid;
         if(!uid||!noticeIdOk(id))return;
@@ -235,7 +264,8 @@
                 if(received&&!notice.approval){
                     goTab('list');
                     if(hint){hint.textContent='';hint.hidden=true;}
-                    const booking=notice.reservation;
+                    const booking=await resolveOriginalBooking(notice,uid);
+                    if(!stillCurrent()||!isAdmin||!$('bookingNoticeDetail').open)return;
                     if(booking?.slots?.length){
                         const status={PENDING:'가예약',BOOKED:'예약 확정'};
                         const hours=booking.slots.map(s=>s.court+'코트 · '+String(s.time).padStart(2,'0')+':00~'+String(s.time+1).padStart(2,'0')+':00 · '+status[s.status]);

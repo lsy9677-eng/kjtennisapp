@@ -3,7 +3,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {MessageChannel} from 'node:worker_threads';
-import {changeSettings,normalizeSettings,pendingGroup,planNotices,approvalTarget,noticeReservationTarget,cancellationSlot,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,approvedSlot,planApproval} from '../push-server/core.mjs';
+import {changeSettings,normalizeSettings,pendingGroup,planNotices,approvalTarget,cancellationSlot,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,approvedSlot,planApproval} from '../push-server/core.mjs';
 const at=Date.parse('2026-12-07T04:10:00Z');
 const time=ms=>({toMillis:()=>ms});
 const cfg={member:true,admin:true,memberNote:'입금 후 확인해 주세요.',adminNote:'예약 현황을 확인하세요.'};
@@ -83,22 +83,6 @@ test('cancellation distinguishes confirmed, provisional and grouped expiry, not 
     assert.deepEqual(planCancellation(booked,'slot',changeSettings({},cfg,at+2),['staff']),[]);
 });
 
-test('old admin request notification opens the exact confirmed booking without reviving approval',()=>{
-    const [,staff]=planNotices(pendingGroup(rows,base,at+1000),changeSettings({},cfg,at-1),['staff'],null,null);
-    const confirmed=rows.map(({id,d})=>({id,d:{...d,status:'BOOKED',name:'변경된 표시 이름'}}));
-    const past=Date.parse('2026-12-30T00:00:00Z');
-    assert.equal(approvalTarget(confirmed,staff,at+1000),null);
-    assert.equal(approvalTarget(rows,staff,past),null);
-    assert.deepEqual(noticeReservationTarget(confirmed,staff),{name:'변경된 표시 이름',center:'국제',date:base.date,
-        slots:[{court:2,time:19,status:'BOOKED'},{court:2,time:20,status:'BOOKED'}]});
-    const reused=[{id:rows[0].id,d:{...confirmed[0].d,requestId:'another-request',at:time(at+2000)}}];
-    assert.equal(noticeReservationTarget(reused,staff),null);
-    assert.equal(noticeReservationTarget(confirmed,{...staff,ownerUid:'different'}),null);
-    assert.equal(noticeReservationTarget(confirmed,{...staff,role:'member'}),null);
-    assert.equal(noticeReservationTarget([{id:rows[0].id,d:{...confirmed[0].d,at:time(at+1)}}],staff),null);
-    assert.equal(noticeReservationTarget([{id:rows[0].id,d:{...confirmed[0].d,status:'CANCELED'}}],staff),null);
-    assert.deepEqual(noticeReservationTarget(rows.map(({id,d})=>({id,d:{...d,at:time(at+0.53)}})),staff).slots.map(s=>s.status),['PENDING','PENDING']);
-});
 test('processing notices default on per admin; opting out leaves new requests and member results intact',()=>{
     const settings=changeSettings({},cfg,at-1);
     const admins=[{id:'muted',profile:{adminProcessingNotices:false}},{id:'explicit',profile:{adminProcessingNotices:true}},{id:'default'}];

@@ -6,7 +6,7 @@ import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,approvalTarget,noticeReservationTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
+import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -388,7 +388,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         if(typeof item.requestId!=='string'||item.requestId.length>200)return {...detail,approval:null};
         const docs=await db.collection('reservations').where('requestId','==',item.requestId).limit(25).get();
         const rows=docs.docs.map(doc=>({id:doc.id,d:doc.data()}));
-        return {...detail,approval:approvalTarget(rows,item,Date.now()),reservation:noticeReservationTarget(rows,item)};
+        return {...detail,approval:approvalTarget(rows,item,Date.now())};
     }
     case 'inbox': {
         const pageSize=data.pageSize===20?20:10;
