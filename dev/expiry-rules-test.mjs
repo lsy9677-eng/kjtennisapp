@@ -29,13 +29,17 @@ try {
         const db=context.firestore();
         await set(db,'users/approved-admin',{isAdmin:true});
         await set(db,'users/other',{name:'Legacy member'});
+        await set(db,'users/old-google',{name:'Legacy Google member',isCitizen:null,verifStatus:''});
         await set(db,policy,{enabled:true,minutes:60,mode:'unapproved',activeSince:Timestamp.fromMillis(since)});
         await set(db,audit,{name:'Synthetic'});
     });
     // Current email/password registration, profile update, and administrator assignment.
     await assertSucceeds(set(user,'users/member',{isAdmin:false,name:'Test',verifStatus:'NONE'}));
     await assertSucceeds(change(user,'users/member',{name:'Updated Test'}));
-    await assertSucceeds(change(other,'users/other',{name:'Legacy updated',isAdmin:false}));
+    await assertSucceeds(change(other,'users/other',{name:'Legacy updated',isAdmin:false,isCitizen:false,verifStatus:'NONE'}));
+    const oldGoogle=e.authenticatedContext('old-google').firestore();
+    await assertSucceeds(change(oldGoogle,'users/old-google',{name:'Google updated',isAdmin:false,isCitizen:false,verifStatus:'NONE'}));
+    await assertFails(change(oldGoogle,'users/old-google',{isCitizen:'true'}));
     await assertFails(change(user,'users/member',{isAdmin:true}));
     await assertFails(change(other,'users/other',{isAdmin:true}));
     await assertFails(set(user,'users/another',{isAdmin:false}));

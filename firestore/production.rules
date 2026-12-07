@@ -51,13 +51,20 @@ service cloud.firestore {
         !next.keys().hasAny(['approvedAt', 'rejectedAt', 'citizenReviewedBy']);
     }
 
+    function normalizedCitizenStatus(d) {
+      let status = d.get('verifStatus', 'NONE');
+      return status == null || status == '' ? 'NONE' : status;
+    }
+
     function memberCanUpdateProfile() {
       let next = request.resource.data;
       let prev = resource.data;
       let changed = next.diff(prev).affectedKeys();
       return next.get('isAdmin', false) == prev.get('isAdmin', false) &&
         !changed.hasAny(['approvedAt', 'rejectedAt', 'citizenReviewedBy']) &&
-        (!changed.hasAny(['isCitizen', 'verifStatus', 'proofUrl']) ||
+        ((!changed.hasAny(['proofUrl']) && normalizedCitizenStatus(next) == normalizedCitizenStatus(prev) &&
+          (next.get('isCitizen', false) == prev.get('isCitizen', false) ||
+            (next.get('isCitizen', false) == false && prev.get('isCitizen', false) == null))) ||
           (next.get('isCitizen', false) == false && next.get('verifStatus', '') == 'PENDING' &&
             next.get('proofUrl', '') is string && next.get('proofUrl', '').size() > 0 &&
             next.get('proofUrl', '') != prev.get('proofUrl', '')));
