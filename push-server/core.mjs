@@ -88,6 +88,20 @@ export function expiryCancellation(d){
        !userIdOK(d.uid)||!isoDate(d.date)||!Array.isArray(d.slots)||!d.slots.length||d.slots.length>24||!d.slots.every(slotOk))return null;
     return {uid:d.uid,name:d.name,date:d.date,at,status:'PENDING',slots:d.slots,expired:true};
 }
+// Old and unset profiles keep receiving processing notices.
+export const adminProcessingEnabled=profile=>profile?.adminProcessingNotices!==false;
+const clockOk=v=>typeof v==='string'&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(v);
+export function parseQuietHours(value){
+    if(typeof value?.enabled!=='boolean'||!clockOk(value.start)||!clockOk(value.end)||value.start===value.end)return null;
+    return {enabled:value.enabled,start:value.start,end:value.end};
+}
+export const quietHoursFrom=profile=>parseQuietHours(profile?.adminQuietHours)??{enabled:false,start:'22:00',end:'07:00'};
+export function isQuietAt(profile,at){
+    const {enabled,start,end}=quietHoursFrom(profile);
+    if(!enabled||!Number.isFinite(at))return false;
+    const clock=new Date(at+9*3600000).toISOString().slice(11,16);
+    return start<end?clock>=start&&clock<end:clock>=start||clock<end;
+}
 export function planCancellation(event,key,settings,adminIds){
     const cfg=normalizeSettings(settings);
     const recipients=[];
@@ -99,7 +113,7 @@ export function planCancellation(event,key,settings,adminIds){
     const name=safeLine(event.name,40);
     return recipients.map(([uid,role])=>{
         const who=role==='admin'&&name?'예약자: '+name:'';
-        return {uid,role,kind:'canceled',id:idHash('booking-canceled:'+key+':'+uid),bookingAt:event.at,title,bank:'',
+        return {uid,role,kind:'canceled',...(event.expired?{expiry:true}:{}),id:idHash('booking-canceled:'+key+':'+uid),bookingAt:event.at,title,bank:'',
             body:[who,details,reason].filter(Boolean).join('\n').slice(0,240),
             lockedScreenBody:[who,details,reason].filter(Boolean).join(' · ').slice(0,160)};
     });

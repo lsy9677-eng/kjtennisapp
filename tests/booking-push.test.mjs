@@ -3,7 +3,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {MessageChannel} from 'node:worker_threads';
-import {changeSettings,normalizeSettings,pendingGroup,planNotices,approvalTarget,cancellationSlot,expiryCancellation,planCancellation,approvedSlot,planApproval} from '../push-server/core.mjs';
+import {changeSettings,normalizeSettings,pendingGroup,planNotices,approvalTarget,cancellationSlot,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,approvedSlot,planApproval} from '../push-server/core.mjs';
 const at=Date.parse('2026-12-07T04:10:00Z');
 const time=ms=>({toMillis:()=>ms});
 const cfg={member:true,admin:true,memberNote:'입금 후 확인해 주세요.',adminNote:'예약 현황을 확인하세요.'};
@@ -83,6 +83,40 @@ test('cancellation distinguishes confirmed, provisional and grouped expiry, not 
     assert.deepEqual(planCancellation(booked,'slot',changeSettings({},cfg,at+2),['staff']),[]);
 });
 
+test('processing notices default on per admin; opting out leaves new requests and member results intact',()=>{
+    const settings=changeSettings({},cfg,at-1);
+    const admins=[{id:'muted',profile:{adminProcessingNotices:false}},{id:'explicit',profile:{adminProcessingNotices:true}},{id:'default'}];
+    const enabled=admins.filter(x=>adminProcessingEnabled(x.profile)).map(x=>x.id);
+    assert.deepEqual(enabled,['explicit','default']);
+    const canceled=cancellationSlot(base,rows[0].id,at+1);
+    const expired=expiryCancellation({...base,canceledAt:time(at+1),reason:'UNCONFIRMED_BANK_TRANSFER_TIMEOUT',slots:[{court:2,time:19}]});
+    for(const event of [canceled,expired]){
+        assert.deepEqual(planCancellation(event,'key',settings,enabled).map(x=>x.uid),['user-one','explicit','default']);
+        assert.deepEqual(planCancellation(event,'key',settings,[]).map(x=>x.uid),['user-one']);
+        const off={...settings,admin:false};
+        assert.deepEqual(planCancellation(event,'key',off,enabled).map(x=>x.uid),['user-one']);
+    }
+    const group=pendingGroup(rows,base,at+1000);
+    assert.deepEqual(planNotices(group,settings,admins.map(x=>x.id),null,null).map(x=>x.uid),['user-one','muted','explicit','default']);
+});
+
+test('admin quiet hours are off by default, interpret KST, and allow overnight and daytime ranges',()=>{
+    const utc=s=>Date.parse('2026-12-07T'+s+':00Z');
+    assert.deepEqual(quietHoursFrom(),{enabled:false,start:'22:00',end:'07:00'});
+    assert.equal(isQuietAt({},utc('13:00')),false);
+    for(const bad of [
+        {enabled:true,start:'22:00',end:'22:00'},
+        {enabled:'true',start:'22:00',end:'07:00'},
+        {enabled:true,start:'9:00',end:'07:00'},
+        {enabled:true,start:'24:00',end:'07:00'},
+    ]) assert.equal(parseQuietHours(bad),null);
+    const overnight={adminQuietHours:{enabled:true,start:'22:00',end:'07:00'}};
+    for(const clock of ['13:00','14:59','15:00','21:59'])assert.equal(isQuietAt(overnight,utc(clock)),true,clock);
+    for(const clock of ['12:59','22:00','12:00'])assert.equal(isQuietAt(overnight,utc(clock)),false,clock);
+    const daytime={adminQuietHours:{enabled:true,start:'09:00',end:'11:30'}};
+    for(const clock of ['00:00','02:29'])assert.equal(isQuietAt(daytime,utc(clock)),true,clock);
+    for(const clock of ['23:59','02:30'])assert.equal(isQuietAt(daytime,utc(clock)),false,clock);
+});
 test('approval identity matches browser timestamp even if server rounds milliseconds down',()=>{
     const [,staff]=planNotices(pendingGroup(rows,base,at+1000),changeSettings({},cfg,at-1),['staff'],null,null);
     const fractional=rows.map(r=>({...r,d:{...r.d,at:{toMillis:()=>at,seconds:Math.floor(at/1000),nanoseconds:123000}}}));

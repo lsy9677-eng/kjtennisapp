@@ -6,7 +6,7 @@ import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,planCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
+import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -82,8 +82,30 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
     switch(data.action){
     case 'view': {
         const admin=await adminRole(uid);
+        if(!admin)return {ready:ready(),publicKey:ready()?vapid.value():'',admin};
+        const [settings,profile]=await db.getAll(settingsRef,noticeUsers.doc(uid));
         return {ready:ready(),publicKey:ready()?vapid.value():'',admin,
-          ...(admin?{settings:normalizeSettings((await settingsRef.get()).data())}:{})};
+            settings:normalizeSettings(settings.data()),adminProcessingNotices:adminProcessingEnabled(profile.data()),
+            adminQuietHours:quietHoursFrom(profile.data())};
+    }
+    case 'saveAdminProcessingNotices': {
+        if(typeof data.enabled!=='boolean')throw new HttpsError('invalid-argument','관리자 처리 알림 설정을 확인해 주세요.');
+        return db.runTransaction(async tx=>{
+            const admin=await tx.get(db.collection('users').doc(uid));
+            if(admin.data()?.isAdmin!==true)throw new HttpsError('permission-denied','관리자만 저장할 수 있습니다.');
+            tx.set(noticeUsers.doc(uid),{adminProcessingNotices:data.enabled},{merge:true});
+            return {adminProcessingNotices:data.enabled};
+        });
+    }
+    case 'saveAdminQuietHours': {
+        const quiet=parseQuietHours(data);
+        if(!quiet)throw new HttpsError('invalid-argument','시작과 종료 시간을 서로 다르게 입력해 주세요.');
+        return db.runTransaction(async tx=>{
+            const admin=await tx.get(db.collection('users').doc(uid));
+            if(admin.data()?.isAdmin!==true)throw new HttpsError('permission-denied','관리자만 저장할 수 있습니다.');
+            tx.set(noticeUsers.doc(uid),{adminQuietHours:quiet},{merge:true});
+            return {adminQuietHours:quiet};
+        });
     }
     case 'config': {
         if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 저장할 수 있습니다.');
@@ -357,6 +379,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
            (policy.days&&item.bookingAt<Date.now()-policy.days*dayMs))
             throw new HttpsError('not-found','삭제되었거나 이 계정에서 열 수 없는 알림이에요.');
         const detail={id:data.id,title:item.title,body:item.body,bank:item.bank,kind:item.kind||null,role:item.role};
+        if(item.role==='admin'&&item.kind==='canceled')return {...detail,expiry:item.expiry===true||item.title==='국제테니스장 가예약 자동취소'};
         if(item.role==='admin'&&item.kind==='refund_requested'&&postIdOk(item.postId))return {...detail,postId:item.postId};
         if(item.role==='admin'&&item.kind==='cancel_requested'&&Array.isArray(item.pendingSlots))
             return {...detail,pendingCancel:await resolvePendingCancellation(item,Date.now())};
@@ -468,8 +491,11 @@ async function enqueueCancellation(record,key){
         if(!prefs?.member&&!prefs?.admin)return;
         const owner=await tx.get(db.collection('users').doc(record.uid));
         if(!owner.exists)return;
-        const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs.map(d=>d.id):[];
-        const plan=planCancellation(record,key,prefs,admins);
+        // Booking/withdrawal *requests* have their own queue and are not filtered here.
+        const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs
+            .map(d=>d.id).filter(uid=>uid!==record.uid):[];
+        const profiles=admins.length?await tx.getAll(...admins.map(uid=>noticeUsers.doc(uid))):[];
+        const plan=planCancellation(record,key,prefs,profiles.filter(d=>adminProcessingEnabled(d.data())).map(d=>d.id));
         if(!plan.length)return;
         tx.create(ref,{bookingAt:record.at,total:plan.length});
         for(const entry of plan)stageNotice(tx,entry);
@@ -563,7 +589,9 @@ async function deliver(jobRef) {
     let accepted=0, failed=0, delivery='inbox_only';
     try {
         const allowed=claim.role!=='admin'||await adminRole(claim.uid);
-        if(allowed){
+        if(allowed&&claim.role==='admin'&&isQuietAt((await noticeUsers.doc(claim.uid).get()).data(),Date.now())){
+            delivery='quiet_hours';
+        }else if(allowed){
             const devices=await phones.where('uid','==',claim.uid).limit(8).get();
             for(const snapshot of devices.docs){
                 const d=(await snapshot.ref.get()).data();

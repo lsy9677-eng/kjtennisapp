@@ -340,6 +340,7 @@
 </div>
 </div>
 <div class="content-area" id="view-list">
+<p class="settings-section" id="bookingAdminNoticeHint" role="status" tabindex="-1" hidden></p>
 <div style="margin: 0 0 10px 0; display:flex; gap:6px; padding:10px; flex-wrap:wrap;">
 <button class="btn-sm bg-blue" id="btnListAll" onclick="loadAllRes('all')" style="flex:1; min-width:70px;">전체</button>
 <button class="btn-sm bg-gray" id="btnListGen" onclick="loadAllRes('general')" style="flex:1; min-width:70px;">일반</button>
@@ -3744,7 +3745,7 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261207-citizen-manual"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
-<script src="./js/booking-push.js?v=20261207-refund-sms"></script>
+<script src="./js/booking-push.js?v=20261207-admin-quiet"></script>
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-cancel-notice"></script>
 <script src="./js/board.js?v=20261207-refund-details"></script>
@@ -3899,9 +3900,25 @@ let scoreChart = null;
 <p id="bookingPushDeviceHelp" class="push-settings-help">알림을 받을 휴대폰마다 켜 주세요.</p>
 <button type="button" class="btn-full bg-gray" id="bookingPushTest" disabled>이 기기로 테스트</button>
 </section>
+<section class="settings-section" id="bookingPushAdminPersonal" aria-label="내 관리자 알림" hidden>
+<h3>내 관리자 알림</h3>
+<label class="push-switch-row" for="bookingPushAdminProcessing"><span>예약 처리 결과 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushAdminProcessing" aria-describedby="bookingPushAdminProcessingHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
+<p id="bookingPushAdminProcessingHelp" class="push-settings-help">끄면 관리자용 취소 처리·자동취소 결과 알림은 받지 않고, 회원이 새로 넣은 가예약·취소·환불 요청은 계속 받아요. 내 관리자 계정에만 적용됩니다.</p>
+<p id="bookingPushAdminProcessingStatus" class="push-settings-help" role="status"></p>
+<div id="bookingPushAdminQuiet" hidden>
+<label class="push-switch-row" for="bookingPushQuietEnabled"><span>방해 금지 시간</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushQuietEnabled" aria-describedby="bookingPushQuietHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
+<p id="bookingPushQuietHelp" class="push-settings-help">한국 시간 기준. 이 시간에는 내 관리자 휴대폰 푸시만 쉬고, 알림함에는 그대로 남아요. 시간이 지나도 밀린 푸시는 다시 보내지 않아요.</p>
+<div class="booking-inbox-tools">
+<label for="bookingPushQuietStart">시작 <input id="bookingPushQuietStart" type="time" value="22:00" required disabled></label>
+<label for="bookingPushQuietEnd">종료 <input id="bookingPushQuietEnd" type="time" value="07:00" required disabled></label>
+<button type="button" class="account-secondary" id="bookingPushQuietSave" disabled>시간 설정 저장</button>
+</div>
+<p id="bookingPushQuietStatus" class="push-settings-help" role="status"></p>
+</div>
+</section>
 <section class="settings-section" id="bookingPushAdmin" hidden>
 <h3>관리자 설정</h3>
-<p class="push-settings-help" id="bookingPushAdminHelp">대상별 스위치는 가예약 접수·승인과 취소 요청·완료 알림에 적용됩니다. 접수 안내 문구는 알림함에 표시되며, 비워 두면 기본 문구를 사용합니다.</p>
+<p class="push-settings-help" id="bookingPushAdminHelp">모든 계정에 공통으로 적용하는 알림 설정입니다. 접수 안내 문구는 알림함에 표시되며, 비워 두면 기본 문구를 사용합니다.</p>
 <label class="push-switch-row" for="bookingPushMember"><span>예약자에게 앱 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushMember" aria-describedby="bookingPushAdminHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
 <div class="inp-row"><label for="bookingPushMemberNote">예약자 안내 문구 (60자 이내)</label><textarea class="push-note" id="bookingPushMemberNote" rows="2" maxlength="60"></textarea></div>
 <label class="push-switch-row" for="bookingPushStaff"><span>관리자에게 앱 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushStaff" aria-describedby="bookingPushAdminHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
