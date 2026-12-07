@@ -23,7 +23,7 @@ test('reservation policies, stored fields and payment-provider body remain uncha
     const core=full.split(String.fromCharCode(10))
         .filter(line=>!['...(uid === "TRANSFER"','? { expiryPolicySinceMs:', 'const expiryTerms = await loadTransferExpiryTerms','const expiryNotice =','...(stagedTransfer?{transferQuoteWon:'].some(prefix=>line.trim().startsWith(prefix)))
         .join(String.fromCharCode(10))
-        .replace('\\n가예약을 신청하시겠습니까?', '로 입금하시겠습니까?').replace('${expiryNotice}', '').replace('saveBook("TRANSFER", expiryTerms)','saveBook("TRANSFER")'),base=original('js/booking-core.js');
+        .replace('\\n가예약을 신청하시겠습니까?', '로 입금하시겠습니까?').replace('${expiryNotice}', '').replace('saveBook("TRANSFER", expiryTerms, expiryTerms === undefined)','saveBook("TRANSFER")'),base=original('js/booking-core.js');
     const between=(text,start,end)=>text.slice(text.indexOf(start),text.indexOf(end,text.indexOf(start)));
     const normalizeCenter=text=>text.replace(/\bbookingCenter\b/g,'currentCenter');
     assert.equal(normalizeCenter(between(core,'        await validateDailyReservationLimits(attemptMeta);','        await runBookingTransactionWithRetry(')),between(base,'        await validateDailyReservationLimits(attemptMeta);','        await db.runTransaction('));

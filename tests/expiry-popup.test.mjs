@@ -46,6 +46,24 @@ test('the real receipt popup keeps the existing summary and adds an approval dea
     assert.match(c.formatTransferExpiryNotice(15),/접수 후 15분/);
     assert.match(c.formatTransferExpiryNotice(120),/접수 후 2시간 \(120분\)/);
 });
+test('an unavailable lookup shows a separate warning immediately after the receipt amount', () => {
+    const c = setup();
+    let message;
+    const amount = {insertAdjacentElement(position, warning) {
+        assert.equal(position, 'afterend');
+        assert.equal(warning.className, 'booking-result-bank');
+        message = warning.textContent;
+    }};
+    c.document = {getElementById(id) {
+        assert.equal(id, 'bookingResultDialog');
+        return {querySelector(selector) {
+            assert.equal(selector, '.booking-result-amount');
+            return amount;
+        }};
+    }, createElement: () => ({})};
+    c.showExpiryLookupWarningInReceipt();
+    assert.match(message, /자동취소가 적용되지 않습니다/);
+});
 test('off, card, and other venues have no expiry deadline', () => {
     const c = setup();
     const booking = {isAdmin:false,uid:'TRANSFER',center:'국제',expiryTerms:terms};
@@ -76,4 +94,50 @@ test('bank transfer confirms a provisional request and only displays the window 
     assert.match(popups[1],/3코트 18시, 19시/);
     assert.match(popups[1],/승인 기한: 가예약 접수 후 1시간 30분 \(90분\)/);
     assert.equal(popups[1].replace(c.formatTransferExpiryNotice(90),''),original);
+    c.loadTransferExpiryTerms = async () => undefined;
+    c.confirm = msg => {popups.push(msg); return true;};
+    c.fetch = async url => {
+        assert.equal(url,'/verify-recaptcha');
+        return {json:async()=>({success:true})};
+    };
+    let saved;
+    c.saveBook = async (...args) => { saved=args; };
+    await c.executeBookingPayment();
+    assert.match(popups[2],/승인 기한을 확인하지 못했습니다.*다시 시도/);
+    assert.match(popups[2],/자동취소가 적용되지 않습니다/);
+    assert.deepEqual(saved,['TRANSFER',undefined,true]);
+});
+
+function setupLookup(overrides = {}) {
+    return Object.assign(setup(),{
+        APP_ENV:{mode:'production'},isAdmin:false,currentCenter:'국제',
+        setTimeout,clearTimeout,...overrides,
+    });
+}
+test('deadline transport works without AbortSignal.timeout and retries a cold or failed request', async () => {
+    const calls=[];
+    const timers=[];
+    const c=setupLookup({
+        AbortSignal:class {},
+        setTimeout:(fn, timeout)=>{timers.push(timeout);return setTimeout(fn,timeout===3000?1:100);},
+        fetch:(url,options)=>{
+            calls.push({url,options});
+            return calls.length===1 ? new Promise(()=>{}) : Promise.resolve({ok:true,json:async()=>({result:terms})});
+        },
+    });
+    assert.deepEqual({...await c.loadTransferExpiryTerms()},terms);
+    assert.deepEqual(timers,[3000,6000]);
+    assert.equal(calls[1].options.cache,'no-store');
+});
+test('explicit policy-off remains distinct from network errors, malformed data, or a wrong venue', async () => {
+    let calls=0;
+    const c=setupLookup({fetch:async()=>{calls++;return {ok:true,json:async()=>({result:null})};}});
+    assert.equal(await c.loadTransferExpiryTerms(),null);
+    assert.equal(calls,1);
+    c.fetch=async()=>{calls++;return {ok:true,json:async()=>({result:{minutes:720}})};};
+    assert.equal(await c.loadTransferExpiryTerms(),undefined);
+    assert.equal(calls,3);
+    c.currentCenter='동부';
+    assert.equal(await c.loadTransferExpiryTerms(),null);
+    assert.equal(calls,3);
 });

@@ -22,3 +22,9 @@
 /.well-known/assetlinks.json
   Content-Type: application/json
   Access-Control-Allow-Origin: *
+
+/js/booking-core.js
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/js/booking-push.js
+  Cache-Control: no-cache, no-store, must-revalidate

@@ -427,7 +427,7 @@ function openBook() {
         
         if(currentPayMethod === 'TRANSFER') {
             const expiryTerms = await loadTransferExpiryTerms();
-            const expiryNotice = expiryTerms ? formatTransferExpiryNotice(expiryTerms.minutes) : '';
+            const expiryNotice = expiryTerms ? formatTransferExpiryNotice(expiryTerms.minutes) : expiryTerms === undefined ? '\n\n승인 기한을 확인하지 못했습니다. 기한을 확인하려면 취소 후 다시 시도해 주세요. 지금 신청하면 이 가예약에는 자동취소가 적용되지 않습니다.' : '';
             const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원${expiryNotice}\n\n${bankName} ${bankAccount}\n가예약을 신청하시겠습니까?`;
             if(!confirm(confirmMsg)) return;
 
@@ -454,7 +454,7 @@ function openBook() {
             }
             // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
-            await saveBook("TRANSFER", expiryTerms);
+            await saveBook("TRANSFER", expiryTerms, expiryTerms === undefined);
             return;
         }
 
@@ -505,18 +505,39 @@ function openBook() {
 async function loadTransferExpiryTerms() {
     if (typeof APP_ENV === 'undefined' || APP_ENV.mode !== 'production' || isAdmin ||
         (window.currentCenter || '국제') !== '국제') return null;
-    try {
-        const response = await fetch('https://asia-northeast3-tenniskj.cloudfunctions.net/reservationExpiryTerms', {
-            method:'POST', headers:{'Content-Type':'application/json'}, body:'{"data":{}}',
-            signal:AbortSignal.timeout(1800), cache:'no-store'
-        });
-        if (response.ok) {
-            const {result:p} = await response.json();
-            if (Number.isSafeInteger(p?.sinceMs) && Number.isInteger(p.minutes) &&
-                p.minutes>=15 && p.minutes<=10080) return p;
+    // Only a successful explicit null response means no policy is in effect.
+    // Older WebViews lack AbortSignal.timeout(), and cold starts can exceed 1.8s.
+    for (const timeoutMs of [3000, 6000]) {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        let timer;
+        try {
+            const request = (async () => {
+                const response = await fetch('https://asia-northeast3-tenniskj.cloudfunctions.net/reservationExpiryTerms', {
+                    method:'POST', headers:{'Content-Type':'application/json'}, body:'{"data":{}}',
+                    ...(controller ? {signal:controller.signal} : {}), cache:'no-store'
+                });
+                if (!response.ok) throw new Error('Approval deadline request failed');
+                const payload = await response.json();
+                const p = Object.prototype.hasOwnProperty.call(payload, 'result') ? payload.result : payload.data;
+                if (p === null) return null;
+                if (Number.isSafeInteger(p?.sinceMs) && p.sinceMs > 0 && Number.isInteger(p.minutes) &&
+                    p.minutes>=15 && p.minutes<=10080) return {sinceMs:p.sinceMs, minutes:p.minutes};
+                throw new Error('Approval deadline response was invalid');
+            })();
+            const timeout = new Promise((_, reject) => {
+                timer = setTimeout(() => {
+                    reject(new Error('Approval deadline request timed out'));
+                    controller?.abort();
+                }, timeoutMs);
+            });
+            return await Promise.race([request, timeout]);
+        } catch (_) {
+            // Try again without treating a transport failure as a disabled policy.
+        } finally {
+            clearTimeout(timer);
         }
-    } catch(_) {}
-    return null;
+    }
+    return undefined;
 }
 
 function formatTransferExpiryNotice(minutes) {
@@ -532,18 +553,27 @@ function bookingResultExpiryMinutes({ isAdmin, uid, center, expiryTerms }) {
     return !isAdmin && uid === 'TRANSFER' && center === '국제' ? expiryTerms?.minutes ?? null : null;
 }
 
-async function saveBook(uid, expiryTerms = null) {
+function showExpiryLookupWarningInReceipt() {
+    const summary = document.getElementById('bookingResultDialog')?.querySelector('.booking-result-amount');
+    if (!summary) return;
+    const warning = document.createElement('p');
+    warning.className = 'booking-result-bank';
+    warning.textContent = '신청 전에 승인 기한을 확인하지 못해 이 가예약에는 자동취소가 적용되지 않습니다.';
+    summary.insertAdjacentElement('afterend', warning);
+}
+
+async function saveBook(uid, expiryTerms = null, expiryLookupUnavailable = false) {
     if (bookingSaveInProgress) return;
     bookingSaveInProgress = true;
     updateBookingSubmitAvailability();
-    try { return await performBookingSave(uid, expiryTerms); }
+    try { return await performBookingSave(uid, expiryTerms, expiryLookupUnavailable); }
     finally {
         bookingSaveInProgress = false;
         updateBookingSubmitAvailability();
     }
 }
 
-async function performBookingSave(uid, expiryTerms) {
+async function performBookingSave(uid, expiryTerms, expiryLookupUnavailable) {
     const bookingCenter = currentCenter;
     const date = document.getElementById('hiddenDate').value;
     const rawAdminName = isAdmin ? (document.getElementById("bkName").value || "").trim() : "";
@@ -721,6 +751,9 @@ async function performBookingSave(uid, expiryTerms) {
         if (document.getElementById('macroMonitorBox') && document.getElementById('macroMonitorBox').style.display !== 'none') loadMacroMonitor();
         const expiryMinutes = bookingResultExpiryMinutes({isAdmin, uid, center:bookingCenter, expiryTerms});
         showSuccessAnimation(expiryMinutes, stagedTransfer);
+        if (expiryLookupUnavailable && !isAdmin && uid === "TRANSFER" && bookingCenter === "국제") {
+            showExpiryLookupWarningInReceipt();
+        }
         if (expiryMinutes === null && !stagedTransfer) {
             setTimeout(() => {
                 alert(isAdmin ? '예약이 완료되었습니다.' : '가예약 신청되었습니다. 입금 확인 후 최종 승인됩니다.');
