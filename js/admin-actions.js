@@ -467,7 +467,7 @@ function openCancel(el) {
         document.getElementById('dtInfo').style.background = "#f1f5f9";
         document.getElementById('dtContact').style.background = "#f1f5f9";
         
-        if(currentUser && currentUser.phone === phone) {
+        if(memberCancelableCell(el)||_reservationUiCellIsMine(el)) {
             cancelGroup.style.display = 'flex';
             // [추가] 일반 회원도 '오늘 전체 취소' 버튼 보이게 변경
             cancelGroup.innerHTML = `
@@ -481,6 +481,8 @@ function openCancel(el) {
                         오늘 전체 취소
                     </button>
                 </div>
+                ${memberCancelableCell(el)?`<button class="btn-full bg-gray" type="button" onclick="openMemberCancelSelectionFromDetail()">여러 시간 선택</button>
+                <small>코트현황에서 내 예약을 길게 누르면 선택 모드가 열려요. 이어서 취소할 시간만 하나씩 눌러 체크하세요.</small>`:''}
             `;
         }
     }

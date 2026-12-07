@@ -8,6 +8,7 @@ function changeCenter() {
     const requestedCenter = document.getElementById('centerSel').value;
     currentCenter = canSelectCenter(requestedCenter, isAdmin) ? requestedCenter : '국제';
     document.getElementById('centerSel').value = currentCenter;
+    stopMemberCancelSelection();
     // Never carry a time/court selection into a different venue.
     selected = [];
     document.getElementById('selCnt').innerText = '0';
@@ -63,6 +64,7 @@ function drawGrid() {
     const gridArea = document.getElementById('gridArea');
     gridArea.removeEventListener('click', onCellClick);
     gridArea.addEventListener('click', onCellClick);
+    bindMemberCancelHold(gridArea);
 }
 
 async function refreshTodayMyReservationCard(forceDateSync = false, preloadedReservations = null) {
@@ -354,9 +356,157 @@ function fallbackCopy(text) {
     document.body.removeChild(textarea);
 }
 
+function memberGridSlotStamp(d){
+    const at=d.at;
+    const stamp=at?.seconds!==undefined?at.seconds+':'+(at.nanoseconds||0):'';
+    return JSON.stringify([d.requestId||'',stamp,d.ownerId||d.uid||'']);
+}
+async function getMemberGridCancelTarget(item,mode){
+    const doc=await db.collection('reservations').doc(item.id).get({source:'server'});
+    const d=doc.data();
+    if(!doc.exists||d.center!==mode.center||d.date!==mode.date||
+        memberGridSlotStamp(d)!==item.stamp||!['PENDING','BOOKED','FIXED'].includes(d.status))return null;
+    const owner=d.ownerId||d.uid;
+    if(owner?owner!==mode.uid:!_reservationUiIsMine(d.name,d.phone))return null;
+    const hour=Number(d.time), court=Number(d.court);
+    if(!Number.isInteger(hour)||hour<0||hour>23||!Number.isInteger(court)||court<1)return null;
+    const end=Date.parse(d.date+'T'+String(hour).padStart(2,'0')+':00:00+09:00')+3600000;
+    if(!Number.isFinite(end)||end<=Date.now())return null;
+    return {id:doc.id,date:d.date,time:hour,court,status:d.status};
+}
+async function requestPendingMemberCancellation(targets){
+    if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:targets.map(t=>t.id)});
+    const adminPhone=await getAdminPhoneNumber();
+    const msg=`[가예약 일괄 취소 요청]\n신청자: ${currentUser?.name||'회원'}\n${buildCancelDetailText(targets)}`;
+    const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
+    const link='sms:'+adminPhone+(isIOS?'&':'?')+'body='+encodeURIComponent(msg);
+    if(APP_ENV.isDevelopment)devEffect('sms-mock',link);else location.href=link;
+}
+let memberCancelMode=null;
+const memberCancelDate=()=>document.getElementById('hiddenDate').value;
+function memberCancelableCell(cell){
+    const uid=auth.currentUser?.uid;
+    return Boolean(uid&&currentUser?.uid===uid&&!isAdmin&&cell?.dataset.id&&
+        cell.dataset.coll==='reservations'&&cell.dataset.memberDate===memberCancelDate()&&
+        cell.dataset.memberCenter===currentCenter&&
+        (cell.dataset.memberOwner?cell.dataset.memberOwner===uid:_reservationUiCellIsMine(cell))&&
+        !cell.classList.contains('past')&&['PENDING','BOOKED','FIXED'].includes(cell.dataset.status));
+}
+function memberCancelModeCurrent(){
+    return memberCancelMode&&memberCancelMode.uid===auth.currentUser?.uid&&
+        currentUser?.uid===memberCancelMode.uid&&!isAdmin&&
+        memberCancelMode.date===memberCancelDate()&&memberCancelMode.center===currentCenter;
+}
+function renderMemberCancelSelection(){
+    const bar=document.getElementById('memberCancelBar');
+    if(!bar)return;
+    const active=Boolean(memberCancelModeCurrent());
+    bar.hidden=!active;
+    if(!active)memberCancelMode=null;
+    document.querySelectorAll('.data-cell').forEach(cell=>{
+        const eligible=active&&memberCancelableCell(cell);
+        const token=eligible&&memberCancelMode.items.get(cell.dataset.id);
+        const selected=Boolean(token&&token.stamp===cell.dataset.memberStamp);
+        cell.classList.toggle('member-cancel-selected',selected);
+        if(eligible){
+            cell.setAttribute('role','checkbox');
+            cell.setAttribute('aria-checked',String(selected));
+            cell.setAttribute('aria-label',cell.dataset.c+'코트 '+cell.dataset.t+'시 내 예약');
+            cell.tabIndex=0;
+        }else if(cell.getAttribute('role')==='checkbox'){
+            for(const attr of ['role','aria-checked','aria-label','tabindex'])cell.removeAttribute(attr);
+        }
+    });
+    document.getElementById('memberCancelCount').textContent=active?memberCancelMode.items.size:0;
+    document.getElementById('memberCancelSubmit').disabled=!active||memberCancelMode.busy||memberCancelMode.items.size===0;
+}
+function stopMemberCancelSelection(){
+    if(!memberCancelMode)return;
+    memberCancelMode=null;
+    renderMemberCancelSelection();
+}
+function toggleMemberCancelCell(cell){
+    if(!memberCancelModeCurrent()||!memberCancelableCell(cell)||memberCancelMode.busy)return;
+    const items=memberCancelMode.items, d=cell.dataset;
+    if(items.has(d.id))items.delete(d.id);
+    else items.set(d.id,{id:d.id,stamp:d.memberStamp});
+    renderMemberCancelSelection();
+}
+function startMemberCancelSelection(cell){
+    if(!memberCancelableCell(cell))return false;
+    if(!memberCancelModeCurrent()){
+        clearBookingSelection();
+        memberCancelMode={date:memberCancelDate(),center:currentCenter,uid:auth.currentUser.uid,items:new Map(),busy:false};
+    }
+    if(!memberCancelMode.items.has(cell.dataset.id))toggleMemberCancelCell(cell);
+    return true;
+}
+function openMemberCancelSelectionFromDetail(){
+    const t=window.cancelTarget;
+    const cell=t&&document.getElementById('c-'+t.court+'-'+t.time);
+    if(!t||cell?.dataset.id!==t.id||!startMemberCancelSelection(cell))return alert('선택할 수 있는 본인 예약이 아니에요.');
+    closeModal('modalCancel');
+}
+function bindMemberCancelHold(grid){
+    if(grid.dataset.memberCancelBound)return;
+    grid.dataset.memberCancelBound='1';
+    let gesture=null, suppress=null;
+    const clear=()=>{if(gesture)clearTimeout(gesture.timer);gesture=null;};
+    grid.addEventListener('pointerdown',e=>{
+        clear();suppress=null;
+        const cell=e.target.closest('.data-cell');
+        if(!e.isPrimary||e.button!==0||memberCancelModeCurrent()||!memberCancelableCell(cell))return;
+        const record={cell,id:cell.dataset.id,date:memberCancelDate(),x:e.clientX,y:e.clientY,pointer:e.pointerId};
+        record.timer=setTimeout(()=>{
+            if(gesture!==record||cell.dataset.id!==record.id||memberCancelDate()!==record.date||!cell.isConnected)return;
+            if(startMemberCancelSelection(cell))suppress={cell,until:Infinity};
+        },500);
+        gesture=record;
+    });
+    grid.addEventListener('pointermove',e=>{
+        if(gesture?.pointer===e.pointerId&&Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y)>10)clear();
+    });
+    for(const event of ['pointerup','pointercancel','pointerleave'])grid.addEventListener(event,()=>{
+        clear();
+        if(suppress)suppress.until=performance.now()+500;
+    });
+    grid.addEventListener('scroll',clear,{passive:true});
+    grid.addEventListener('contextmenu',e=>{if(memberCancelableCell(e.target.closest('.data-cell')))e.preventDefault();});
+    grid.addEventListener('click',e=>{
+        if(suppress?.cell===e.target.closest('.data-cell')&&performance.now()<=suppress.until){
+            suppress=null;e.preventDefault();e.stopImmediatePropagation();
+        }
+    },true);
+    grid.addEventListener('keydown',e=>{
+        if(!memberCancelModeCurrent()||![' ','Enter'].includes(e.key))return;
+        const cell=e.target.closest('.data-cell');
+        if(memberCancelableCell(cell)){e.preventDefault();toggleMemberCancelCell(cell);}
+    });
+}
+async function submitMemberCancelSelection(){
+    if(!memberCancelModeCurrent()||memberCancelMode.busy||!memberCancelMode.items.size)return;
+    const mode=memberCancelMode;
+    mode.busy=true;renderMemberCancelSelection();
+    try{
+        const targets=await Promise.all([...mode.items.values()].map(item=>getMemberGridCancelTarget(item,mode)));
+        if(memberCancelMode!==mode||!memberCancelModeCurrent())return;
+        if(targets.some(t=>!t))throw Error('선택 후 예약이 바뀌었어요. 새로고침하고 다시 선택해 주세요.');
+        const pending=targets.every(t=>t.status==='PENDING');
+        if(!pending&&targets.some(t=>t.status==='PENDING'))throw Error('가예약과 확정 예약은 처리 방법이 달라요. 한 종류씩 선택해 주세요.');
+        const title=pending?'가예약 취소 요청':'확정 예약 취소·환불 요청';
+        const step=pending?'관리자 앱 알림을 요청하고 문자 앱을 열어요. 문자는 직접 보내 주세요.':'다음 화면에서 환불 안내를 확인하고 취소 요청글을 등록해 주세요.';
+        if(!confirm(title+' '+targets.length+'건을 진행할까요?\n'+buildCancelDetailText(targets)+'\n\n'+step))return;
+        stopMemberCancelSelection();
+        if(!pending){openRefundPopup(targets);return;}
+        await requestPendingMemberCancellation(targets);
+    }catch(e){if(auth.currentUser?.uid===mode.uid)alert(e.message||'예약을 확인하지 못했어요.');}
+    finally{if(memberCancelMode===mode){mode.busy=false;renderMemberCancelSelection();}}
+}
+
 function onCellClick(e) {
     const el = e.target.closest('.data-cell');
     if(!el) return;
+    if(memberCancelModeCurrent()){toggleMemberCancelCell(el);return;}
 
     const c = parseInt(el.dataset.c);
     const t = parseInt(el.dataset.t);
@@ -394,7 +544,7 @@ function onCellClick(e) {
     // 기존 코드 그대로 두시면 됩니다.
 
     // ▼▼▼ 아래는 기존 코드 유지용 (복사해서 덮어쓰실 때 참고하세요) ▼▼▼
-    if(_reservationUiCellIsMine(el)) {
+    if(memberCancelableCell(el)||_reservationUiCellIsMine(el)) {
         openCancel(el); return;
     }
     if(el.classList.contains('booked') || el.classList.contains('fixed') || el.classList.contains('pending')) {
@@ -577,6 +727,10 @@ function paint(d, id, coll) {
     el.dataset.info = d.name;
     el.dataset.ph = d.phone;
     el.dataset.status = d.status;
+    el.dataset.memberOwner=d.ownerId||d.uid||'';
+    el.dataset.memberDate=d.date||'';
+    el.dataset.memberCenter=d.center||'';
+    el.dataset.memberStamp=memberGridSlotStamp(d);
     el.dataset.approvalIdentity = isAdmin && d.status === "PENDING" ? reservationApprovalIdentity(d) : "";
 
     let txt = d.name;

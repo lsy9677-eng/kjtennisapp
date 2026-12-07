@@ -140,6 +140,7 @@ async function loadDB() {
 
     try {
         const date = document.getElementById('hiddenDate').value;
+        const center = currentCenter;
 
         document.querySelectorAll('.data-cell').forEach(e => {
             e.className = 'cell data-cell'; e.innerHTML = '';
@@ -183,6 +184,10 @@ async function loadDB() {
             _recurringCache[recCacheKey] = { docs, ts: Date.now() };
         }
 
+        if (document.getElementById('hiddenDate').value!==date||currentCenter!==center) {
+            loadDBPending=true;
+            return;
+        }
         const resDocs = (_reservationsCache[resCacheKey] || {}).docs || [];
         const recDocs = (_recurringCache[recCacheKey] || {}).docs || [];
         const res = { forEach: (fn) => resDocs.forEach(d => fn({ id: d.id, data: () => d.data })) };
@@ -204,7 +209,8 @@ async function loadDB() {
             todayReservationRows.push({ id: doc.id, ...data });
             paint(data, doc.id, 'reservations');
         });
-        autoScroll();
+        renderMemberCancelSelection();
+        if(!memberCancelModeCurrent())autoScroll();
         updateMyReservations();
         refreshTodayMyReservationCard(todayReservationRows);
     } catch (err) {

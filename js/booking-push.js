@@ -106,7 +106,8 @@
                 if(n.kind&&noticeIdOk(n.id)){
                     const button=document.createElement('button');
                     button.type='button';button.className='account-secondary';
-                    button.textContent=n.kind==='received'&&n.role==='admin'?'해당 예약 열기':'알림 자세히 보기';
+                    button.textContent=n.kind==='refund_requested'&&n.role==='admin'?'취소 요청 글 열기':
+                        n.kind==='received'&&n.role==='admin'?'해당 예약 열기':'알림 자세히 보기';
                     button.onclick=()=>openNotice(n.id);
                     item.append(button);
                 }
@@ -120,6 +121,7 @@
         $('bookingNoticeDetailBody').textContent=body;
         if(!detail.open)detail.showModal();
     }
+    window.bookingRefundPost=(action,data)=>call(action,data);
     async function openNotice(id){
         const uid=auth.currentUser?.uid;
         if(!uid||!noticeIdOk(id))return;
@@ -131,18 +133,30 @@
             const notice=await call('detail',{id});
             if(!stillCurrent())return;
             const fromAdmin=notice.kind==='received'&&notice.role==='admin';
-            if(fromAdmin&&notice.approval){
-                // The existing account profile subscription enables the regular
-                // approval UI. It never grants permission based on this link.
+            const refundAdmin=notice.role==='admin'&&notice.kind==='refund_requested'&&typeof notice.postId==='string';
+            if((fromAdmin&&notice.approval)||refundAdmin){
                 for(let i=0;i<40&&stillCurrent()&&!(currentUser?.uid===uid&&isAdmin);i++){
                     if(!$('bookingNoticeDetail').open)return;
                     await new Promise(resolve=>setTimeout(resolve,125));
                 }
                 if(!stillCurrent()||!$('bookingNoticeDetail').open)return;
                 if(currentUser?.uid!==uid||!isAdmin)throw Error('관리자 정보를 아직 불러오지 못했어요. 알림을 다시 열어 주세요.');
-                $('bookingNoticeDetail').close();
-                goTab('list');
-                openGroupApprove(encodeURIComponent(JSON.stringify(notice.approval)));
+                if(refundAdmin){
+                    const post=await call('refundPost',{postId:notice.postId});
+                    if(!stillCurrent()||!$('bookingNoticeDetail').open||!isAdmin)return;
+                    $('bookingNoticeDetail').close();
+                    const filter=$('boardRefundFilter');
+                    if(filter){
+                        currentBoardFilter='취소/환불';
+                        document.querySelectorAll('.filter-btn').forEach(el=>el.classList.toggle('active',el===filter));
+                    }
+                    goTab('board');
+                    showPost(notice.postId,post);
+                }else{
+                    $('bookingNoticeDetail').close();
+                    goTab('list');
+                    openGroupApprove(encodeURIComponent(JSON.stringify(notice.approval)));
+                }
                 return;
             }
             if(!$('bookingNoticeDetail').open)return;
