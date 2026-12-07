@@ -1,4 +1,5 @@
 import {initializeApp} from 'firebase-admin/app';
+import {getAuth} from 'firebase-admin/auth';
 import {FieldValue,Timestamp,getFirestore} from 'firebase-admin/firestore';
 import {getMessaging} from 'firebase-admin/messaging';
 import {defineBoolean,defineString} from 'firebase-functions/params';
@@ -134,6 +135,30 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             throw new HttpsError('unavailable','테스트 알림을 보낼 수 없습니다. 이 기기 등록을 확인해 주세요.');
         }
         return {accepted:true};
+    }
+    case 'memberPasswordResetTarget': {
+        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+        const targetUid=data.targetUid;
+        if(typeof targetUid!=='string'||!/^[A-Za-z0-9_.:@-]{1,128}$/.test(targetUid))
+            throw new HttpsError('invalid-argument','회원 목록에서 대상을 다시 선택해 주세요.');
+        const profile=(await db.collection('users').doc(targetUid).get()).data();
+        if(!profile||(targetUid!==uid&&profile.isAdmin===true))
+            throw new HttpsError('failed-precondition','관리자 계정은 본인 로그인 화면에서 재설정해 주세요.');
+        let user;
+        try { user=await getAuth().getUser(targetUid); }
+        catch(error) {
+            if(error?.code==='auth/user-not-found')
+                throw new HttpsError('not-found','사용 가능한 로그인 계정을 찾지 못했어요.');
+            throw new HttpsError('unavailable','로그인 계정 정보를 확인하지 못했어요.');
+        }
+        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+        const email=user.email;
+        if(user.disabled||typeof email!=='string'||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||
+            !user.providerData?.some(p=>p.providerId==='password'&&p.email?.toLowerCase()===email.toLowerCase()))
+            throw new HttpsError('failed-precondition','이메일·비밀번호로 로그인하는 회원만 재설정할 수 있어요. 소셜 로그인은 해당 서비스에서 관리해 주세요.');
+        const [local,domain]=email.split('@');
+        // Confirm against Authentication, never an editable contact address.
+        return {email,maskedEmail:local[0]+'***@'+domain};
     }
     case 'saveRefundPost': {
         const {postId}=data, edit=data.edit===true;

@@ -776,7 +776,77 @@ async function deleteCitizenProofOnly(uid) {
         }
     }
 
-async function approveMember(uid, isApprove) {
+// Member manager only: identify the reviewed upload and commit against the same user record.
+function trustedMemberProofUrl(uid, raw) {
+        if (typeof raw !== 'string' || !uid) return '';
+        try {
+            const url = new URL(raw);
+            if (url.origin !== 'https://firebasestorage.googleapis.com' || url.username || url.password) return '';
+            const match = url.pathname.match(/^\/v0\/b\/([^/]+)\/o\/([^/]+)$/);
+            if (!match || !['tenniskj.firebasestorage.app', 'tenniskj.appspot.com'].includes(match[1])) return '';
+            const prefix = 'proofs/' + uid + '_proof_';
+            const object = decodeURIComponent(match[2]);
+            return object.startsWith(prefix) && /^\d{8,}\.jpg$/.test(object.slice(prefix.length)) ? url.href : '';
+        } catch (_) { return ''; }
+}
+
+async function updateCitizenFromMemberManager(uid, action, options) {
+        const actorUid = options?.actorUid;
+        const active = () => Boolean(actorUid && auth.currentUser?.uid === actorUid && isAdmin === true && options.isCurrent());
+        const fields = firebase.firestore.FieldValue;
+        if (!uid || !active()) throw new Error('선택한 회원 또는 로그인 계정이 바뀌었습니다.');
+        const allowed = ['APPROVED','REJECTED','REVOKED'];
+        if (!allowed.includes(action)) throw new Error('지원하지 않는 인증 처리입니다.');
+        const users = db.collection('users');
+        const actorRef = users.doc(actorUid), targetRef = users.doc(uid);
+        const result = await db.runTransaction(async tx => {
+            if (!active()) throw new Error('선택한 회원 또는 로그인 계정이 바뀌었습니다.');
+            const actor = await tx.get(actorRef);
+            const target = actorUid === uid ? actor : await tx.get(targetRef);
+            if (!active() || actor.data()?.isAdmin !== true || !target.exists)
+                throw new Error('관리자 권한 또는 회원 정보를 확인할 수 없습니다.');
+            const user = target.data();
+            const storedStatus = user.verifStatus || 'NONE';
+            const storedCitizen = user.isCitizen === true;
+            const proof = user.proofUrl || '';
+            const denied = action === 'REVOKED' ? storedStatus !== 'APPROVED' && !storedCitizen : storedStatus !== 'PENDING' || storedCitizen;
+            if (denied || storedStatus !== options.expectedStatus || storedCitizen !== options.expectedCitizen || proof !== options.expectedProof)
+                throw new Error('인증 신청이 바뀌었습니다. 새로고침 후 다시 확인해 주세요.');
+            const trustedProof = trustedMemberProofUrl(uid, proof);
+            if (action === 'APPROVED' && (!trustedProof || trustedProof !== options.reviewedProof))
+                throw new Error('현재 증빙 사진을 다시 확인한 후 승인해 주세요.');
+            // When a legacy or untrusted attachment is present, don't wipe it or attempt external deletes.
+            if (proof && !trustedProof) throw new Error('이 증빙은 이 화면에서 안전하게 처리할 수 없습니다.');
+            const approved = action === 'APPROVED', rejected = action === 'REJECTED';
+            tx.update(targetRef, {
+                isCitizen: approved,
+                verifStatus: action === 'REVOKED' ? 'NONE' : action,
+                proofUrl: '',
+                proofDeletedAt: proof ? fields.serverTimestamp() : user.proofDeletedAt || null,
+                approvedAt: approved ? fields.serverTimestamp() : fields.delete(),
+                rejectedAt: rejected ? fields.serverTimestamp() : fields.delete(),
+                citizenNoticeShown: approved ? false : fields.delete()
+            });
+            return {user, proof:trustedProof};
+        });
+        // A Firestore conflict must never delete the photo that was just replaced.
+        // The approved/rejected transaction detaches the old object before any storage cleanup.
+        let proofCleanupFailed = false;
+        if (result.proof) proofCleanupFailed = auth.currentUser?.uid !== actorUid || !await deleteProofByUrl(result.proof);
+        if (auth.currentUser?.uid === actorUid) {
+            await appendCitizenAudit(uid, action, {
+                name: result.user.name || '',
+                phone: result.user.phone || '',
+                address: result.user.address || '',
+                birth: result.user.birth || '',
+                proofCleanupFailed
+            });
+        }
+        return {proofCleanupFailed};
+}
+
+async function approveMember(uid, isApprove, managerOptions) {
+        if(managerOptions)return updateCitizenFromMemberManager(uid, isApprove ? 'APPROVED' : 'REJECTED', managerOptions);
         if(!confirm("처리하시겠습니까?\n사진은 삭제되고 텍스트 이력만 남습니다.")) return;
         try {
             const ref = db.collection("users").doc(uid);
@@ -929,7 +999,8 @@ function loadCitizenMembers() {
 }
 
 /* [추가] 시민 인증 취소 (박탈) 기능 */
-async function revokeCitizen(uid, name) {
+async function revokeCitizen(uid, name, managerOptions) {
+    if(managerOptions)return updateCitizenFromMemberManager(uid, 'REVOKED', managerOptions);
     if(!confirm(`[${name}] 회원의 김해시민 인증을 취소하시겠습니까?\n\n- 취소 후 회원은 다시 일반 요금이 적용됩니다.\n- 회원이 다시 인증 신청을 할 수 있습니다.`)) return;
 
     try {

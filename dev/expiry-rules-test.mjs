@@ -29,17 +29,34 @@ try {
         const db=context.firestore();
         await set(db,'users/approved-admin',{isAdmin:true});
         await set(db,'users/other',{name:'Legacy member'});
+        await set(db,'users/old-google',{name:'Legacy Google member',isCitizen:null,verifStatus:''});
         await set(db,policy,{enabled:true,minutes:60,mode:'unapproved',activeSince:Timestamp.fromMillis(since)});
         await set(db,audit,{name:'Synthetic'});
     });
     // Current email/password registration, profile update, and administrator assignment.
     await assertSucceeds(set(user,'users/member',{isAdmin:false,name:'Test',verifStatus:'NONE'}));
     await assertSucceeds(change(user,'users/member',{name:'Updated Test'}));
-    await assertSucceeds(change(other,'users/other',{name:'Legacy updated',isAdmin:false}));
+    await assertSucceeds(change(other,'users/other',{name:'Legacy updated',isAdmin:false,isCitizen:false,verifStatus:'NONE'}));
+    const oldGoogle=e.authenticatedContext('old-google').firestore();
+    await assertSucceeds(change(oldGoogle,'users/old-google',{name:'Google updated',isAdmin:false,isCitizen:false,verifStatus:'NONE'}));
+    await assertFails(change(oldGoogle,'users/old-google',{isCitizen:'true'}));
     await assertFails(change(user,'users/member',{isAdmin:true}));
     await assertFails(change(other,'users/other',{isAdmin:true}));
     await assertFails(set(user,'users/another',{isAdmin:false}));
     await assertFails(set(e.authenticatedContext('new-user').firestore(),'users/new-user',{isAdmin:true}));
+    const citizenFixture=e.authenticatedContext('citizen-fixture').firestore();
+    const citizenPath='users/citizen-fixture';
+    await assertFails(set(citizenFixture,citizenPath,{isCitizen:true,verifStatus:'APPROVED'}));
+    await assertSucceeds(set(citizenFixture,citizenPath,{isCitizen:false,verifStatus:'PENDING',proofUrl:'fixture-proof-1'}));
+    await assertFails(change(citizenFixture,citizenPath,{isCitizen:true,verifStatus:'APPROVED'}));
+    await assertFails(change(citizenFixture,citizenPath,{proofUrl:'fixture-proof-2',isCitizen:true,verifStatus:'PENDING'}));
+    await assertFails(change(other,citizenPath,{isCitizen:true,verifStatus:'APPROVED'}));
+    await assertSucceeds(change(admin,citizenPath,{isCitizen:true,verifStatus:'APPROVED',proofUrl:'',approvedAt:serverTimestamp()}));
+    await assertSucceeds(change(citizenFixture,citizenPath,{email:'new-contact@example.test',citizenNoticeShown:true}));
+    await assertFails(change(citizenFixture,citizenPath,{proofUrl:'fixture-proof-2'}));
+    await assertSucceeds(change(citizenFixture,citizenPath,{isCitizen:false,verifStatus:'PENDING',proofUrl:'fixture-proof-2',citizenNoticeShown:false}));
+    await assertFails(change(citizenFixture,citizenPath,{verifStatus:'APPROVED',approvedAt:serverTimestamp()}));
+    await assertSucceeds(change(admin,citizenPath,{isCitizen:false,verifStatus:'REJECTED',proofUrl:''}));
     await assertSucceeds(change(admin,'users/member',{verifStatus:'APPROVED'}));
     // Reservation board stays readable; new member entries only claim their own PENDING slots.
     await assertSucceeds(get(no,slot));
