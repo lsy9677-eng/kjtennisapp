@@ -231,8 +231,25 @@
                 for(const id of ['modalSet','modalUserSettings']){
                     if($(id)?.style.display==='flex')closeModal(id);
                 }
-                $('bookingNoticeDetail').close();
                 const hint=$('bookingAdminNoticeHint');
+                if(received&&!notice.approval){
+                    goTab('list');
+                    if(hint){hint.textContent='';hint.hidden=true;}
+                    const booking=notice.reservation;
+                    if(booking?.slots?.length){
+                        const status={PENDING:'가예약',BOOKED:'예약 확정'};
+                        const hours=booking.slots.map(s=>s.court+'코트 · '+String(s.time).padStart(2,'0')+':00~'+String(s.time+1).padStart(2,'0')+':00 · '+status[s.status]);
+                        showNoticeDetail('해당 예약 상세',[
+                            booking.date+' · 국제테니스장',
+                            booking.name?'예약자: '+booking.name:'',
+                            ...hours,
+                        ].filter(Boolean).join('\n'));
+                    }else{
+                        showNoticeDetail('이전 예약 알림',[notice.body,'현재 같은 예약을 찾을 수 없어요. 취소되었거나 보관 기간이 지났을 수 있습니다.'].filter(Boolean).join('\n\n'));
+                    }
+                    return;
+                }
+                $('bookingNoticeDetail').close();
                 if(hint){hint.textContent='';hint.hidden=true;}
                 if(refund||(requested&&!('pendingCancel' in notice))){
                     const filter=$('boardRefundFilter');
@@ -250,7 +267,6 @@
                     else if(canceled&&notice.expiry&&typeof window.openExpiryAudit==='function')window.openExpiryAudit();
                     else if(hint){
                         hint.textContent=canceled?'취소 처리됨 · '+notice.body:
-                            received?'이미 처리되었거나 이용 시간이 지난 가예약이에요.':
                             '이미 처리되었거나 현재 취소할 수 있는 가예약이 없어요.';
                         hint.hidden=false;
                         hint.focus();
