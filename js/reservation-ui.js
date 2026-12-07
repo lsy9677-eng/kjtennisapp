@@ -361,18 +361,20 @@ function memberGridSlotStamp(d){
     const stamp=at?.seconds!==undefined?at.seconds+':'+(at.nanoseconds||0):'';
     return JSON.stringify([d.requestId||'',stamp,d.ownerId||d.uid||'']);
 }
-async function getMemberGridCancelTarget(item,mode){
-    const doc=await db.collection('reservations').doc(item.id).get({source:'server'});
-    const d=doc.data();
-    if(!doc.exists||d.center!==mode.center||d.date!==mode.date||
-        memberGridSlotStamp(d)!==item.stamp||!['PENDING','BOOKED','FIXED'].includes(d.status))return null;
+function asMemberCancellationSlot(id,d,mode,stamp){
+    if(!d||d.center!==mode.center||d.date!==mode.date||
+        (stamp!==undefined&&memberGridSlotStamp(d)!==stamp)||!['PENDING','BOOKED','FIXED'].includes(d.status))return null;
     const owner=d.ownerId||d.uid;
     if(owner?owner!==mode.uid:!_reservationUiIsMine(d.name,d.phone))return null;
     const hour=Number(d.time), court=Number(d.court);
     if(!Number.isInteger(hour)||hour<0||hour>23||!Number.isInteger(court)||court<1)return null;
     const end=Date.parse(d.date+'T'+String(hour).padStart(2,'0')+':00:00+09:00')+3600000;
     if(!Number.isFinite(end)||end<=Date.now())return null;
-    return {id:doc.id,date:d.date,time:hour,court,status:d.status};
+    return {id,date:d.date,time:hour,court,status:d.status,stamp:memberGridSlotStamp(d)};
+}
+async function getMemberGridCancelTarget(item,mode){
+    const doc=await db.collection('reservations').doc(item.id).get({source:'server'});
+    return doc.exists?asMemberCancellationSlot(doc.id,doc.data(),mode,item.stamp):null;
 }
 async function requestPendingMemberCancellation(targets){
     if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:targets.map(t=>t.id)});
@@ -441,11 +443,66 @@ function startMemberCancelSelection(cell){
     if(!memberCancelMode.items.has(cell.dataset.id))toggleMemberCancelCell(cell);
     return true;
 }
-function openMemberCancelSelectionFromDetail(){
-    const t=window.cancelTarget;
-    const cell=t&&document.getElementById('c-'+t.court+'-'+t.time);
-    if(!t||cell?.dataset.id!==t.id||!startMemberCancelSelection(cell))return alert('선택할 수 있는 본인 예약이 아니에요.');
-    closeModal('modalCancel');
+let memberCancelPopupSequence=0;
+async function loadMemberCancelPopup(target,clickedStamp){
+    const uid=auth.currentUser?.uid;
+    const mode={uid,center:currentCenter,date:target.date};
+    const seq=++memberCancelPopupSequence;
+    const root=document.getElementById('memberCancelPopupRows');
+    const status=document.getElementById('memberCancelPopupStatus');
+    const button=document.getElementById('memberCancelPopupSubmit');
+    const live=()=>seq===memberCancelPopupSequence&&uid&&auth.currentUser?.uid===uid&&currentUser?.uid===uid&&
+        window.cancelTarget===target&&currentCenter===mode.center&&!isAdmin&&
+        document.getElementById('modalCancel').style.display==='flex';
+    if(!root||!button||!live())return;
+    try{
+        const snap=await db.collection('reservations').where('date','==',mode.date).where('center','==',mode.center).get({source:'server'});
+        if(!live())return;
+        const rows=snap.docs.map(doc=>asMemberCancellationSlot(doc.id,doc.data(),mode)).filter(Boolean)
+            .sort((a,b)=>a.time-b.time||a.court-b.court);
+        if(!rows.length){status.textContent='이 날짜에 취소 요청할 내 예약이 없어요.';return;}
+        const entries=new Map();
+        for(const item of rows){
+            const label=document.createElement('label');
+            label.className='member-cancel-popup-row';
+            const check=document.createElement('input');
+            check.type='checkbox';
+            check.checked=item.id===target.id&&item.stamp===clickedStamp;
+            const text=document.createElement('strong');
+            const hour=h=>String(h).padStart(2,'0')+':00';
+            text.textContent=hour(item.time)+'~'+hour(item.time+1)+' · '+item.court+'코트';
+            const badge=document.createElement('small');
+            badge.textContent=item.status==='PENDING'?'입금 대기':item.status==='FIXED'?'정기 예약':'예약 확정';
+            label.append(check,text,badge);
+            root.append(label);entries.set(check,item);
+        }
+        const selected=()=>[...entries].filter(([check])=>check.checked).map(([,item])=>item);
+        const refresh=()=>{
+            const chosen=selected();
+            const mixed=chosen.some(t=>t.status==='PENDING')&&chosen.some(t=>t.status!=='PENDING');
+            button.disabled=!chosen.length||mixed;
+            button.textContent=chosen.length?'선택한 '+chosen.length+'건 취소 요청':'선택한 예약 취소 요청';
+            status.textContent=mixed?'입금 대기와 확정 예약은 한 종류씩 선택해 주세요.':
+                chosen.length?'취소 요청할 시간만 체크해 주세요.':'취소 요청할 시간을 체크해 주세요.';
+        };
+        root.onchange=refresh;
+        button.onclick=async()=>{
+            if(!live()||button.disabled)return;
+            const chosen=selected();
+            button.disabled=true;root.inert=true;
+            try{
+                await submitCheckedMemberSlots(chosen,mode,live,()=>closeModal('modalCancel'));
+            }catch(e){if(live()||auth.currentUser?.uid===uid)alert(e.message||'취소 요청을 처리하지 못했어요.');}
+            finally{if(live()){root.inert=false;refresh();}}
+        };
+        refresh();
+    }catch(_){
+        if(!live())return;
+        status.textContent='예약을 불러오지 못했어요. 연결을 확인하고 다시 시도해 주세요.';
+        button.textContent='다시 불러오기';
+        button.disabled=false;
+        button.onclick=()=>{button.disabled=true;loadMemberCancelPopup(target,clickedStamp);};
+    }
 }
 function bindMemberCancelHold(grid){
     if(grid.dataset.memberCancelBound)return;
@@ -483,22 +540,27 @@ function bindMemberCancelHold(grid){
         if(memberCancelableCell(cell)){e.preventDefault();toggleMemberCancelCell(cell);}
     });
 }
+async function submitCheckedMemberSlots(items,mode,isCurrent,onProceed){
+    if(!items.length||!isCurrent())return;
+    const targets=await Promise.all(items.map(item=>getMemberGridCancelTarget(item,mode)));
+    if(!isCurrent())return;
+    if(targets.some(t=>!t))throw Error('선택 후 예약이 바뀌었어요. 화면을 다시 열어 확인해 주세요.');
+    const pending=targets.every(t=>t.status==='PENDING');
+    if(!pending&&targets.some(t=>t.status==='PENDING'))throw Error('가예약과 확정 예약은 한 종류씩 선택해 주세요.');
+    const title=pending?'가예약 취소 요청':'확정 예약 취소·환불 요청';
+    const step=pending?'관리자 앱 알림을 요청하고 문자 앱을 열어요. 문자는 직접 보내 주세요.':'다음 화면에서 환불 안내를 확인하고 취소 요청글을 등록해 주세요.';
+    if(!confirm(title+' '+targets.length+'건을 진행할까요?\n'+buildCancelDetailText(targets)+'\n\n'+step)||!isCurrent())return;
+    onProceed();
+    if(!pending){openRefundPopup(targets);return;}
+    await requestPendingMemberCancellation(targets);
+}
 async function submitMemberCancelSelection(){
     if(!memberCancelModeCurrent()||memberCancelMode.busy||!memberCancelMode.items.size)return;
     const mode=memberCancelMode;
     mode.busy=true;renderMemberCancelSelection();
     try{
-        const targets=await Promise.all([...mode.items.values()].map(item=>getMemberGridCancelTarget(item,mode)));
-        if(memberCancelMode!==mode||!memberCancelModeCurrent())return;
-        if(targets.some(t=>!t))throw Error('선택 후 예약이 바뀌었어요. 새로고침하고 다시 선택해 주세요.');
-        const pending=targets.every(t=>t.status==='PENDING');
-        if(!pending&&targets.some(t=>t.status==='PENDING'))throw Error('가예약과 확정 예약은 처리 방법이 달라요. 한 종류씩 선택해 주세요.');
-        const title=pending?'가예약 취소 요청':'확정 예약 취소·환불 요청';
-        const step=pending?'관리자 앱 알림을 요청하고 문자 앱을 열어요. 문자는 직접 보내 주세요.':'다음 화면에서 환불 안내를 확인하고 취소 요청글을 등록해 주세요.';
-        if(!confirm(title+' '+targets.length+'건을 진행할까요?\n'+buildCancelDetailText(targets)+'\n\n'+step))return;
-        stopMemberCancelSelection();
-        if(!pending){openRefundPopup(targets);return;}
-        await requestPendingMemberCancellation(targets);
+        await submitCheckedMemberSlots([...mode.items.values()],mode,
+            ()=>memberCancelMode===mode&&memberCancelModeCurrent(),stopMemberCancelSelection);
     }catch(e){if(auth.currentUser?.uid===mode.uid)alert(e.message||'예약을 확인하지 못했어요.');}
     finally{if(memberCancelMode===mode){mode.busy=false;renderMemberCancelSelection();}}
 }
