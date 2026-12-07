@@ -428,7 +428,7 @@ function openBook() {
         if(currentPayMethod === 'TRANSFER') {
             const expiryTerms = await loadTransferExpiryTerms();
             const expiryNotice = expiryTerms ? formatTransferExpiryNotice(expiryTerms.minutes) : '';
-            const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원${expiryNotice}\n\n${bankName} ${bankAccount}로 입금하시겠습니까?`;
+            const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원${expiryNotice}\n\n${bankName} ${bankAccount}\n가예약을 신청하시겠습니까?`;
             if(!confirm(confirmMsg)) return;
 
             // ▼▼▼ [매크로 방지] 서버 측 reCAPTCHA 검증 ▼▼▼
@@ -560,6 +560,8 @@ async function performBookingSave(uid, expiryTerms) {
     const initialStatus = isAdmin ? 'BOOKED' : 'PENDING';
     const payMethod = (uid === 'TRANSFER') ? '계좌이체' : (uid === 'ADMIN' ? '관리자등록' : '카드결제');
     const amt = document.getElementById('txtPrice').innerText;
+    const stagedTransfer = !isAdmin && uid === 'TRANSFER' && bookingCenter === '국제';
+    const quoteWon = Number(String(amt).replace(/[,\s]/g,''));
     const slots = [...selected].map(s => ({ ...s })).sort((a,b) => (a.c - b.c) || (a.t - b.t));
     let timeStr = slots.map(s => `${s.t}시`).join(', ');
     let courtTimeStr = formatCourtTimeSummary(slots);
@@ -693,6 +695,7 @@ async function performBookingSave(uid, expiryTerms) {
                     status: initialStatus,
                     uid: actorUid,
                     paymentUid: uid,
+                    ...(stagedTransfer?{transferQuoteWon:Number.isSafeInteger(quoteWon)&&quoteWon>0&&quoteWon<=100000000?quoteWon:null}:{}),
                     ...(uid === "TRANSFER" && !isAdmin && bookingCenter === "국제" && expiryTerms
                         ? { expiryPolicySinceMs: expiryTerms.sinceMs, expiryMinutes: expiryTerms.minutes, expiryConsentRequestId: requestId } : {}),
                     requestId,
@@ -717,8 +720,8 @@ async function performBookingSave(uid, expiryTerms) {
         }
         if (document.getElementById('macroMonitorBox') && document.getElementById('macroMonitorBox').style.display !== 'none') loadMacroMonitor();
         const expiryMinutes = bookingResultExpiryMinutes({isAdmin, uid, center:bookingCenter, expiryTerms});
-        showSuccessAnimation(expiryMinutes);
-        if (expiryMinutes === null) {
+        showSuccessAnimation(expiryMinutes, stagedTransfer);
+        if (expiryMinutes === null && !stagedTransfer) {
             setTimeout(() => {
                 alert(isAdmin ? '예약이 완료되었습니다.' : '가예약 신청되었습니다. 입금 확인 후 최종 승인됩니다.');
             }, 800);
@@ -728,7 +731,9 @@ async function performBookingSave(uid, expiryTerms) {
         refreshAfterCourtMutation(bookingCenter, date, {phone:bkPhone});
         drawCalendar();
 
-        if(!isAdmin) {
+        if(stagedTransfer){
+            if(typeof window.refreshMemberDepositBanner==='function')void window.refreshMemberDepositBanner(actorUid,true);
+        }else if(!isAdmin) {
             setTimeout(() => {
                 if(confirm('가예약이 완료되었습니다.\n관리자에게 예약 내역 승인문자를 보내시겠습니까?')) {
                     sendSmsToAdmin(bkName, bkPhone, date, courtTimeStr, payMethod, amt);

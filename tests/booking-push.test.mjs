@@ -56,6 +56,8 @@ test('inbox carries actual bank and valid deadline, but only admin push shows th
 test('manual SMS path remains independent; staged functions do not invoke Aligo',()=>{
     const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
     assert.match(read('js/booking-core.js'),/sendSmsToAdmin\(bkName, bkPhone, date, courtTimeStr, payMethod, amt\)/);
+    assert.match(read('js/booking-core.js'),/if\(stagedTransfer\)\{[^}]+\}else if\(!isAdmin\)/);
+    assert.match(read('js/deposit-notice.js'),/depositOpenSms'\)\.onclick=/);
     assert.doesNotMatch(read('push-server/index.mjs'),/aligo\.in|sendSmsToAdmin|sendSMS\(/i);
     assert.match(read('js/booking-push.js'),/Notification\.requestPermission\(/);
     assert.match(read('index.html'),/id="bookingPushMember"/);

@@ -184,6 +184,7 @@ async function loadMyResData(isUpcoming) {
         }
 
         if (batchArea) batchArea.style.display = isUpcoming ? 'block' : 'none';
+        const depositRequests=new Set();
         snap.forEach(doc => {
             const d = doc.data();
             if (d.status === "CANCELED") return;
@@ -197,7 +198,7 @@ async function loadMyResData(isUpcoming) {
 
             if (isUpcoming) {
                 if (d.status === 'PENDING') {
-                    statusBadge = `<span style="background:#10b981; color:white; font-size:0.7rem; padding:2px 6px; border-radius:4px;">⏳ 가승인 (입금대기)</span>`;
+                    statusBadge = `<span style="background:#10b981; color:white; font-size:0.7rem; padding:2px 6px; border-radius:4px;">⏳ 가예약 (승인 대기)</span>`;
                     cardBg = "#ecfdf5"; cardBorder = "1px solid #34d399"; timeColor = "#059669";
                 } else {
                     statusBadge = `<span style="background:#8b5cf6; color:white; font-size:0.7rem; padding:2px 6px; border-radius:4px;">✅ 예약 확정</span>`;
@@ -277,6 +278,15 @@ async function loadMyResData(isUpcoming) {
                     style="background:#fff; border:1px solid #ef4444; color:#ef4444; padding:6px 12px; border-radius:6px; cursor:pointer; font-size:0.85rem; font-weight:bold;">예약 취소</button>
                 </div>` : ''}
             `;
+            if(isUpcoming&&window.isMemberDepositSlot?.(doc.id,d)&&!depositRequests.has(d.requestId)){
+                depositRequests.add(d.requestId);
+                const notify=document.createElement('button');
+                notify.type='button';notify.className='account-secondary';
+                notify.style.marginTop='8px';
+                notify.textContent='입금 완료 문자 보내기';
+                notify.onclick=()=>window.openMemberDepositNotice(doc.id);
+                div.append(notify);
+            }
             list.appendChild(div);
         });
 
