@@ -502,9 +502,9 @@ function openBook() {
 /* STEP 17 - reservation save moved from dev/index.dev.html */
 /* [수정] 예약 저장 함수 (화면 입력값 우선 사용) */
 // Only reservations whose applicants saw the current deadline can be expired.
-async function loadTransferExpiryTerms() {
+async function loadTransferExpiryTerms({forMyReservations=false}={}) {
     if (typeof APP_ENV === 'undefined' || APP_ENV.mode !== 'production' || isAdmin ||
-        (window.currentCenter || '국제') !== '국제') return null;
+        (!forMyReservations && (window.currentCenter || '국제') !== '국제')) return null;
     // Only a successful explicit null response means no policy is in effect.
     // Older WebViews lack AbortSignal.timeout(), and cold starts can exceed 1.8s.
     for (const timeoutMs of [3000, 6000]) {

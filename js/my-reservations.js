@@ -127,6 +127,8 @@ async function loadMyResData(isUpcoming) {
     const list = document.getElementById('myResList');
     const batchArea = document.getElementById('batchCancelArea');
     const loadSeq = window.__myReservationListSeq = (window.__myReservationListSeq || 0) + 1;
+    window.updateMyReservationDepositReceipt=null;
+    const viewUid=currentUser?.uid;
     renderListState(list, {kind:'loading',title:'예약 내역을 불러오고 있어요',detail:'잠시만 기다려 주세요.'});
     
     if(batchArea) batchArea.style.display = 'none';
@@ -153,6 +155,7 @@ async function loadMyResData(isUpcoming) {
         if (loadSeq !== window.__myReservationListSeq) return;
         list.setAttribute('aria-busy','false');
         list.dataset.listState = 'ready';
+        const allDocs=docs;
         docs = docs.filter(doc => {
             const d = doc.data();
             return d.status !== 'CANCELED' && (isUpcoming ? String(d.date || '') >= todayStr : String(d.date || '') < todayStr);
@@ -184,7 +187,7 @@ async function loadMyResData(isUpcoming) {
         }
 
         if (batchArea) batchArea.style.display = isUpcoming ? 'block' : 'none';
-        const depositRequests=new Set();
+        const depositRequests=new Set(),depositCards=[];
         snap.forEach(doc => {
             const d = doc.data();
             if (d.status === "CANCELED") return;
@@ -278,17 +281,33 @@ async function loadMyResData(isUpcoming) {
                     style="background:#fff; border:1px solid #ef4444; color:#ef4444; padding:6px 12px; border-radius:6px; cursor:pointer; font-size:0.85rem; font-weight:bold;">예약 취소</button>
                 </div>` : ''}
             `;
-            if(isUpcoming&&window.isMemberDepositSlot?.(doc.id,d)&&!depositRequests.has(d.requestId)){
-                depositRequests.add(d.requestId);
-                const notify=document.createElement('button');
-                notify.type='button';notify.className='account-secondary';
-                notify.style.marginTop='8px';
-                notify.textContent='입금 완료 알리기';
-                notify.onclick=()=>window.openMemberDepositNotice(doc.id);
-                div.append(notify);
+            if(isUpcoming&&window.isMemberDepositSlot?.(doc.id,d)){
+                const progress=document.createElement('div');
+                progress.style.cssText='margin-top:10px;padding:8px 10px;border-left:3px solid #0e7490;border-radius:6px;background:#fff;color:#164e63;font-size:.82rem;line-height:1.5;';
+                const status=document.createElement('div');
+                status.style.fontWeight='700';
+                status.textContent='입금 알림 상태 확인 중…';
+                progress.append(status);
+                let button=null,deadline=null;
+                const groupKey=myResReportKey(d);
+                if(!depositRequests.has(groupKey)){
+                    depositRequests.add(groupKey);
+                    deadline=document.createElement('div');
+                    deadline.hidden=true;
+                    progress.append(deadline);
+                    button=document.createElement('button');
+                    button.type='button';button.className='account-secondary';button.style.marginTop='8px';
+                    button.textContent='입금 완료 알리기';
+                    button.onclick=()=>window.openMemberDepositNotice(doc.id);
+                    progress.append(button);
+                }
+                div.append(progress);
+                depositCards.push({d,status,deadline,button});
             }
             list.appendChild(div);
         });
+
+        initMyReservationDepositProgress(depositCards,allDocs,viewUid,loadSeq);
 
         // [통계 업데이트]
         if(!isUpcoming) {
@@ -308,6 +327,80 @@ async function loadMyResData(isUpcoming) {
         if (batchArea) batchArea.style.display = 'none';
         renderListState(list, {kind:'error',title:'예약 내역을 불러오지 못했어요',detail:'연결 상태를 확인한 뒤 다시 시도해 주세요.',actionLabel:'다시 불러오기',action:() => loadMyResData(isUpcoming)});
     }
+}
+
+// These labels reflect the app's report receipt, not a bank-account lookup.
+const myResReportKey=d=>d.requestId+':'+d.at.seconds+':'+d.at.nanoseconds;
+const myResKstDeadline=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',
+    year:'numeric',month:'long',day:'numeric',weekday:'short',hour:'numeric',minute:'2-digit',hour12:true});
+function myResApprovalDeadline(rows,terms){
+    if(!terms||!rows.length||rows.length>24)return null;
+    const {d:seed}=rows[0];
+    const stamp=seed.at?.toMillis?.();
+    if(!Number.isFinite(stamp)||stamp<terms.sinceMs)return null;
+    const due=stamp+terms.minutes*60000;
+    const ids=new Set();
+    for(const {d,id} of rows){
+        const start=Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00');
+        if(!window.isMemberDepositSlot?.(id,d)||d.uid!==seed.uid||d.date!==seed.date||d.requestId!==seed.requestId||
+           typeof d.name!=='string'||!d.name||d.requestSlotCount!==rows.length||d.at?.toMillis?.()!==stamp||d.expiryConsentRequestId!==d.requestId||
+           d.expiryPolicySinceMs!==terms.sinceMs||d.expiryMinutes!==terms.minutes||!(start>due)||
+           d.approvedAt||d.paidAt||d.paymentConfirmedAt||d.paymentStatus||d.expiryHold===true||ids.has(id))return null;
+        ids.add(id);
+    }
+    return due;
+}
+
+function initMyReservationDepositProgress(cards,docs,uid,loadSeq){
+    if(!cards.length||!uid)return;
+    const requests=new Map();
+    for(const doc of docs){
+        const d=doc.data();
+        if(d.uid!==uid||typeof d.requestId!=='string')continue;
+        if(!requests.has(d.requestId))requests.set(d.requestId,[]);
+        requests.get(d.requestId).push({d,id:doc.id});
+    }
+    let fetched=null,checking=true;
+    const current=()=>window.__myReservationListSeq===loadSeq&&currentUser?.uid===uid&&auth.currentUser?.uid===uid;
+    const confirmed=new Set();
+    const update=()=>{
+        if(!current())return;
+        for(const {d,status,button} of cards){
+            const key=myResReportKey(d);
+            const sent=confirmed.has(key)||fetched?.has(key);
+            status.textContent=sent?'입금 확인 요청 완료 · 관리자 승인 대기':
+                fetched?'입금 완료 알림 전 · 이체 후 알려 주세요':
+                checking?'입금 알림 상태 확인 중…':'입금 알림 상태를 확인하지 못했어요';
+            if(button)button.textContent=sent?'입금 확인 요청 보기':'입금 완료 알리기';
+        }
+    };
+    window.updateMyReservationDepositReceipt=(receiptUid,key)=>{
+        if(!current()||receiptUid!==uid)return;
+        confirmed.add(key);
+        update();
+    };
+    update();
+    void (async()=>{
+        try{
+            const result=await window.readBookingDepositReports?.();
+            if(Array.isArray(result?.keys))fetched=new Set(result.keys);
+        }catch(_){}finally{checking=false;update();}
+    })();
+    if(!cards.some(({d})=>d.expiryConsentRequestId===d.requestId))return;
+    void (async()=>{
+        try{
+            const terms=await loadTransferExpiryTerms({forMyReservations:true});
+            if(!terms||!current())return;
+            for(const {d,deadline} of cards){
+                if(!deadline)continue;
+                const due=myResApprovalDeadline(requests.get(d.requestId)||[],terms);
+                if(!due)continue;
+                deadline.hidden=false;
+                deadline.textContent='안내된 승인 기한: '+myResKstDeadline.format(due)+' (한국시간) · '+
+                    (Date.now()>=due?'기한이 지났어요. 예약 상태를 확인해 주세요.':'이 시각까지 승인되지 않으면 자동취소될 수 있어요.');
+            }
+        }catch(_){} // A missing or stale policy must not yield a deadline.
+    })();
 }
 
 async function openDutchPayModal(resData, resId) {

@@ -240,10 +240,18 @@
                 seconds:seed.at.seconds,nanos:seed.at.nanoseconds};
             $('depositNoticeDetails').textContent=seed.date+' · '+schedule;
             $('depositAmount').value=original?String(seed.transferQuoteWon):'';
-            if(seed.expiryConsentRequestId===seed.requestId&&Number.isInteger(seed.expiryMinutes)&&seed.expiryMinutes>=15&&seed.expiryMinutes<=10080){
-                const deadline=$('depositNoticeDeadline');
-                deadline.textContent='가예약 때 안내된 승인 기한: '+kst.format(epoch(seed.at)+seed.expiryMinutes*60000)+'. 입금 완료를 알려도 자동취소가 중단되지는 않아요.';
-                deadline.hidden=false;
+            if(seed.expiryConsentRequestId===seed.requestId&&typeof loadTransferExpiryTerms==='function'&&typeof myResApprovalDeadline==='function'){
+                void (async()=>{
+                    try{
+                        const terms=await loadTransferExpiryTerms({forMyReservations:true});
+                        if(!still())return;
+                        const due=myResApprovalDeadline(found,terms);
+                        if(!due)return;
+                        const deadline=$('depositNoticeDeadline');
+                        deadline.textContent='안내된 승인 기한: '+kst.format(due)+' (한국시간). 입금 완료를 알려도 자동취소가 중단되지는 않아요.';
+                        deadline.hidden=false;
+                    }catch(_){} // No valid policy, no deadline.
+                })();
             }
             $('depositNoticeStatus').textContent=preview.reported?reportText:
                 original?'실제 이체한 금액을 확인해 주세요.':'실제로 이체한 금액을 입력해 주세요.';
@@ -308,6 +316,7 @@
                 if(!getMember(item.uid))return;
                 ownerReceipts(item.uid).add(item.key);
                 item.reported=true;
+                window.updateMyReservationDepositReceipt?.(item.uid,item.key);
                 renderBanner(item.uid); // Do not offer this reservation again after its report.
                 if(active())$('depositNoticeStatus').textContent=result.push===false?
                     '관리자 알림함에 요청을 남겼어요. 관리자 푸시가 꺼져 있어 필요하면 문자로도 알려 주세요.':reportText;

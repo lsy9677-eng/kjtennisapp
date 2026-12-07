@@ -228,6 +228,57 @@ export function activeDepositReports(doc,now){
     return (Array.isArray(doc?.recent)?doc.recent:[]).filter(r=>typeof r?.key==='string'&&Number.isFinite(r.until)&&r.until>now);
 }
 
+// The queue uses the same reservation generation as the durable member receipt.
+export function depositReviewCandidates(rows,now){
+    const groups=new Map();
+    for(const row of rows){
+        const {id,d}=row;
+        const key=depositReportKey(d?.requestId,d?.at?.seconds,d?.at?.nanoseconds);
+        if(!key||d.actorRole!=='USER'||d.source!=='WEB_APP_V10'||d.status!=='PENDING'||
+           d.paymentUid!=='TRANSFER'||!cancellationSlot(d,id,now)||depositStart(d)<=now)continue;
+        const groupKey=JSON.stringify([d.uid,d.date,key]);
+        let group=groups.get(groupKey);
+        if(!group){group=[];groups.set(groupKey,group);}
+        group.push(row);
+    }
+    return [...groups.values()].filter(rows=>rows.length<=24).map(rows=>{
+        rows.sort((a,b)=>a.d.court-b.d.court||a.d.time-b.d.time);
+        const first=rows[0];
+        const d=first.d;
+        return {rows,first,key:depositReportKey(d.requestId,d.at.seconds,d.at.nanoseconds)};
+    });
+}
+export function depositReviewDeadline(group,policy){
+    const {rows,first:{d}}=group, since=epoch(policy?.activeSince), at=epoch(d.at), minutes=policy?.minutes;
+    if(policy?.enabled!==true||policy.mode!=='unapproved'||!since||at<since||
+       !Number.isInteger(minutes)||minutes<15||minutes>10080||rows.length!==d.requestSlotCount||
+       rows.some(({d:slot})=>slot.requestSlotCount!==rows.length||
+           slot.expiryConsentRequestId!==d.requestId||slot.expiryPolicySinceMs!==since||slot.expiryMinutes!==minutes||
+           slot.approvedAt||slot.paidAt||slot.paymentConfirmedAt||slot.paymentStatus||slot.expiryHold===true))return null;
+    const deadline=at+minutes*60_000;
+    return rows.every(({d})=>depositStart(d)>deadline)?deadline:null;
+}
+export function depositReviewRows(groups,receipts,policy,locked,now){
+    const result=[];
+    for(const group of groups){
+        const {rows,first:{id,d},key}=group;
+        const reported=activeDepositReports(receipts.get(d.uid),now).find(r=>r.key===key&&Number.isFinite(r.at));
+        if(!reported)continue;
+        const deadline=rows.some(row=>locked.has(row.id))?null:depositReviewDeadline(group,policy);
+        result.push({anchor:id,requestId:d.requestId,seconds:d.at.seconds,nanos:d.at.nanoseconds,
+            name:safeLine(d.name,40),date:d.date,slots:rows.map(({d})=>({court:d.court,time:d.time})),
+            reportedAt:reported.at,deadline});
+    }
+    return result.sort((a,b)=>(a.deadline??Infinity)-(b.deadline??Infinity)||a.reportedAt-b.reportedAt||a.anchor.localeCompare(b.anchor));
+}
+export function depositReviewApproval(rows,anchor,key,receipt,now){
+    const group=depositReviewCandidates(rows,now).find(({rows,key:k})=>k===key&&rows.some(r=>r.id===anchor));
+    if(!group||!activeDepositReports(receipt,now).some(r=>r.key===key))return null;
+    const {d}=group.first;
+    return approvalTarget(group.rows,{kind:'received',role:'admin',requestId:d.requestId,ownerUid:d.uid,
+        date:d.date,bookingAt:epoch(d.at)},now);
+}
+
 export function approvalStamp(d){
     const at=d?.approvedAt;
     if(Number.isInteger(at?.seconds)&&Number.isInteger(at?.nanoseconds))return at.seconds+':'+at.nanoseconds;
