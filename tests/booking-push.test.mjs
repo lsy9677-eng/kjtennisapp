@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {changeSettings,normalizeSettings,pendingGroup,planNotices,approvalTarget,cancellationSlot,expiryCancellation,planCancellation} from '../push-server/core.mjs';
+import {runInNewContext} from 'node:vm';
+import {MessageChannel} from 'node:worker_threads';
+import {changeSettings,normalizeSettings,pendingGroup,planNotices,approvalTarget,cancellationSlot,expiryCancellation,planCancellation,approvedSlot,planApproval} from '../push-server/core.mjs';
 const at=Date.parse('2026-12-07T04:10:00Z');
 const time=ms=>({toMillis:()=>ms});
 const cfg={member:true,admin:true,memberNote:'입금 후 확인해 주세요.',adminNote:'예약 현황을 확인하세요.'};
@@ -85,4 +87,49 @@ test('approval identity matches browser timestamp even if server rounds millisec
     const [,staff]=planNotices(pendingGroup(rows,base,at+1000),changeSettings({},cfg,at-1),['staff'],null,null);
     const fractional=rows.map(r=>({...r,d:{...r.d,at:{toMillis:()=>at,seconds:Math.floor(at/1000),nanoseconds:123000}}}));
     assert.equal(JSON.parse(approvalTarget(fractional,staff,at+1000).details[0].approvalIdentity)[2],at+0.123);
+});
+
+test('only committed approval of the owner’s same transfer slot sends a member confirmation',()=>{
+    const stamped={seconds:(at+5000)/1000,nanoseconds:321000,toMillis:()=>at+5000};
+    const after={...base,status:'BOOKED',approvedAt:stamped};
+    const current=approvedSlot(base,after,rows[0].id,at+5000);
+    assert.ok(current);
+    assert.match(current.stamp,/:321000$/);
+    assert.equal(approvedSlot(base,{...after,uid:'other'},rows[0].id,at+5000),null);
+    assert.equal(approvedSlot(base,{...after,paymentUid:'CARD'},rows[0].id,at+5000),null);
+    assert.equal(approvedSlot(after,after,rows[0].id,at+5000),null);
+    assert.equal(approvedSlot(base,after,'noncanonical',at+5000),null);
+    assert.equal(planApproval(current,'commit',normalizeSettings({admin:true})),null);
+    const notice=planApproval({...current,slots:[{court:2,time:19},{court:2,time:20}]},'commit',changeSettings({},cfg,at-1));
+    assert.equal(notice.uid,base.uid);
+    assert.equal(notice.role,'member');
+    assert.equal(notice.kind,'approved');
+    assert.match(notice.title,/예약 확정/);
+    assert.match(notice.body,/2코트 19시, 20시/);
+    assert.equal(planApproval(current,'commit',changeSettings({},cfg,at+6000)),null);
+});
+
+test('push click opens exact reservation in a warm or cold app and ignores unrelated notices',async()=>{
+    const sw=readFileSync(new URL('../sw.js',import.meta.url),'utf8');
+    const origin='https://tenniskj-app.pages.dev';
+    const id='a'.repeat(64);
+    let handler,existing=[],calls=[];
+    const self={location:{origin},addEventListener(n,fn){if(n==='notificationclick')handler=fn;},
+        clients:{matchAll:async()=>existing,openWindow:async url=>{calls.push(['open',url]);}}};
+    runInNewContext(sw,{self,URL,MessageChannel,setTimeout,clearTimeout,importScripts(){}});
+    async function click(data={},tag=''){
+        let pending;let stop=false;
+        handler({notification:{data,tag,close(){}},stopImmediatePropagation(){stop=true;},waitUntil(p){pending=p;}});
+        await pending;return stop;
+    }
+    assert.equal(await click({FCM_MSG:{data:{bookingNoticeId:id}}}),true);
+    assert.deepEqual(calls,[['open',origin+'/?notice='+id]]);
+    calls=[];
+    existing=[{url:origin+'/',focus:async()=>calls.push(['focus']),postMessage(m,[port]){
+        calls.push(['route',m.id]);port.postMessage({accepted:true});port.close();}}];
+    assert.equal(await click({},'booking-'+id),true);
+    assert.deepEqual(calls,[['route',id],['focus']]);
+    calls=[];
+    assert.equal(await click({url:'https://example.net'},'other-notice'),false);
+    assert.equal(calls.length,0);
 });

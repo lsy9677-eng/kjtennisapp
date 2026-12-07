@@ -151,6 +151,10 @@
             if(stillCurrent()&&$('bookingNoticeDetail').open)showNoticeDetail('예약 알림',error.message);
         }
     }
+    window.confirmBookingCancellationNotice=async recoveryId=>{
+        if(!production()||!auth.currentUser)return;
+        try{await call('confirmCancellation',{recoveryId});}catch(_){}
+    };
     window.queueBookingCancelNotice=async (target)=>{
         if(!production()||!auth.currentUser)return false;
         try{return (await call('cancelRequest',target)).queued===true;}
@@ -261,6 +265,24 @@
         if(url.searchParams.has('notice')){
             url.searchParams.delete('notice');history.replaceState(history.state,'',url.href);
         }
+        function routeWhenSignedIn(){
+            if(!auth.currentUser){
+                if(pending)openModal('modalLogin');
+                return;
+            }
+            const target=pending;pending=null;
+            try{sessionStorage.removeItem(noticeSessionKey);}catch(_){}
+            if(target==='1')openBookingPush();
+            else if(noticeIdOk(target))openNotice(target);
+        }
+        navigator.serviceWorker?.addEventListener('message',event=>{
+            const target=event.data?.id;
+            if(event.data?.type!=='kj-booking-notice'||(target!=='1'&&!noticeIdOk(target)))return;
+            pending=target;
+            try{sessionStorage.setItem(noticeSessionKey,target);}catch(_){}
+            routeWhenSignedIn();
+            event.ports?.[0]?.postMessage({accepted:true});
+        });
         auth.onAuthStateChanged(user=>{
             if(account&&account!==user?.uid){
                 dialog.close();
@@ -269,15 +291,8 @@
                 linkSequence++;
             }
             account=user?.uid??null;
-            if(!user){
-                if(pending)openModal('modalLogin');
-                return;
-            }
-            refreshDevice(user);
-            const target=pending;pending=null;
-            try{sessionStorage.removeItem(noticeSessionKey);}catch(_){}
-            if(target==='1')openBookingPush();
-            else if(noticeIdOk(target))openNotice(target);
+            if(user)refreshDevice(user);
+            routeWhenSignedIn();
         });
     });
 }());
