@@ -9,7 +9,7 @@ function storage(){
     const data=new Map();
     return {getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
 }
-async function harness(){
+async function harness({mobile=true}={}){
     const win=new Map(), dom=new Map(), perm=new Map(), el=new Map(), requests=[], timers=new Set();
     const element=id=>{
         if(!el.has(id))el.set(id,{open:false,style:{},checked:false,value:'',
@@ -19,22 +19,23 @@ async function harness(){
     const listen=(where)=>(id,cb)=>where.set(id,cb);
     const event=(type)=>({type});
     const user=uid=>({uid,getIdToken:async()=>uid});
-    let failRegister=0,prompts=0,onAuth,sdkError;
+    let failRegister=0,prompts=0,onAuth,sdkError,nextPermission;
+    const interactions=[];
     const auth={currentUser:null,onAuthStateChanged(cb){onAuth=cb;}};
-    const notification={permission:'denied',async requestPermission(){prompts++;return this.permission;}};
+    const notification={permission:'denied',async requestPermission(){prompts++;interactions.push('permission');if(nextPermission)this.permission=nextPermission;return this.permission;}};
     const ls=storage();const ms=()=>({getToken:async()=>{if(sdkError){const error=sdkError;sdkError=null;throw error;}return 'opaque-token';},onMessage(){},deleteToken:async()=>{}});
     ms.isSupported=async()=>true;
     const document={getElementById:element,visibilityState:'visible',referrer:'',
         addEventListener:listen(dom),head:{append(){throw Error('SDK should be stubbed');}}};
-    const window={location:{origin:host},addEventListener:listen(win),Notification:notification,matchMedia:()=>({matches:true}),PushManager:{}};
-    const navigator={userAgent:'Android',serviceWorker:{ready:Promise.resolve({}),register:async()=>({}),addEventListener(){}},
+    const window={location:{origin:host},addEventListener:listen(win),Notification:notification,matchMedia:()=>({matches:mobile}),PushManager:{}};
+    const navigator={userAgent:mobile?'Android':'Desktop Chrome',serviceWorker:{ready:Promise.resolve({}),register:async()=>({}),addEventListener(){}},
         permissions:{query:async()=>({addEventListener:listen(perm)})}};
     const c={window,document,navigator,location:{href:host+'/'},history:{replaceState(){}},URL,AbortSignal,
         setTimeout(fn,wait){const t={fn,wait};timers.add(t);return t;},clearTimeout:t=>timers.delete(t),
         APP_ENV:{mode:'production'},firebase:{messaging:ms},Notification:notification,auth,currentUser:null,isAdmin:false,currPost:null,
         localStorage:ls,sessionStorage:storage(),openModal(){},closeModal(){},
         fetch:async(_url,{body,headers})=>{
-            const {data}=JSON.parse(body);requests.push({...data,who:headers.Authorization});
+            const {data}=JSON.parse(body);interactions.push(data.action);requests.push({...data,who:headers.Authorization});
             const responses={view:{ready:true,publicKey:'key',admin:false},inbox:{entries:[],total:0}};
             if(data.action==='register'&&failRegister-- >0)throw Error('temporary error');
             return {ok:true,json:async()=>({result:responses[data.action]??{registered:true}})};
@@ -43,7 +44,7 @@ async function harness(){
     c.openBookingPush=window.openBookingPush;
     win.get('DOMContentLoaded')();
     await settle();
-    return {ls,element,notification,requests,document,timers,get prompts(){return prompts;},
+    return {ls,element,notification,requests,document,timers,interactions,allowNextPrompt(){nextPermission='granted';},get prompts(){return prompts;},
         auth(uid,admin=true){
             c.isAdmin=admin;c.currentUser=uid?{uid}:null;auth.currentUser=uid?user(uid):null;onAuth(auth.currentUser);
         },
@@ -58,7 +59,7 @@ const settle=async()=>{for(let n=0;n<6;n++)await new Promise(setImmediate);};
 test('blocked permission stays blocked but remembers a deliberate choice; returning after system permission connects without relogin',async()=>{
     const h=await harness();
     h.auth('admin');await h.open();await h.setSwitch(true);
-    assert.equal(h.prompts,1);
+    assert.equal(h.prompts,0);
     assert.equal(h.count('register'),0);
     assert.match(h.element('bookingPushDeviceHelp').textContent,/알림 차단 중/);
     assert.equal(h.element('bookingPushTest').disabled,true);
@@ -67,7 +68,7 @@ test('blocked permission stays blocked but remembers a deliberate choice; return
     h.fire('change','permission');await settle();assert.equal(h.count('register'),0);
     h.document.visibilityState='visible';h.fire('visibilitychange','document');h.fire('pageshow');h.fire('focus');
     await settle();
-    assert.equal(h.prompts,1);
+    assert.equal(h.prompts,0);
     assert.equal(h.count('register'),1);
     assert.equal(h.element('bookingPushTest').disabled,false);
     assert.equal(JSON.parse(h.ls.getItem(key)).uid,'admin');
@@ -114,4 +115,27 @@ test('device surfaces Firebase permission-blocked in Korean and connects after t
     assert.equal(h.count('register'),1);
     assert.equal(h.element('bookingPushTest').disabled,false);
     assert.doesNotMatch(h.element('bookingPushDeviceHelp').textContent,/알림 차단 중/);
+});
+
+test('phone login opens one-tap permission for admin and member, before any server call',async()=>{
+    for(const admin of [true,false]){
+        const h=await harness();
+        h.notification.permission='default';h.auth('first',admin);await settle();
+        assert.equal(h.element('bookingPushWelcome').open,true);
+        assert.equal(h.prompts,0);
+        assert.equal(h.count('register'),0);
+        h.allowNextPrompt();await h.element('bookingPushWelcomeOpen').onclick();await settle();
+        assert.equal(h.element('bookingPushWelcome').open,false);
+        assert.equal(h.element('bookingPushDialog').open,false);
+        assert.equal(h.prompts,1);
+        assert.deepEqual(h.interactions.slice(0,3),['permission','view','register']);
+        h.fire('focus'); h.fire('pageshow');await settle();
+        assert.equal(h.count('register'),1);
+    }
+});
+test('desktop administrator does not get the mobile onboarding popup',async()=>{
+    const h=await harness({mobile:false});
+    h.notification.permission='default';h.auth('desk');await settle();
+    assert.equal(h.element('bookingPushWelcome').open,false);
+    assert.equal(h.prompts,0);
 });
