@@ -419,6 +419,8 @@ function openCancel(el) {
 
     const canSelect=!isAdmin&&memberCancelableCell(el);
     const showAdminList=isAdmin&&coll==='reservations'&&['PENDING','BOOKED','FIXED'].includes(status);
+    window.cancelTarget.checklistActive=showAdminList;
+    document.getElementById('btnEditBook').textContent='수정 저장';
     document.getElementById('modalCancel').classList.toggle('member-cancel-layout',!isAdmin);
     const slotStatus={PENDING:'입금 대기',BOOKED:'예약 확정',FIXED:'정기 예약'};
     document.getElementById('memberCancelSummary').textContent=isAdmin?'':canSelect?date+' 내 예약':[
@@ -503,6 +505,35 @@ function sameApprovalBooker(source,row){
     const name=value=>String(value||'').trim();
     return Boolean(name(source.name)&&phone(source.phone)&&name(source.name)===name(row.name)&&phone(source.phone)===phone(row.phone));
 }
+async function mutateCheckedAdminReservations(entries,center,live,update=null){
+    if(!entries.length||entries.length>128||!live())throw Error('선택한 예약을 다시 확인해 주세요.');
+    return db.runTransaction(async tx=>{
+        if(!live())throw Error('예약 관리 창을 다시 열어 주세요.');
+        const docs=await Promise.all(entries.map(e=>tx.get(db.collection('reservations').doc(e.id))));
+        for(const [i,doc] of docs.entries()){
+            const d=doc.data(),e=entries[i];
+            if(!d||d.status!==e.status||d.center!==center||reservationApprovalIdentity(d)!==e.identity)
+                throw Error('예약이 변경되었어요. 화면을 다시 열고 확인해 주세요.');
+        }
+        const writeLocks=typeof slotLocksEnabled!=='undefined'&&slotLocksEnabled;
+        const lockRefs=writeLocks?docs.map(doc=>{
+            const d=doc.data();return db.collection('slot_locks').doc(buildSlotLockId(d.center,d.date,d.court,d.time));
+        }):[];
+        const locks=update&&writeLocks?await Promise.all(lockRefs.map(ref=>tx.get(ref))):[];
+        if(!live())throw Error('예약 관리 창을 다시 열어 주세요.');
+        for(const [i,doc] of docs.entries()){
+            if(update){
+                const {name,phone,uid,ownerId}=update;
+                const changes={name,phone,...(uid&&ownerId?{uid,ownerId}:{})};
+                tx.update(doc.ref,changes);
+                if(locks[i]?.exists)tx.update(lockRefs[i],{...changes,updatedAt:new Date()});
+            }else{
+                tx.delete(doc.ref);
+                if(writeLocks)tx.delete(lockRefs[i]);
+            }
+        }
+    });
+}
 async function loadAdminApprovalPopup(target){
     const root=document.getElementById('adminApproveBtns');
     const seq=++adminApprovalPopupSequence,uid=auth.currentUser?.uid,center=currentCenter;
@@ -513,9 +544,30 @@ async function loadAdminApprovalPopup(target){
         <strong>이 예약자의 같은 날짜 예약</strong>
         <p class="cancel-member-help" role="status">이 예약자의 예약을 불러오는 중이에요.</p>
         <div class="member-cancel-popup-rows"></div>
-        <button class="btn-full bg-blue" type="button" disabled>선택한 예약 승인</button>
+        <div class="admin-checklist-buttons">
+          <button class="btn-full bg-blue" data-checklist-action="approve" type="button" disabled>선택 승인</button>
+          <button class="cancel-member-secondary" data-checklist-action="edit" type="button" disabled>예약자 정보 수정</button>
+          <button class="cancel-member-secondary admin-checklist-danger" data-checklist-action="cancel" type="button" disabled>선택 취소</button>
+        </div>
     </section>`;
-    const status=root.querySelector('p'),list=root.querySelector('.member-cancel-popup-rows'),button=root.querySelector('button');
+    const status=root.querySelector('p'),list=root.querySelector('.member-cancel-popup-rows');
+    const button=root.querySelector('[data-checklist-action="approve"]');
+    const edit=root.querySelector('[data-checklist-action="edit"]'),cancel=root.querySelector('[data-checklist-action="cancel"]');
+    const modal=document.getElementById('modalCancel');
+    const save=document.getElementById('btnEditBook');
+    const hideEdit=()=>{target.applyCheckedEdit=null;modal.classList.remove('admin-checklist-editing');};
+    let busy=false;
+    const run=async work=>{
+        if(busy||!live())return;
+        busy=true;list.inert=true;
+        for(const control of [button,edit,cancel,save])control.disabled=true;
+        try{await work();}
+        catch(e){if(live())alert(e.message||'예약을 처리하지 못했어요.');}
+        finally{
+            busy=false;save.disabled=false;
+            if(live()){list.inert=false;list.onchange?.();}
+        }
+    };
     try{
         const snap=await db.collection('reservations').where('date','==',target.date).where('center','==',center).get({source:'server'});
         if(!live())return;
@@ -534,46 +586,88 @@ async function loadAdminApprovalPopup(target){
         const rows=snap.docs.map(doc=>({id:doc.id,d:doc.data()})).filter(({id,d})=>
             allowed.includes(d.status)&&d.date===target.date&&d.center===center&&
             (id===target.id||sameApprovalBooker(original,d)))
-            .sort((a,b)=>a.d.time-b.d.time||a.d.court-b.d.court);
+            .sort((a,b)=>a.d.court-b.d.court||a.d.time-b.d.time);
         const entries=new Map();
+        let courtGroup=null, previousCourt=null;
         for(const {id,d} of rows){
+            if(!courtGroup||d.court!==previousCourt){
+                previousCourt=d.court;
+                courtGroup=document.createElement('div');courtGroup.className='admin-checklist-court';
+                const heading=document.createElement('strong');heading.textContent=d.court+'코트';
+                courtGroup.append(heading);list.append(courtGroup);
+            }
             const pending=d.status==='PENDING';
-            const row=document.createElement(pending?'label':'div');
-            row.className='member-cancel-popup-row'+(pending?'':' admin-confirmed-reservation-row');
-            const marker=document.createElement(pending?'input':'span');
-            if(pending){
-                marker.type='checkbox';marker.checked=id===target.id;
-                entries.set(marker,{id,identity:reservationApprovalIdentity(d),date:d.date,time:d.time,court:d.court});
-            }else marker.setAttribute('aria-hidden','true');
+            const row=document.createElement('label');
+            row.className='member-cancel-popup-row';
+            const marker=document.createElement('input');
+            marker.type='checkbox';marker.checked=id===target.id;
+            entries.set(marker,{id,identity:reservationApprovalIdentity(d),status:d.status,date:d.date,time:d.time,court:d.court,
+                name:d.name||'',phone:d.phone||'',ownerId:d.ownerId||d.uid||''});
             const title=document.createElement('strong');
             const time=h=>String(h).padStart(2,'0')+':00';
-            title.textContent=time(d.time)+'~'+time(Number(d.time)+1)+' · '+d.court+'코트';
+            title.textContent=time(d.time)+'~'+time(Number(d.time)+1);
             const badge=document.createElement('small');
             badge.textContent=pending?'입금 대기':d.status==='FIXED'?'정기 예약':'예약 확정';
-            row.append(marker,title,badge);list.append(row);
+            row.append(marker,title,badge);courtGroup.append(row);
         }
         const checked=()=>[...entries].filter(([input])=>input.checked).map(([,entry])=>entry);
         const refresh=()=>{
-            const count=checked().length;
-            status.textContent=entries.size?'입금 확인한 시간만 체크해 주세요.':'이 날짜에 승인할 입금 대기 예약이 없어요.';
-            button.hidden=!entries.size;
-            button.disabled=!count;
-            button.textContent=count?'선택한 '+count+'건 승인':'선택한 예약 승인';
+            const chosen=checked(),count=chosen.length;
+            const pending=chosen.every(e=>e.status==='PENDING');
+            button.hidden=!Array.from(entries.values()).some(e=>e.status==='PENDING');
+            status.textContent=count?count+'건 선택 · 승인할 때는 입금 대기 건만 체크하세요.':'관리할 예약을 체크하세요.';
+            button.disabled=busy||!count||!pending;
+            edit.disabled=cancel.disabled=busy||!count;
+            button.textContent=count&&pending?'선택한 '+count+'건 승인':'선택 승인';
         };
-        list.onchange=refresh;
-        button.onclick=async()=>{
+        const finish=(msg)=>{
+            if(typeof _invalidateReservationsCache==='function')_invalidateReservationsCache(center);
+            if(live()){hideEdit();closeModal('modalCancel');alert(msg);}
+            scheduleLoadDB(0);
+        };
+        list.onchange=()=>{hideEdit();refresh();};
+        button.onclick=()=>{
             if(!live()||button.disabled)return;
             const choices=checked();
-            if(!choices.length||!confirm(choices.length+'건을 승인할까요?\n'+buildCancelDetailText(choices))||!live())return;
-            button.disabled=true;list.inert=true;
-            try{
+            if(!choices.length||choices.some(e=>e.status!=='PENDING')||
+                !confirm(choices.length+'건을 승인할까요?\n'+buildCancelDetailText(choices)))return;
+            return run(async()=>{
                 const items=await approveUnchangedPending(choices);
-                if(live()){
-                    alert('선택한 '+items.length+'건을 승인했어요.');
-                    finishApprove(items);
-                }else scheduleLoadDB(0);
-            }catch(e){if(live())alert(e.message||'승인하지 못했어요.');}
-            finally{if(live()){list.inert=false;refresh();}}
+                if(live()){alert('선택한 '+items.length+'건을 승인했어요.');finishApprove(items);}
+                else scheduleLoadDB(0);
+            });
+        };
+        cancel.onclick=()=>{
+            if(!live()||cancel.disabled)return;
+            const choices=checked();
+            if(!choices.length||!confirm(choices.length+'건을 취소할까요?\n'+buildCancelDetailText(choices)+'\n\n예약이 삭제되며 환불은 자동 처리되지 않아요.'))return;
+            return run(async()=>{
+                const backup=await recoveryBackupReservationsByIds(choices.map(e=>e.id),'관리자 선택 예약 '+choices.length+'건 취소 전','RESERVATION_DELETE');
+                if(!live())return;
+                await mutateCheckedAdminReservations(choices,center,live);
+                if(backup&&typeof confirmBookingCancellationNotice==='function')void confirmBookingCancellationNotice(backup);
+                finish('선택한 '+choices.length+'건을 취소했어요.');
+            });
+        };
+        edit.onclick=()=>{
+            if(!live()||edit.disabled)return;
+            const choices=checked();
+            if(!choices.length)return;
+            const name=document.getElementById('dtInfo'),phone=document.getElementById('dtContact');
+            name.value=choices[0].name;name.dataset.memberUid=choices[0].ownerId;phone.value=choices[0].phone;
+            save.textContent='선택한 '+choices.length+'건 수정 저장';
+            modal.classList.add('admin-checklist-editing');
+            name.focus();
+            target.applyCheckedEdit=async updateData=>{
+                if(!live()||checked().map(e=>e.id).join('|')!==choices.map(e=>e.id).join('|'))return;
+                if(!confirm(choices.length+'건의 예약자 이름·연락처를 수정할까요?\n'+buildCancelDetailText(choices)))return;
+                await run(async()=>{
+                    await recoveryBackupCollectionIds('reservations',choices.map(e=>e.id),'관리자 선택 예약 '+choices.length+'건 수정 전','ADMIN_EDIT');
+                    if(!live())return;
+                    await mutateCheckedAdminReservations(choices,center,live,updateData);
+                    finish('선택한 '+choices.length+'건을 수정했어요.');
+                });
+            };
         };
         refresh();
     }catch(_){
@@ -1252,6 +1346,7 @@ async function doEdit() {
     const target = window.cancelTarget;
     if(!target) return;
     if(!isAdmin) return alert("관리자만 수정할 수 있습니다.");
+    const applyCheckedEdit=target.checklistActive?target.applyCheckedEdit:null;
 
     const newName = document.getElementById('dtInfo').value.trim();
     const newPhone = document.getElementById('dtContact').value.trim();
@@ -1287,6 +1382,11 @@ async function doEdit() {
         updateData.court = newCourt;
     }
 
+    if(target.checklistActive){
+        if(!applyCheckedEdit||applyCheckedEdit!==target.applyCheckedEdit||window.cancelTarget!==target)
+            return alert('수정할 예약을 체크한 뒤 예약자 정보 수정 버튼을 눌러 주세요.');
+        return applyCheckedEdit(updateData);
+    }
     if(!confirm("정보를 수정하시겠습니까?")) return;
 
     try {

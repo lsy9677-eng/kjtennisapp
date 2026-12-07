@@ -66,49 +66,66 @@ test('a replacement after the checklist opened cannot proceed to refund',async()
     assert.match(f.result.errors[0],/예약이 바뀌었어요/);
 });
 
-test('administrator clicks one waiting reservation, can select same owner and date only, and sends exact checked identity list to the existing guard',async()=>{
+test('admin checklist groups by court, checks only the clicked confirmed slot, and approves only checked waiting slots',async()=>{
     const js=readFileSync(new URL('../js/admin-actions.js',import.meta.url),'utf8');
     const start=js.indexOf('let adminApprovalPopupSequence=0');
     const file=js.slice(start,js.indexOf('function handleCancelClick',start));
-    const el=()=>({textContent:'',children:[],style:{display:'flex'},append(...x){this.children.push(...x);},setAttribute(){}});
-    const status=el(),list=el(),button=el(),root={querySelector:s=>s==='p'?status:s==='button'?button:list};
+    const el=()=>({textContent:'',children:[],style:{display:'flex'},classList:{remove(){},add(){}},append(...x){this.children.push(...x);}});
+    const status=el(),list=el(),button=el(),edit=el(),cancel=el(),save=el();
+    const root={querySelector(s){return s==='p'?status:s.includes('approve')?button:s.includes('edit')?edit:s.includes('cancel')?cancel:list;}};
     const date='2099-01-02',center='국제';
-    const target={date,id:'x',approvalIdentity:'original'};
-    const row=(time,uid,key,extra={})=>({uid,time,date,center,key,name:'동명이인',phone:'01000000000',status:'PENDING',court:2,...extra});
+    const row=(time,court,uid,key,extra={})=>({uid,time,court,date,center,key,name:'동명이인',phone:'01000000000',status:'PENDING',...extra});
     const records={
-        x:row(17,'a','original'), y:row(18,'a','second'), z:row(19,'another','other'),
-        done:row(20,'a','booked',{status:'BOOKED'}), elsewhere:row(20,'a','different',{date:'2099-01-03'}),
+        x:row(17,7,'a','first'), y:row(18,7,'a','second'), z:row(16,4,'another','other'),
+        done:row(18,6,'a','booked',{status:'BOOKED'}), elsewhere:row(20,6,'a','different',{date:'2099-01-03'}),
     };
+    const booked={date,id:'done',memberStamp:'booked',name:records.done.name,phone:records.done.phone};
     const action=[];
     const query={where:()=>query,get:async()=>({docs:Object.entries(records).map(([id,x])=>({id,data:()=>x}))})};
-    const c={auth:{currentUser:{uid:'admin'}},currentCenter:center,window:{cancelTarget:target},isAdmin:true,
+    const c={auth:{currentUser:{uid:'admin'}},currentCenter:center,window:{cancelTarget:booked},isAdmin:true,
         db:{collection:()=>query},reservationApprovalIdentity:x=>x.key,memberGridSlotStamp:x=>x.key,confirm:()=>true,alert:()=>{},
-        document:{getElementById:id=>id==='adminApproveBtns'?root:el(),createElement:el},
+        document:{getElementById:id=>id==='adminApproveBtns'?root:id==='btnEditBook'?save:el(),createElement:el},
         buildCancelDetailText:()=>'',scheduleLoadDB:()=>{},finishApprove:()=>{},
         approveUnchangedPending:async choices=>{action.push(Array.from(choices,x=>[x.id,x.identity]));return choices;}
     };
     vm.createContext(c);vm.runInContext(file,c);
-    await c.loadAdminApprovalPopup(target);
-    assert.equal(list.children.length,3);
-    assert.deepEqual(list.children.map(row=>row.children[0].checked),[true,false,undefined]);
-    assert.equal(list.children[2].children[2].textContent,'예약 확정');
-    await button.onclick();
-    assert.deepEqual(action[0],[['x','original']]);
-    list.children[1].children[0].checked=true;
-    list.onchange();
-    await button.onclick();
-    assert.deepEqual(action[1],[['x','original'],['y','second']]);
-    list.children.length=0;
-    const booked={date,id:'done',memberStamp:'booked',name:records.done.name,phone:records.done.phone};
-    c.window.cancelTarget=booked;
     await c.loadAdminApprovalPopup(booked);
-    assert.deepEqual(list.children.map(row=>row.children[0].checked),[false,false,undefined]);
+    assert.equal(list.children.length,2);
+    assert.deepEqual(list.children.map(group=>group.children[0].textContent),['6코트','7코트']);
+    const done=list.children[0].children[1].children[0];
+    const wait=list.children[1].children.slice(1).map(row=>row.children[0]);
+    assert.equal(done.checked,true);
+    assert.deepEqual(wait.map(x=>x.checked),[false,false]);
     assert.equal(button.disabled,true);
-    assert.equal(action.length,2);
-    list.children.length=0;
-    records.x.status=records.y.status='BOOKED';
-    await c.loadAdminApprovalPopup(booked);
-    assert.equal(list.children.length,3);
-    assert.equal(button.hidden,true);
-    assert.match(status.textContent,/승인할 입금 대기 예약이 없어요/);
+    assert.equal(cancel.disabled,false);
+    assert.equal(edit.disabled,false);
+    done.checked=false;wait[0].checked=true;list.onchange();
+    await button.onclick();
+    assert.deepEqual(action[0],[['x','first']]);
+    wait[1].checked=true;list.onchange();
+    await button.onclick();
+    assert.deepEqual(action[1],[['x','first'],['y','second']]);
+});
+test('checked edit and delete use exact original reservation identity and matching locks, with no writes if one changed',async()=>{
+    const js=readFileSync(new URL('../js/admin-actions.js',import.meta.url),'utf8');
+    const start=js.indexOf('async function mutateCheckedAdminReservations');
+    const file=js.slice(start,js.indexOf('async function loadAdminApprovalPopup',start));
+    const date='2099-01-02',center='국제';
+    const rows={'r/a':{center,date,time:17,court:3,status:'BOOKED',key:'a'},
+                'r/b':{center,date,time:18,court:3,status:'PENDING',key:'b'}};
+    const log=[];
+    const c={slotLocksEnabled:true,buildSlotLockId:(center,date,court,time)=>[center,date,court,time].join('_'),reservationApprovalIdentity:d=>d.key,
+      db:{collection:name=>({doc:id=>(name==='reservations'?'r/':'lock/')+id}),
+        runTransaction:async work=>work({get:async ref=>({ref,exists:true,data:()=>rows[ref]}),
+            update:(ref,value)=>log.push(['update',ref,value.name]),delete:ref=>log.push(['delete',ref])})}};
+    vm.createContext(c);vm.runInContext(file,c);
+    rows['r/b'].status='BOOKED';
+    const targets=[{id:'a',identity:'a',status:'BOOKED'},{id:'b',identity:'b',status:'PENDING'}];
+    await assert.rejects(c.mutateCheckedAdminReservations(targets,center,()=>true),/예약이 변경/);
+    assert.deepEqual(log,[]);
+    await c.mutateCheckedAdminReservations([targets[0]],center,()=>true,{name:'가상수정',phone:'000'});
+    assert.deepEqual(log,[['update','r/a','가상수정'],['update','lock/국제_2099-01-02_3_17','가상수정']]);
+    log.length=0;
+    await c.mutateCheckedAdminReservations([targets[0]],center,()=>true);
+    assert.deepEqual(log,[['delete','r/a'],['delete','lock/국제_2099-01-02_3_17']]);
 });
