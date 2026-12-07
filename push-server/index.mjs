@@ -6,7 +6,7 @@ import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,planCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval} from './core.mjs';
+import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,planCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -61,6 +61,7 @@ const ready=()=>readyFlag.value() && /^[A-Za-z0-9_-]{87}$/.test(vapid.value());
 const tokenOk=t=>typeof t==='string'&&/^[A-Za-z0-9:_-]{20,512}$/.test(t);
 const testDelay=30_000;
 const refundPosts=db.collection('_privateRefundPosts');
+const refundAccountPointers=db.collection('_privateRefundAccountPointers');
 const publicPosts=db.collection('posts');
 const postIdOk=id=>typeof id==='string'&&/^[A-Za-z0-9]{20}$/.test(id);
 const noticeIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
@@ -160,21 +161,45 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         // Confirm against Authentication, never an editable contact address.
         return {email,maskedEmail:local[0]+'***@'+domain};
     }
+    case 'lastRefundAccount': {
+        const pointer=(await refundAccountPointers.doc(uid).get()).data();
+        if(postIdOk(pointer?.postId)){
+            const post=(await refundPosts.doc(pointer.postId).get()).data();
+            if(post?.uid===uid){
+                const account=readPriorRefundAccount(post.content,post.refundAccount);
+                if(account)return {account};
+            }
+        }
+        // The only query key is the authenticated UID. Read a bound of private posts,
+        // never profile or public board entries, and do not use a partly sampled history.
+        const limit=51;
+        const snap=await refundPosts.where('uid','==',uid).limit(limit).select('uid','at','content','refundAccount').get();
+        if(snap.size>=limit)return {account:null};
+        const history=snap.docs.map(doc=>doc.data()).filter(post=>post.uid===uid&&typeof post.at?.toMillis==='function');
+        history.sort((a,b)=>b.at.toMillis()-a.at.toMillis());
+        for(const post of history){
+            const account=readPriorRefundAccount(post.content,post.refundAccount);
+            if(account)return {account};
+        }
+        return {account:null};
+    }
     case 'saveRefundPost': {
         const {postId}=data, edit=data.edit===true;
         const title=typeof data.title==='string'?data.title.trim():'';
         const content=typeof data.content==='string'?data.content.trim():'';
         if(!postIdOk(postId)||!title||title.length>180||!content||content.length>5000)
             throw new HttpsError('invalid-argument','제목이나 내용이 너무 길거나 올바르지 않습니다.');
+        const slots=refundBookingSlots(content);
+        const refundAccount=verifiedRefundAccount(content,data.refundAccount);
         const priv=refundPosts.doc(postId), pub=publicPosts.doc(postId);
         return db.runTransaction(async tx=>{
             const existing=(await tx.get(priv)).data();
             if(edit){
                 if(existing?.uid!==uid)throw new HttpsError('permission-denied','작성자만 본문과 환불 계좌를 수정할 수 있어요.');
-                tx.update(priv,{title,content});
-                return {saved:true,queued:false};
+                tx.update(priv,{title,content,refundAccount});
+                return {saved:true,queued:false,slots};
             }
-            if(existing?.uid===uid)return {saved:true,queued:existing.queued===true};
+            if(existing?.uid===uid)return {saved:true,queued:existing.queued===true,slots:refundBookingSlots(existing.content)};
             if(existing||(await tx.get(pub)).exists)throw new HttpsError('already-exists','글쓰기 창을 다시 열어 주세요.');
             const owner=(await tx.get(db.collection('users').doc(uid))).data();
             if(!owner)throw new HttpsError('permission-denied','가입한 계정으로 로그인해 주세요.');
@@ -192,16 +217,27 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             tx.set(budget,{bookingAt:now,count:count+1});
             tx.create(pub,{category:'취소/환불',title:'취소/환불 요청',author:'회원',content:'작성자와 관리자만 확인할 수 있는 글입니다.',
                 isNotice:false,noticeOrder:999,privateRefund:true,at});
-            tx.create(priv,{title,content,author,uid,international:intl,at,queued:admins.length>0});
+            tx.create(priv,{title,content,author,uid,international:intl,at,queued:admins.length>0,...(refundAccount?{refundAccount}:{})});
+            // Keep only a pointer. Reading the exact post checks the owner again, so
+            // deleting the post removes this shortcut without retaining bank data.
+            if(refundAccount||(!data.refundAccount&&readPriorRefundAccount(content)))
+                tx.set(refundAccountPointers.doc(uid),{postId});
             const noticeTitle='국제테니스장 예약 취소 요청';
-            const locked='취소/환불 요청이 등록됐어요. 앱에서 확인해 주세요.';
+            const schedule=refundBookingSummary(slots);
+            const locked=refundBookingSummary(slots,3)||'취소/환불 요청이 등록됐어요. 앱에서 확인해 주세요.';
+            const noticeName=/^[\p{L}\p{M} .·-]+$/u.test(author)?author:'회원';
+            const adminBody=['예약자: '+noticeName,schedule||'예약 내역은 비공개 요청글을 확인해 주세요.'].join('\n');
             for(const admin of admins)stageNotice(tx,{uid:admin.id,id:idHash('private-refund:'+postId+':admin:'+admin.id),
-                role:'admin',kind:'refund_requested',bookingAt:now,title:noticeTitle,body:locked,bank:'',lockedScreenBody:locked,postId});
-            if(memberOn)stageNotice(tx,{uid,id:idHash('private-refund:'+postId+':member:'+uid),
-                role:'member',kind:'cancel_requested',bookingAt:now,title:noticeTitle+' 접수',bank:'',
-                body:'요청이 접수됐어요. 아직 취소 또는 환불이 완료된 것은 아니에요.',
-                lockedScreenBody:'요청이 접수됐어요. 아직 취소 또는 환불이 완료된 것은 아니에요.'});
-            return {saved:true,queued:admins.length>0};
+                role:'admin',kind:'refund_requested',bookingAt:now,title:noticeTitle,body:adminBody,bank:'',lockedScreenBody:locked,postId});
+            if(memberOn){
+                const receipt='요청이 접수됐어요. 아직 취소 또는 환불이 완료된 것은 아니에요.';
+                const shortSchedule=refundBookingSummary(slots,3);
+                stageNotice(tx,{uid,id:idHash('private-refund:'+postId+':member:'+uid),
+                    role:'member',kind:'cancel_requested',bookingAt:now,title:noticeTitle+' 접수',bank:'',
+                    body:[schedule,receipt].filter(Boolean).join('\n'),
+                    lockedScreenBody:[shortSchedule,receipt].filter(Boolean).join('\n')});
+            }
+            return {saved:true,queued:admins.length>0,slots};
         });
     }
     case 'refundPost': {

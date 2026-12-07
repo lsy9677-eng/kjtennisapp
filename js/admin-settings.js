@@ -795,10 +795,12 @@ async function updateCitizenFromMemberManager(uid, action, options) {
         const active = () => Boolean(actorUid && auth.currentUser?.uid === actorUid && isAdmin === true && options.isCurrent());
         const fields = firebase.firestore.FieldValue;
         if (!uid || !active()) throw new Error('선택한 회원 또는 로그인 계정이 바뀌었습니다.');
-        const allowed = ['APPROVED','REJECTED','REVOKED'];
+        const allowed = ['APPROVED','REJECTED','REVOKED','MANUAL_APPROVED'];
+        const manual = action === 'MANUAL_APPROVED';
         if (!allowed.includes(action)) throw new Error('지원하지 않는 인증 처리입니다.');
         const users = db.collection('users');
         const actorRef = users.doc(actorUid), targetRef = users.doc(uid);
+        const auditRef = manual ? db.collection('citizen_audit').doc() : null;
         const result = await db.runTransaction(async tx => {
             if (!active()) throw new Error('선택한 회원 또는 로그인 계정이 바뀌었습니다.');
             const actor = await tx.get(actorRef);
@@ -809,7 +811,10 @@ async function updateCitizenFromMemberManager(uid, action, options) {
             const storedStatus = user.verifStatus || 'NONE';
             const storedCitizen = user.isCitizen === true;
             const proof = user.proofUrl || '';
-            const denied = action === 'REVOKED' ? storedStatus !== 'APPROVED' && !storedCitizen : storedStatus !== 'PENDING' || storedCitizen;
+            const denied = manual
+                ? !['NONE','REJECTED'].includes(storedStatus) || storedCitizen || proof ||
+                    options.offlineProofReviewed !== true || !String(user.name || '').trim() || user.name !== options.expectedName
+                : action === 'REVOKED' ? storedStatus !== 'APPROVED' && !storedCitizen : storedStatus !== 'PENDING' || storedCitizen;
             if (denied || storedStatus !== options.expectedStatus || storedCitizen !== options.expectedCitizen || proof !== options.expectedProof)
                 throw new Error('인증 신청이 바뀌었습니다. 새로고침 후 다시 확인해 주세요.');
             const trustedProof = trustedMemberProofUrl(uid, proof);
@@ -817,15 +822,22 @@ async function updateCitizenFromMemberManager(uid, action, options) {
                 throw new Error('현재 증빙 사진을 다시 확인한 후 승인해 주세요.');
             // When a legacy or untrusted attachment is present, don't wipe it or attempt external deletes.
             if (proof && !trustedProof) throw new Error('이 증빙은 이 화면에서 안전하게 처리할 수 없습니다.');
-            const approved = action === 'APPROVED', rejected = action === 'REJECTED';
+            const approved = action === 'APPROVED' || manual, rejected = action === 'REJECTED';
             tx.update(targetRef, {
                 isCitizen: approved,
-                verifStatus: action === 'REVOKED' ? 'NONE' : action,
+                verifStatus: approved ? 'APPROVED' : action === 'REVOKED' ? 'NONE' : action,
                 proofUrl: '',
                 proofDeletedAt: proof ? fields.serverTimestamp() : user.proofDeletedAt || null,
                 approvedAt: approved ? fields.serverTimestamp() : fields.delete(),
                 rejectedAt: rejected ? fields.serverTimestamp() : fields.delete(),
                 citizenNoticeShown: approved ? false : fields.delete()
+            });
+            if (manual) tx.set(auditRef, {
+                uid,
+                action: 'MANUAL_APPROVED',
+                at: fields.serverTimestamp(),
+                actorUid,
+                source: 'member_manager_offline_proof'
             });
             return {user, proof:trustedProof};
         });
@@ -833,7 +845,7 @@ async function updateCitizenFromMemberManager(uid, action, options) {
         // The approved/rejected transaction detaches the old object before any storage cleanup.
         let proofCleanupFailed = false;
         if (result.proof) proofCleanupFailed = auth.currentUser?.uid !== actorUid || !await deleteProofByUrl(result.proof);
-        if (auth.currentUser?.uid === actorUid) {
+        if (!manual && auth.currentUser?.uid === actorUid) {
             await appendCitizenAudit(uid, action, {
                 name: result.user.name || '',
                 phone: result.user.phone || '',

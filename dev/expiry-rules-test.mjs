@@ -58,6 +58,30 @@ try {
     await assertFails(change(citizenFixture,citizenPath,{verifStatus:'APPROVED',approvedAt:serverTimestamp()}));
     await assertSucceeds(change(admin,citizenPath,{isCitizen:false,verifStatus:'REJECTED',proofUrl:''}));
     await assertSucceeds(change(admin,'users/member',{verifStatus:'APPROVED'}));
+    // Manual review is attributable and atomic; no member or stand-alone audit can forge it.
+    const directPath='users/manual-citizen-fixture';
+    const directAuth=e.authenticatedContext('manual-citizen-fixture').firestore();
+    await assertSucceeds(set(directAuth,directPath,{isCitizen:false,verifStatus:'NONE'}));
+    const auditPath='citizen_audit/manual-fixture';
+    const manualAudit={uid:'manual-citizen-fixture',actorUid:'approved-admin',at:serverTimestamp(),
+        action:'MANUAL_APPROVED',source:'member_manager_offline_proof'};
+    await assertFails(set(directAuth,auditPath,manualAudit));
+    await assertFails(set(admin,auditPath,manualAudit));
+    await assertSucceeds(runTransaction(admin,async tx=>{
+        tx.update(doc(admin,directPath),{isCitizen:true,verifStatus:'APPROVED',approvedAt:serverTimestamp()});
+        tx.set(doc(admin,auditPath),manualAudit);
+    }));
+    await assertFails(get(directAuth,auditPath));
+    await assertSucceeds(get(admin,auditPath));
+    await assertFails(change(admin,auditPath,{actorUid:'other'}));
+    await assertFails(deleteDoc(doc(admin,auditPath)));
+
+    const refundPointer='_privateRefundAccountPointers/manual-citizen-fixture';
+    await e.withSecurityRulesDisabled(async ctx=>set(ctx.firestore(),refundPointer,{postId:'SyntheticOnly'}));
+    for (const actor of [no,directAuth,other,admin]) {
+        await assertFails(get(actor,refundPointer));
+        await assertFails(set(actor,refundPointer,{postId:'AnotherFixture'}));
+    }
     // Reservation board stays readable; new member entries only claim their own PENDING slots.
     await assertSucceeds(get(no,slot));
     await assertFails(set(no,slot,r()));

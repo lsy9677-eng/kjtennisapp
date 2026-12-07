@@ -149,3 +149,72 @@ export function planApproval(group,key,settings){
         bookingAt:group.at,title:'국제테니스장 예약 확정',bank:'',
         body:[details,summary].join('\n').slice(0,240),lockedScreenBody:[details,summary].join(' · ').slice(0,160)};
 }
+
+// Never copy the post's free text into a notification. Only accept exactly the booking
+// rows generated in the designated section; format fresh output from parsed fields.
+export function refundBookingSlots(content){
+    if(typeof content!=='string')return [];
+    const lines=content.split(/\r?\n/);
+    const headers=lines.map((line,i)=>line.trim()==='[취소 대상]'?i:-1).filter(i=>i>=0);
+    if(headers.length!==1)return [];
+    const end=lines.findIndex((line,i)=>i>headers[0]&&/^-{5,}$/.test(line.trim()));
+    if(end<0)return [];
+    const rows=lines.slice(headers[0]+1,end).filter(line=>line.trim());
+    if(!rows.length||rows.length>100)return [];
+    const slots=new Map();
+    for(const line of rows){
+        const parts=line.trim().match(/^- (20\d{2}-\d{2}-\d{2}) ([1-8])코트 (\d{1,2}):00(?: \(환불예정: [0-9,]{1,16}원\))?$/);
+        if(!parts)return [];
+        const [,date,c,h]=parts, time=Number(h),court=Number(c);
+        const dt=new Date(date+'T00:00:00Z');
+        if(!Number.isFinite(dt.getTime())||dt.toISOString().slice(0,10)!==date||time<0||time>23)return [];
+        slots.set(date+':'+court+':'+time,{date,court,time});
+    }
+    return [...slots.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.court-b.court||a.time-b.time);
+}
+
+export function refundBookingSummary(slots,maxRows=5){
+    const grouped=[];
+    for (const {date,court,time} of slots){
+        const g=grouped.at(-1);
+        if(g&&g.date===date&&g.court===court&&g.end===time)g.end=time+1;
+        else grouped.push({date,court,start:time,end:time+1});
+    }
+    const hh=h=>String(h).padStart(2,'0')+':00';
+    const rows=grouped.slice(0,maxRows).map(({date,court,start,end})=>date+' '+court+'코트 '+hh(start)+'~'+hh(end));
+    if(grouped.length>maxRows)rows.push('외 '+(grouped.length-maxRows)+'개 시간대');
+    return rows.join(' · ');
+}
+
+function labelledRefundAccount(content){
+    if(typeof content!=='string')return '';
+    const lines=content.split(/\r?\n/).map(line=>line.match(/^\s*환불\s*계좌(?:\s*정보)?\s*[:：]\s*(.*?)\s*$/)).filter(Boolean);
+    return lines.length===1&&lines[0][1].length<=160?lines[0][1]:'';
+}
+function normalizeRefundAccount(value){
+    if(!value||typeof value!=='object'||['bank','number','holder'].some(field=>typeof value[field]!=='string'))return null;
+    const clean=v=>v.trim().replace(/ +/g,' ');
+    const bank=clean(value.bank), number=value.number.trim().replace(/[ -]/g,''), holder=clean(value.holder);
+    const label=/^[\p{L}\p{M}][\p{L}\p{M} .()·&-]*$/u;
+    if(bank.length>50||holder.length>60||!label.test(bank)||!label.test(holder)||!/^\d{6,24}$/.test(number))return null;
+    return {bank,number,holder};
+}
+
+export function verifiedRefundAccount(content,value){
+    const account=normalizeRefundAccount(value);
+    const label=labelledRefundAccount(content).replace(/ +/g,' ');
+    if(!label||!account)return null;
+    return label===[account.bank,account.number,account.holder].join(' ')?account:null;
+}
+
+export function readPriorRefundAccount(content,structured){
+    const verified=verifiedRefundAccount(content,structured);
+    if(verified)return verified;
+    const line=labelledRefundAccount(content);
+    if(!line)return null;
+    const slash=line.split('/').map(p=>p.trim());
+    if(slash.length===3&&/^[0-9 -]+$/.test(slash[1]))
+        return normalizeRefundAccount({bank:slash[0],number:slash[1],holder:slash[2]});
+    const parts=line.match(/^([^0-9]+?) +([0-9]+(?:-[0-9]+)*) +([^0-9]+)$/u);
+    return parts?normalizeRefundAccount({bank:parts[1],number:parts[2],holder:parts[3]}):null;
+}

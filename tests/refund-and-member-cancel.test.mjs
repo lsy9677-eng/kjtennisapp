@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from '../push-server/core.mjs';
 const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
 const server=read('push-server/index.mjs');
 const board=read('js/board.js');
@@ -12,7 +13,15 @@ const secret='[예약 취소 요청]\n환불 계좌: '+account;
 const slice=(text,a,b)=>text.slice(text.indexOf(a),text.indexOf(b,text.indexOf(a)));
 function backend(activate=true){
     const data=new Map([['users/member',{name:'테스트예약자'}],['users/admin',{isAdmin:true}],['users/stranger',{}]]);
-    const notices=[];
+    const notices=[],queries=[];
+    let serial=0;
+    const checkedHistory=(field,op,uid)=>({
+        limit:n=>({select:(...fields)=>({get:async()=>{
+            queries.push({field,op,uid,n,fields});
+            const rows=[...data].filter(([key,d])=>key.startsWith('private/')&&d.uid===uid).slice(0,n);
+            return {size:rows.length,docs:rows.map(([,d])=>({data:()=>d}))};
+        }})})
+    });
     const ref=(prefix,id)=>({id, key:prefix+'/'+id, get:async()=>snap(prefix+'/'+id)});
     const snap=key=>({exists:data.has(key), data:()=>data.get(key)});
     const tx={
@@ -24,18 +33,19 @@ function backend(activate=true){
     };
     const collection=name=>({doc:id=>ref(name,id),where:()=>({limit:()=> 'admin-query'})});
     const context={
-        postIdOk:id=>/^[A-Za-z0-9]{20}$/.test(id),refundPosts:collection('private'),publicPosts:collection('posts'),
+        refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount,
+        postIdOk:id=>/^[A-Za-z0-9]{20}$/.test(id),refundAccountPointers:collection('pointers'),refundPosts:{...collection('private'),where:checkedHistory},publicPosts:collection('posts'),
         db:{collection,runTransaction:async fn=>fn(tx)},
         normalizeSettings:x=>x,ready:()=>true,settingsRef:'settings',seen:collection('seen'),
-        idHash:x=>x,FieldValue:{serverTimestamp:()=> 'server-time'},safeLine:x=>x,
+        idHash:x=>x,FieldValue:{serverTimestamp:()=>{const ms=++serial;return {toMillis:()=>ms};}},safeLine:x=>x,
         stageNotice:(_,n)=>notices.push(n),adminRole:async uid=>data.get('users/'+uid)?.isAdmin===true,
         HttpsError:class extends Error{constructor(code,message){super(message);this.code=code;}},
     };
-    const cases=slice(server,"    case 'saveRefundPost':","    case 'cancelRequest':");
+    const cases=slice(server,"    case 'lastRefundAccount':","    case 'cancelRequest':");
     const api=vm.runInNewContext('(async (uid,data)=>{switch(data.action){'+cases+'}})',context);
     const submit=(uid='member',extra={})=>api(uid,{action:'saveRefundPost',postId,title:'내 예약 취소',content:secret,international:true,...extra});
     const open=uid=>api(uid,{action:'refundPost',postId});
-    return {api,submit,open,data,notices};
+    return {api,submit,open,data,notices,queries};
 }
 test('refund form saves a public placeholder and only authenticated owner/admin can read details',async()=>{
     const b=backend();assert.equal((await b.submit()).queued,true);
@@ -82,4 +92,74 @@ test('batch selection re-fetches the exact owned slot from the server, never fal
     assert.equal(await get(item,{...mode,uid:'other'}),null);
     row={...row,requestId:'g2'};assert.equal(await get(item,mode),null);
     row=undefined;assert.equal(await get(item,mode),null);
+});
+
+
+const schedule='[취소 대상]\n- 2026-12-07 2코트 13:00 (환불예정: 2,500원)\n- 2026-12-07 2코트 14:00 (환불예정: 2,500원)\n\n------------------';
+test('qualified bookings reach admin lock screen without name or arbitrary/private text',async()=>{
+    const b=backend();
+    const content='연락처: 010-1234-5678\n'+schedule+'\n환불 계좌: '+account+'\n2026-12-08 8코트 10:00 (free text)';
+    const saved=await b.submit('member',{content,title:'Do not leak title'});
+    assert.deepEqual(saved.slots,[{date:'2026-12-07',court:2,time:13},{date:'2026-12-07',court:2,time:14}]);
+    const notice=b.notices.find(n=>n.role==='admin');
+    assert.equal(notice.lockedScreenBody,'2026-12-07 2코트 13:00~15:00');
+    assert.equal(notice.body,'예약자: 테스트예약자\n2026-12-07 2코트 13:00~15:00');
+    const receipt=b.notices.find(n=>n.role==='member');
+    assert.match(receipt.lockedScreenBody,/2026-12-07 2코트 13:00~15:00/);
+    assert.match(receipt.body,/아직 취소 또는 환불이 완료된 것은 아니에요/);
+    assert.doesNotMatch(receipt.body+receipt.lockedScreenBody,/테스트예약자/);
+
+    assert(!JSON.stringify(b.notices).match(/010-1234-5678|123-4567-8900|2026-12-08|Do not leak/));
+    const replay=await b.submit('member',{content:'Other draft'});
+    assert.deepEqual(replay.slots,saved.slots);
+    assert.equal(b.notices.filter(n=>n.role==='admin').length,1);
+});
+test('extractor rejects malformed or duplicate booking blocks instead of leaking arbitrary text',()=>{
+    for(const bad of [schedule.replace('2026-12-07','2026-02-30'),schedule.replace('2코트','9코트'),
+        schedule.replace('13:00','24:00'),schedule+'\n[취소 대상]',schedule.replace('2,500원','비밀 계좌 12345678')]){
+        assert.deepEqual(refundBookingSlots(bad),[]);
+    }
+    const many=Array.from({length:6},(_,i)=>({date:'2026-12-07',court:i+1,time:13}));
+    const result=refundBookingSummary(many,3);
+    assert.match(result,/외 3개 시간대$/);
+    assert(!result.includes('4코트'));
+});
+test('autofill ignores caller-supplied identity and reads latest valid private account for the authenticated member only',async()=>{
+    const b=backend();
+    const structured={bank:'새 은행',number:'00123456987',holder:'박회원'};
+    const first=await b.submit();
+    assert.equal(first.saved,true);
+    await b.submit('member',{postId:'AbCd1234567890EfGhI1',content:'환불 계좌: 새 은행 00123456987 박회원',refundAccount:structured});
+    await b.submit('stranger',{postId:'AbCd1234567890EfGhI2',content:'환불 계좌: 신한은행 123456789 송다른'});
+    assert.deepEqual((await b.api('member',{action:'lastRefundAccount',uid:'stranger'})).account,structured);
+    assert.equal((await b.api('stranger',{action:'lastRefundAccount',targetUid:'member'})).account.holder,'송다른');
+    assert.equal((await b.api('admin',{action:'lastRefundAccount',uid:'member'})).account,null);
+    assert.deepEqual(b.queries.map(q=>q.uid),['admin']);
+    assert(!JSON.stringify(b.notices).includes(structured.number));
+});
+test('structured account must match single private text line and legacy parser rejects ambiguous entries',()=>{
+    const v={bank:'농협',number:'00123456',holder:'김회원'};
+    assert.deepEqual(verifiedRefundAccount('환불 계좌: 농협 00123456 김회원',v),v);
+    assert.equal(verifiedRefundAccount('환불 계좌: 농협 11123456 김회원',v),null);
+    assert.equal(verifiedRefundAccount('환불 계좌: 농협 00123456 김회원\n환불 계좌: 농협 00223456 김회원',v),null);
+    assert.deepEqual(readPriorRefundAccount('환불 계좌: 농협 / 0012-3456 / 김회원'),v);
+    assert.equal(readPriorRefundAccount('환불 계좌: 농협 00123456 혹은 01123456 김회원'),null);
+    assert.equal(readPriorRefundAccount('연락처: 01012345678\n환불 계좌: 미등록'),null);
+});
+
+
+test('last account uses an owner-verified pointer; deleting a post or a foreign pointer falls back safely',async()=>{
+    const b=backend();
+    const second='AbCd1234567890EfGhI1';
+    await b.submit('member');
+    await b.submit('member',{postId:second,content:'환불 계좌: 새 은행 00123456987 박회원'});
+    await b.submit('member',{postId:'AbCd1234567890EfGhI2',content:'계좌 없는 취소 요청'});
+    assert.equal(b.data.get('pointers/member').postId,second);
+    assert.equal((await b.api('member',{action:'lastRefundAccount'})).account.number,'00123456987');
+    assert.deepEqual(b.queries,[]);
+    await b.api('member',{action:'deleteRefundPost',postId:second});
+    assert.equal((await b.api('member',{action:'lastRefundAccount'})).account.number,'12345678900');
+    b.data.set('pointers/stranger',{postId});
+    assert.equal((await b.api('stranger',{action:'lastRefundAccount'})).account,null);
+    assert.deepEqual(b.queries.map(q=>q.uid),['member','stranger']);
 });

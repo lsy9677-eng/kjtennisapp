@@ -125,6 +125,25 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /_privateRefundAccountPointers/{uid} {
+      allow read, write: if false;
+    }
+
+    match /citizen_audit/{eventId} {
+      function isManualCitizenApprovalAudit() {
+        let d = request.resource.data;
+        let target = getAfter(/databases/$(database)/documents/users/$(d.uid)).data;
+        return d.keys().hasOnly(['uid','actorUid','at','action','source']) &&
+          d.uid is string && d.uid.size() > 0 && d.uid.size() <= 128 &&
+          d.actorUid == request.auth.uid && d.at == request.time &&
+          d.action == 'MANUAL_APPROVED' && d.source == 'member_manager_offline_proof' &&
+          target.isCitizen == true && target.verifStatus == 'APPROVED' && target.approvedAt == request.time;
+      }
+      allow create: if isAdmin() && isManualCitizenApprovalAudit();
+      allow read: if isAdmin();
+      allow update, delete: if false;
+    }
+
     match /settings/{docId} {
       allow read: if true;
       allow write: if isAdmin();

@@ -18,17 +18,23 @@ function fixture(){
         ['admin',{isAdmin:true,name:'가상 관리자'}],
         ['target',{isCitizen:false,verifStatus:'PENDING',name:'가상 회원',phone:'000',email:'contact@example.test',address:'가상 주소',proofUrl:upload('target')}],
         ['other',{isCitizen:true,verifStatus:'APPROVED',name:'다른 회원'}],
+        ['manual',{isCitizen:false,verifStatus:'NONE',name:'미인증 회원'}],
+        ['rejected',{isCitizen:false,verifStatus:'REJECTED',name:'반려된 회원'}],
         ["punctuated'(\"<>",{name:'<script>이름</script>'}]
     ]);
-    const events=[];let signInCallback, allow=true, changeOnConfirm, afterTransactionRead;
+    const events=[];let signInCallback, allow=true, changeOnConfirm, afterTransactionRead, denyAudit=false;
     const snapshot=id=>({id,exists:rows.has(id),data:()=>rows.has(id)?{...rows.get(id)}:undefined});
     const c={document:{getElementById:get,createElement:node},URL,isAdmin:true,console,
         firebase:{firestore:{FieldValue:{serverTimestamp:()=>1,delete:()=>null}}},
-        db:{collection:name=>{assert.equal(name,'users');return {doc:id=>({id,get:async()=>snapshot(id)}),get:async()=>({docs:[...rows.keys()].map(snapshot)})};},
+        db:{collection:name=>{if(name==='citizen_audit')return {doc:()=>({id:'new-audit'})};assert.equal(name,'users');return {doc:id=>({id,get:async()=>snapshot(id)}),get:async()=>({docs:[...rows.keys()].map(snapshot)})};},
             runTransaction:async action=>{
-                const writes=[];
-                const result=await action({get:async ref=>{afterTransactionRead?.(ref.id);return snapshot(ref.id);},update:(ref,patch)=>writes.push([ref.id,patch])});
+                const writes=[],audits=[];
+                const result=await action({get:async ref=>{afterTransactionRead?.(ref.id);return snapshot(ref.id);},
+                    update:(ref,patch)=>writes.push([ref.id,patch]),
+                    set:(ref,data)=>audits.push([ref.id,data])});
+                if(denyAudit&&audits.length)throw Error('audit creation denied');
                 for(const [id,patch] of writes){events.push(['update',id,patch]);Object.assign(rows.get(id),patch);}
+                for(const [id,data] of audits)events.push(['manual-audit',id,data]);
                 return result;
             }},
         auth:{currentUser:{uid:'admin'},onAuthStateChanged:fn=>{signInCallback=fn;return ()=>{signInCallback=null;};},
@@ -40,7 +46,7 @@ function fixture(){
     c.window=c;vm.createContext(c);vm.runInContext(settings,c);vm.runInContext(manager,c);
     const signIn=uid=>{c.auth.currentUser=uid?{uid}:null;signInCallback?.(c.auth.currentUser);};
     const confirmation=(yes,after)=>{allow=yes;changeOnConfirm=after;};
-    return {c,get,rows,events,signIn,confirmation,onRead:fn=>{afterTransactionRead=fn;}};
+    return {c,get,rows,events,signIn,confirmation,onRead:fn=>{afterTransactionRead=fn;},denyAudit:()=>{denyAudit=true;}};
 }
 test('admin reset checks actual login email, uses masked confirmation, and never sends to editable profile email',async()=>{
     const x=fixture();await x.c.openMemberManager();
@@ -103,4 +109,59 @@ test('revocation checks existing approval and resets status without changing oth
     assert.equal(x.rows.get('other').isCitizen,false);
     assert.equal(x.rows.get('other').verifStatus,'NONE');
     assert.equal(x.rows.get('target').verifStatus,'PENDING');
+});
+
+
+test('manual certification is discoverable only for unverified or rejected members; requires attestation and named confirmation',async()=>{
+    for(const id of ['manual','rejected']){
+        const x=fixture();await x.c.openMemberManager();
+        x.c.selectMemberManager('target');
+        assert.equal(x.get('memberCitizenManualBtn').hidden,true);
+        x.c.selectMemberManager('other');
+        assert.equal(x.get('memberCitizenManualBtn').hidden,true);
+        x.c.selectMemberManager(id);
+        assert.equal(x.get('memberCitizenManualBtn').hidden,false);
+        x.c.openMemberCitizenManualReview();
+        assert.equal(x.get('memberCitizenManualReview').hidden,false);
+        assert.equal(x.get('memberCitizenManualSubmit').disabled,true);
+        await x.c.manuallyVerifyMemberCitizen();
+        assert.equal(x.events.some(e=>e[0]==='update'),false);
+        x.get('memberCitizenManualAttested').checked=true;x.c.syncMemberCitizenButtons();
+        assert.equal(x.get('memberCitizenManualSubmit').disabled,false);
+        x.confirmation(false);await x.c.manuallyVerifyMemberCitizen();
+        assert.equal(x.events.some(e=>e[0]==='update'),false);
+        x.confirmation(true);await x.c.manuallyVerifyMemberCitizen();
+        assert.ok(x.events.filter(e=>e[0]==='confirm').every(([,msg])=>msg.includes(x.rows.get(id).name)));
+        assert.equal(x.rows.get(id).isCitizen,true);
+        assert.equal(x.rows.get(id).verifStatus,'APPROVED');
+        assert.equal(x.get('memberCitizenManualReview').hidden,true);
+        assert.equal(x.get('memberCitizenRevokeBtn').hidden,false);
+        const event=x.events.find(e=>e[0]==='manual-audit');
+        assert.deepEqual({...event[2]},{uid:id,action:'MANUAL_APPROVED',at:1,actorUid:'admin',source:'member_manager_offline_proof'});
+        assert.equal(x.events.some(e=>e[0]==='cleanup'),false);
+    }
+});
+
+test('manual approval cannot overwrite a new application or commit if audit creation fails',async()=>{
+    for(const blocker of ['new application','audit denied','changed name','admin revoked']){
+        const x=fixture();await x.c.openMemberManager();x.c.selectMemberManager('manual');x.c.openMemberCitizenManualReview();
+        x.get('memberCitizenManualAttested').checked=true;
+        if(blocker==='new application')x.onRead(id=>{if(id==='manual')Object.assign(x.rows.get(id),{verifStatus:'PENDING',proofUrl:upload(id)});});
+        if(blocker==='changed name')x.onRead(id=>{if(id==='manual')x.rows.get(id).name='새 회원명';});
+        if(blocker==='admin revoked')x.onRead(id=>{if(id==='admin')x.rows.get(id).isAdmin=false;});
+        if(blocker==='audit denied')x.denyAudit();
+        await x.c.manuallyVerifyMemberCitizen();
+        assert.equal(x.rows.get('manual').isCitizen,false,blocker);
+        assert.equal(x.events.some(e=>['update','manual-audit','cleanup'].includes(e[0])),false,blocker);
+    }
+});
+
+test('changing the selected member clears the manual verification attestation',async()=>{
+    const x=fixture();await x.c.openMemberManager();x.c.selectMemberManager('manual');x.c.openMemberCitizenManualReview();
+    x.get('memberCitizenManualAttested').checked=true;
+    x.c.selectMemberManager('rejected');
+    assert.equal(x.get('memberCitizenManualReview').hidden,true);
+    assert.equal(x.get('memberCitizenManualAttested').checked,false);
+    await x.c.manuallyVerifyMemberCitizen();
+    assert.equal(x.rows.get('rejected').isCitizen,false);
 });
