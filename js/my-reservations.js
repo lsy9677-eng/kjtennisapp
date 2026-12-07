@@ -622,7 +622,8 @@ async function cancelSelectedMyRes() {
         return;
     }
 
-    if(!confirm(`선택한 ${targets.length}건은 가승인(입금 대기) 상태입니다.\n관리자에게 가승인 취소 요청 문자를 보내시겠습니까?`)) return;
+    if(!confirm(`선택한 ${targets.length}건의 가승인 취소를 요청할까요?\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.`)) return;
+    if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:targets.map(t=>t.id)});
 
     const adminPhone = await getAdminPhoneNumber();
     const userName = currentUser ? currentUser.name : "회원";
@@ -645,7 +646,8 @@ async function cancelMyRes(id, date, time, status, court) {
         return;
     }
 
-    if(!confirm("가승인(입금 대기) 상태의 예약입니다.\n관리자에게 가승인 취소 요청 문자를 보내시겠습니까?")) return;
+    if(!confirm("가승인 취소 요청을 접수할까요?\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.")) return;
+    if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:[target.id]});
 
     const adminPhone = await getAdminPhoneNumber();
     const msgBody = `[가승인 취소 요청]\n\n신청자: ${currentUser ? currentUser.name : '회원'}\n${buildCancelDetailText([target])}\n\n위 가승인 예약을 취소해 주세요.`;

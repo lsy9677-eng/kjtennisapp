@@ -94,8 +94,20 @@ async function savePost() {
             alert("수정되었습니다.");
         } else {
             data.at = new Date();
-            await db.collection("posts").add(data);
-            alert("등록되었습니다.");
+            if(cat==='취소/환불'&&currentCenter==='국제')data.cancelCenter='국제';
+            const post=await db.collection("posts").add(data);
+            if(data.cancelCenter==='국제'){
+                const queued=typeof queueBookingCancelNotice==='function'&&await queueBookingCancelNotice({postId:post.id});
+                if(confirm((queued?'취소 요청을 등록하고 관리자 앱 알림을 요청했습니다.':'취소 요청은 게시판에 등록했습니다.')+'\n관리자에게 문자도 보낼까요?')){
+                    try{
+                        const adminPhone=await getAdminPhoneNumber();
+                        const msg='[예약 취소 요청] '+(currentUser?.name||'회원')+'님이 앱 게시판에 취소 요청을 등록했습니다. 취소/환불 게시판을 확인해 주세요.';
+                        const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
+                        const link='sms:'+adminPhone+(isIOS?'&':'?')+'body='+encodeURIComponent(msg);
+                        if(APP_ENV.isDevelopment)devEffect('sms-mock',link);else location.href=link;
+                    }catch(_){alert('게시글은 등록됐지만 문자 앱을 열지 못했어요.');}
+                }
+            }else alert("등록되었습니다.");
         }
         
         closeModal('modalWrite');
