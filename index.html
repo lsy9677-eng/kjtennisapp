@@ -1193,9 +1193,10 @@
 
         const docs = await Promise.all(uniqueIds.map(id => db.collection('reservations').doc(id).get()));
 
+        let recoveryId=null;
         // [복구센터 v1] 관리자 삭제 직전 예약 + slot_locks 자동 복구점 생성
         if (typeof isAdmin !== 'undefined' && isAdmin && !window.__RECOVERY_RESTORING__ && typeof recoveryBackupReservationsByIds === 'function') {
-            await recoveryBackupReservationsByIds(uniqueIds, window.__RECOVERY_LABEL__ || `예약 ${uniqueIds.length}건 삭제 전`, 'RESERVATION_DELETE');
+            recoveryId=await recoveryBackupReservationsByIds(uniqueIds, window.__RECOVERY_LABEL__ || `예약 ${uniqueIds.length}건 삭제 전`, 'RESERVATION_DELETE');
         }
 
         let batch = db.batch();
@@ -1222,6 +1223,8 @@
 
         if (count % 180 !== 0) commits.push(batch.commit());
         if (commits.length) await Promise.all(commits);
+        // Best-effort backup to the Firestore trigger; never changes the deletion result.
+        if(count&&recoveryId&&typeof confirmBookingCancellationNotice==='function')void confirmBookingCancellationNotice(recoveryId);
         return count;
     }
 
@@ -3622,7 +3625,7 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261027-design-v1"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
-<script src="./js/booking-push.js?v=20261207-4"></script>
+<script src="./js/booking-push.js?v=20261207-5"></script>
 <script src="./js/member-manager.js?v=20260922-member-manager-v1"></script>
 <script src="./js/my-reservations.js?v=20261207-cancel-notice"></script>
 <script src="./js/board.js?v=20261207-cancel-notice"></script>
@@ -3767,7 +3770,7 @@ let scoreChart = null;
 </section>
 <section class="settings-section" id="bookingPushAdmin" hidden>
 <h3>관리자 설정</h3>
-<p class="push-settings-help" id="bookingPushAdminHelp">대상별 스위치는 가예약 접수와 취소 요청·완료 알림에 함께 적용됩니다. 접수 안내 문구는 알림함에 표시되며, 비워 두면 기본 문구를 사용합니다.</p>
+<p class="push-settings-help" id="bookingPushAdminHelp">대상별 스위치는 가예약 접수·승인과 취소 요청·완료 알림에 적용됩니다. 접수 안내 문구는 알림함에 표시되며, 비워 두면 기본 문구를 사용합니다.</p>
 <label class="push-switch-row" for="bookingPushMember"><span>예약자에게 앱 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushMember" aria-describedby="bookingPushAdminHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
 <div class="inp-row"><label for="bookingPushMemberNote">예약자 안내 문구 (60자 이내)</label><textarea class="push-note" id="bookingPushMemberNote" rows="2" maxlength="60"></textarea></div>
 <label class="push-switch-row" for="bookingPushStaff"><span>관리자에게 앱 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushStaff" aria-describedby="bookingPushAdminHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>

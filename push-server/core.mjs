@@ -121,3 +121,31 @@ export function approvalTarget(rows, notice, now){
     }
     return first?{details,name:safeLine(first.name,40),phone:typeof first.phone==='string'?first.phone:'',date:first.date,center:'국제'}:null;
 }
+
+export function approvalStamp(d){
+    const at=d?.approvedAt;
+    if(Number.isInteger(at?.seconds)&&Number.isInteger(at?.nanoseconds))return at.seconds+':'+at.nanoseconds;
+    const ms=epoch(at);
+    return ms?String(ms):'';
+}
+export function approvedSlot(before,after,id,now){
+    const at=epoch(after?.approvedAt);
+    if(before?.status!=='PENDING'||after?.status!=='BOOKED'||!at||!approvalStamp(after)||
+       at>now+15000||now-at>1800000||before.uid!==after.uid||before.requestId!==after.requestId||
+       epoch(before.at)!==epoch(after.at)||before.center!==after.center||before.date!==after.date||
+       before.court!==after.court||before.time!==after.time||
+       (before.paymentUid&&before.paymentUid!=='TRANSFER')||
+       (after.paymentUid&&after.paymentUid!=='TRANSFER'))return null;
+    const slot=cancellationSlot(after,id,at);
+    return slot?{...slot,requestId:bookingIdRe.test(after.requestId??'')?after.requestId:null,
+        stamp:approvalStamp(after),sourceAt:epoch(before.at),id}:null;
+}
+export function planApproval(group,key,settings){
+    const cfg=normalizeSettings(settings);
+    if(!cfg.member||cfg.memberSince>group.at||!group.slots.length)return null;
+    const details=group.date+' · '+slotLabel(group.slots);
+    const summary='입금 확인이 끝나 예약이 확정되었습니다.';
+    return {uid:group.uid,role:'member',kind:'approved',id:idHash('booking-approved:'+key+':'+group.uid),
+        bookingAt:group.at,title:'국제테니스장 예약 확정',bank:'',
+        body:[details,summary].join('\n').slice(0,240),lockedScreenBody:[details,summary].join(' · ').slice(0,160)};
+}
