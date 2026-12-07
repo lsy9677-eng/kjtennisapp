@@ -122,6 +122,17 @@
 .booking-inbox-select input{width:18px;height:18px}
 #bookingInboxRetention{margin:8px 0} #bookingInboxRetention summary{cursor:pointer;font-weight:700}
 </style>
+<style>
+#modalCancel .cancel-member-heading,#modalCancel .cancel-member-summary{display:none}
+#modalCancel.member-cancel-layout .cancel-admin-heading,#modalCancel.member-cancel-layout .cancel-admin-field,
+#modalCancel.member-cancel-layout #editRecurArea{display:none!important}
+#modalCancel.member-cancel-layout .cancel-member-heading{display:inline}
+#modalCancel.member-cancel-layout .cancel-member-summary{display:block;margin:0;padding:12px;border:1px solid #64748b;border-radius:10px;line-height:1.5}
+#modalCancel.member-cancel-layout #cancelBtnGroup{flex-direction:column;align-items:stretch;gap:8px}
+#modalCancel.member-cancel-layout #cancelBtnGroup button{margin:0;width:100%;min-height:44px;height:auto;white-space:normal;word-break:keep-all;padding:10px;line-height:1.35}
+#modalCancel .cancel-member-help{font-size:.85rem;line-height:1.45;margin:0 0 4px}
+#modalCancel .cancel-member-secondary{border:1px solid #64748b;background:transparent;color:inherit;cursor:pointer;border-radius:10px;font-weight:600}
+</style>
 </head>
 <body>
 <aside id="appInstallBanner" aria-label="홈 화면에 추가 안내" hidden>
@@ -604,12 +615,13 @@
 <div class="modal-mask" id="modalCancel">
 <div class="modal-win">
 <span class="modal-close" onclick="closeModal('modalCancel')">×</span>
-<div class="modal-head">예약 정보 관리</div>
-<div class="inp-row">
+<div class="modal-head"><span class="cancel-admin-heading">예약 정보 관리</span><span class="cancel-member-heading">내 예약</span></div>
+<p id="memberCancelSummary" class="cancel-member-summary"></p>
+<div class="inp-row cancel-admin-field">
 <label>예약자 이름 (관리자 수정가능)</label>
 <input id="dtInfo" readonly="" style="background:#f1f5f9;" type="text"/>
 </div>
-<div class="inp-row">
+<div class="inp-row cancel-admin-field">
 <label>연락처 (관리자 수정가능)</label>
 <input id="dtContact" readonly="" style="background:#f1f5f9;" type="text"/>
 </div>
@@ -1068,7 +1080,7 @@
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
 <script src="./js/booking-core.js?v=20261207-expiry-v3"></script>
 <script src="./js/recovery-center.js?v=20260813-recovery-v1"></script>
-<script src="./js/admin-actions.js?expiry-guard=1&v=20261207-notice-admin"></script>
+<script src="./js/admin-actions.js?expiry-guard=1&v=20261207-cancel-layout"></script>
 
 <script>
 /* step20-release-candidate: admin settings, my reservations, booking core separated; release candidate generated. */
@@ -3194,6 +3206,7 @@ function openEditFromList(id, name, phone, coll) {
     if(document.getElementById('adminApproveBtns')) document.getElementById('adminApproveBtns').style.display = 'none';
     if(document.getElementById('cancelBtnGroup')) document.getElementById('cancelBtnGroup').style.display = 'none';
     
+    document.getElementById('modalCancel').classList.remove('member-cancel-layout');
     openModal('modalCancel');
 }
 

@@ -417,6 +417,12 @@ function openCancel(el) {
     btnApproveGroup.style.display = 'none';
     cancelGroup.style.display = 'none';
 
+    document.getElementById('modalCancel').classList.toggle('member-cancel-layout',!isAdmin);
+    const slotStatus={PENDING:'입금 대기',BOOKED:'예약 확정',FIXED:'정기 예약'};
+    document.getElementById('memberCancelSummary').textContent=isAdmin?'':[
+        date, window.cancelTarget.court+'코트', time+':00~'+(time+1)+':00',slotStatus[status]
+    ].filter(Boolean).join(' · ');
+
     if(isAdmin) {
         // === 관리자 모드 (기존 동일) ===
         document.getElementById('dtInfo').readOnly = false;
@@ -467,22 +473,14 @@ function openCancel(el) {
         document.getElementById('dtInfo').style.background = "#f1f5f9";
         document.getElementById('dtContact').style.background = "#f1f5f9";
         
-        if(memberCancelableCell(el)||_reservationUiCellIsMine(el)) {
-            cancelGroup.style.display = 'flex';
-            // [추가] 일반 회원도 '오늘 전체 취소' 버튼 보이게 변경
-            cancelGroup.innerHTML = `
-                <div style="display:flex; gap:10px; width:100%;">
-                    <button class="btn-full" onclick="handleCancelClick('TIME')" 
-                        style="background:#f87171; border:none; color:white; font-weight:bold; border-radius:8px; flex:1; margin:0;">
-                        이 예약 취소
-                    </button>
-                    <button class="btn-full" onclick="handleCancelClick('DAY')" 
-                        style="background:#dc2626; border:none; color:white; font-weight:bold; border-radius:8px; flex:1; margin:0;">
-                        오늘 전체 취소
-                    </button>
-                </div>
-                ${memberCancelableCell(el)?`<button class="btn-full bg-gray" type="button" onclick="openMemberCancelSelectionFromDetail()">여러 시간 선택</button>
-                <small>코트현황에서 내 예약을 길게 누르면 선택 모드가 열려요. 이어서 취소할 시간만 하나씩 눌러 체크하세요.</small>`:''}
+        const canSelect=memberCancelableCell(el);
+        if(canSelect||_reservationUiCellIsMine(el)) {
+            cancelGroup.style.display='flex';
+            cancelGroup.innerHTML=`
+                ${canSelect?`<button class="btn-full bg-blue" type="button" onclick="openMemberCancelSelectionFromDetail()">취소할 시간 선택</button>
+                <p class="cancel-member-help">코트현황에서 내 예약을 길게 눌러도 시간을 선택할 수 있어요.</p>`:''}
+                <button class="cancel-member-secondary" type="button" onclick="handleCancelClick('TIME')">이 시간만 취소 요청</button>
+                <button class="cancel-member-secondary" type="button" onclick="handleCancelClick('DAY')">이 날짜 내 예약 전체 취소 요청</button>
             `;
         }
     }
@@ -1348,6 +1346,7 @@ function openGroupEdit(jsonStr) {
     document.getElementById('adminApproveBtns').style.display = 'none';
     document.getElementById('cancelBtnGroup').style.display = 'none';
     
+    document.getElementById('modalCancel').classList.remove('member-cancel-layout');
     openModal('modalCancel');
 }
 
