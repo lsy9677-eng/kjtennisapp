@@ -121,6 +121,19 @@
 .booking-inbox-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
 .booking-inbox-tools select{font:inherit;margin-left:3px;color:inherit;background:var(--court-panel,#fff);border:1px solid #64748b;border-radius:5px;padding:4px}
 .booking-inbox-pager{justify-content:space-between}
+#bookingHeaderNoticeMenu{position:relative;flex:none;color:#e6edfa}
+#bookingHeaderNoticeMenu:not([open]) .booking-header-choices{display:none}
+.booking-header-choices{position:absolute;z-index:900;top:calc(100% + 4px);right:0;display:grid;gap:4px;min-width:128px;padding:6px;border:1px solid var(--court-line,#cbd5e1);border-radius:10px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);box-shadow:0 6px 18px #12223830}
+.booking-header-choices button{width:100%;min-height:40px;white-space:nowrap}
+#bookingHeaderBell{position:relative;display:inline-grid;place-items:center;width:44px;height:44px;flex:none;padding:0;border:1px solid transparent;border-radius:9px;background:transparent;color:inherit;cursor:pointer}
+#bookingHeaderNoticeMenu[hidden],#bookingHeaderUnread[hidden]{display:none}
+#bookingHeaderBell::-webkit-details-marker{display:none}
+#bookingHeaderBell:hover{background:#60769324}
+#bookingHeaderBell:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+#bookingHeaderUnread{position:absolute;top:0;right:0;min-width:18px;padding:1px 3px;border-radius:12px;background:#b91c1c;color:#fff;font-size:10px;font-weight:800;text-align:center;line-height:16px}
+#bookingPushDisplayMode{margin:0 0 8px}
+.booking-inbox-unread{font-size:.75rem;font-weight:750;color:#b91c1c;white-space:nowrap;}
+body.dark-mode .booking-inbox-unread{color:#fca5a5}
 .booking-inbox-select{display:flex;align-items:center;gap:8px;min-height:38px;cursor:pointer}
 .booking-inbox-select input{width:18px;height:18px}
 #bookingInboxRetention{margin:8px 0} #bookingInboxRetention summary{cursor:pointer;font-weight:700}
@@ -213,6 +226,13 @@
 </select>
 </div>
 <div class="header-right">
+<details id="bookingHeaderNoticeMenu" hidden>
+<summary id="bookingHeaderBell" aria-label="예약 알림" aria-controls="bookingHeaderChoices">
+<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21a2.5 2.5 0 0 0 4 0"/></svg><span id="bookingHeaderUnread" aria-hidden="true" hidden></span></summary>
+<div id="bookingHeaderChoices" class="booking-header-choices">
+<button type="button" class="account-secondary" id="bookingHeaderHistory">알림 내역</button>
+<button type="button" class="account-secondary" id="bookingHeaderSettings">알림 설정</button>
+</div></details>
 <span id="welcomeMsg" role="button" tabindex="0" aria-label="내 설정 열기" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSettings();}" onclick="openSettings()" style="cursor:pointer; color:#fff; font-size:0.8rem; margin-right:8px; font-weight:bold; display:none;"></span>
 <button class="header-btn" id="btnLogin" onclick="openModal('modalLogin')">로그인</button>
 <button class="header-btn" id="btnSet" onclick="openSettings()" style="display:none;">
@@ -3760,7 +3780,7 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261207-citizen-manual"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
-<script src="./js/booking-push.js?v=20261207-deposit-push"></script>
+<script src="./js/booking-push.js?v=20261207-header-inbox"></script>
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-push"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-push"></script>
@@ -3939,6 +3959,8 @@ let scoreChart = null;
 <h2 class="modal-head" id="bookingPushTitle">예약 접수 알림 설정</h2>
 <p id="bookingPushStatus" role="status"></p>
 <div id="bookingPushSaveToast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+<button type="button" class="account-secondary" id="bookingPushDisplayMode">알림 설정</button>
+<div id="bookingPushSettingsPanel" hidden>
 <section class="settings-section" aria-label="이 기기의 알림">
 <label class="push-switch-row" for="bookingPushDevice"><span>이 기기 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushDevice" aria-describedby="bookingPushDeviceHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
 <p id="bookingPushDeviceHelp" class="push-settings-help">알림을 받을 휴대폰마다 켜 주세요.</p>
@@ -3971,8 +3993,8 @@ let scoreChart = null;
 <button type="button" class="btn-full bg-blue" id="bookingPushAdminSave">관리자 공통 설정 저장</button>
 <p id="bookingPushAdminSaveStatus" class="push-settings-help" role="status"></p>
 </section>
-<section aria-label="알림함">
-<h3>예약 알림함</h3>
+</div>
+<section id="bookingPushInboxPanel" aria-label="예약 알림 내역">
 <div class="booking-inbox-tools">
 <label for="bookingInboxPageSize">한 페이지 <select id="bookingInboxPageSize"><option value="10">10개씩 보기</option><option value="20">20개씩 보기</option></select></label>
 <button type="button" class="account-secondary" id="bookingPushReload">새로고침</button>

@@ -21,6 +21,7 @@ async function harness({mobile=true,stored=null,adminView=false}={}){
     const user=uid=>({uid,getIdToken:async()=>uid});
     let failRegister=0,prompts=0,onAuth,sdkError,nextPermission,saveGate,failSave=false;
     const interactions=[];
+    let unread=0, detailRequests=0;
     const auth={currentUser:null,onAuthStateChanged(cb){onAuth=cb;}};
     const notification={permission:'denied',async requestPermission(){prompts++;interactions.push('permission');if(nextPermission)this.permission=nextPermission;return this.permission;}};
     const ls=stored||storage();const ms=()=>({getToken:async()=>{if(sdkError){const error=sdkError;sdkError=null;throw error;}return 'opaque-token';},onMessage(){},deleteToken:async()=>{}});
@@ -39,8 +40,9 @@ async function harness({mobile=true,stored=null,adminView=false}={}){
             const settings={member:false,admin:false,memberNote:'',adminNote:''};
             const quiet={enabled:false,start:'22:00',end:'07:00'};
             const responses={view:{ready:true,publicKey:'key',admin:adminView,settings,adminQuietHours:adminView?quiet:null},
-                inbox:{entries:[],total:0},config:{...settings,...data},saveAdminQuietHours:{adminQuietHours:{...quiet,...data}},
+                inbox:{entries:[],total:0,unread},inboxUnread:{unread},detail:{title:'가예약 안내',body:'입금 안내',kind:'received',role:'member'},config:{...settings,...data},saveAdminQuietHours:{adminQuietHours:{...quiet,...data}},
                 saveInboxPolicy:{policy:{days:data.days,count:data.count}}};
+            if(data.action==='detail'&&data.markRead===true){unread--;detailRequests++;}
             if(data.action==='config'&&saveGate)await saveGate;
             if(data.action==='config'&&failSave)return {ok:false,json:async()=>({error:{status:'PERMISSION_DENIED',message:'관리자 권한이 필요해요.'}})};
             if(data.action==='register'&&failRegister-- >0)throw Error('temporary error');
@@ -51,6 +53,7 @@ async function harness({mobile=true,stored=null,adminView=false}={}){
     win.get('DOMContentLoaded')();
     await settle();
     return {ls,element,notification,requests,document,timers,interactions,allowNextPrompt(){nextPermission='granted';},get prompts(){return prompts;},
+        get detailRequests(){return detailRequests;},setUnread:count=>{unread=count;},
         auth(uid,admin=true){
             c.isAdmin=admin;c.currentUser=uid?{uid}:null;auth.currentUser=uid?user(uid):null;onAuth(auth.currentUser);
         },
@@ -126,7 +129,7 @@ test('device surfaces Firebase permission-blocked in Korean and connects after t
     assert.doesNotMatch(h.element('bookingPushDeviceHelp').textContent,/알림 차단 중/);
 });
 
-test('phone login opens one-tap permission for admin and member, before any server call',async()=>{
+test('phone login opens one-tap permission for admin and member, before any push registration call',async()=>{
     for(const admin of [true,false]){
         const h=await harness();
         h.notification.permission='default';h.auth('first',admin);await settle();
@@ -137,7 +140,7 @@ test('phone login opens one-tap permission for admin and member, before any serv
         assert.equal(h.element('bookingPushWelcome').open,false);
         assert.equal(h.element('bookingPushDialog').open,false);
         assert.equal(h.prompts,1);
-        assert.deepEqual(h.interactions.slice(0,3),['permission','view','register']);
+        assert.deepEqual(h.interactions.filter(action=>action!=='inboxUnread').slice(0,3),['permission','view','register']);
         h.fire('focus'); h.fire('pageshow');await settle();
         assert.equal(h.count('register'),1);
     }
@@ -226,4 +229,26 @@ test('quiet hours and inbox save show their own confirmed toast without register
     await h.element('bookingInboxSave').onclick();
     assert.equal(h.element('bookingPushSaveToast').textContent,'알림 보관 설정 저장 완료');
     assert.equal(h.count('register'),0);
+});
+
+test('bell stays before the account name and offers two focused views without marking history as read',async()=>{
+    const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+    assert.match(html,/<details id="bookingHeaderNoticeMenu" hidden>[\s\S]*?id="bookingHeaderBell"[\s\S]*?id="bookingHeaderHistory"[\s\S]*?id="bookingHeaderSettings"[\s\S]*?<\/details>\s*<span id="welcomeMsg"/);
+    const h=await harness({mobile:false});
+    h.setUnread(3);h.auth('admin');await settle();
+    assert.equal(h.element('bookingHeaderNoticeMenu').hidden,false);
+    assert.equal(h.element('bookingHeaderUnread').textContent,'3');
+    h.element('bookingHeaderNoticeMenu').open=true;
+    await h.element('bookingHeaderHistory').onclick();
+    assert.equal(h.element('bookingHeaderNoticeMenu').open,false);
+    assert.equal(h.element('bookingPushInboxPanel').hidden,false);
+    assert.equal(h.element('bookingPushSettingsPanel').hidden,true);
+    assert.equal(h.detailRequests,0);
+    await h.element('bookingHeaderSettings').onclick();
+    assert.equal(h.element('bookingPushInboxPanel').hidden,true);
+    assert.equal(h.element('bookingPushSettingsPanel').hidden,false);
+    assert.equal(h.element('bookingHeaderUnread').textContent,'3');
+    h.auth(null);await settle();
+    assert.equal(h.element('bookingHeaderUnread').hidden,true);
+    assert.equal(h.element('bookingHeaderNoticeMenu').hidden,true);
 });

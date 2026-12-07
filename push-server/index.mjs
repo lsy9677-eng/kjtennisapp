@@ -27,6 +27,10 @@ const inboxPolicy=d=>({
     days:[0,7,30,90].includes(d?.days)?d.days:0,
 });
 const dayMs=86400000;
+// Existing retained history stays available without being retroactively marked unread.
+const inboxUnreadSince=Date.parse('2026-12-07T07:22:00Z');
+const unreadNotice=item=>Number.isFinite(item.bookingAt)&&item.bookingAt>=inboxUnreadSince&&!item.readAt;
+const canShowNotice=(item,admin,cutoff)=>(admin||item.role!=='admin')&&(item.bookingAt||0)>=cutoff;
 const inboxOrder=uid=>inboxFor(uid).orderBy('bookingAt','desc');
 async function trimInbox(uid,known){
     const policy=known||inboxPolicy((await noticeUsers.doc(uid).get()).data());
@@ -404,25 +408,46 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
     }
     case 'detail': {
         if(!noticeIdOk(data.id))throw new HttpsError('invalid-argument','유효하지 않은 알림입니다.');
-        const item=(await inboxFor(uid).doc(data.id).get()).data();
+        const ref=inboxFor(uid).doc(data.id);
+        const item=(await ref.get()).data();
         const policy=inboxPolicy((await noticeUsers.doc(uid).get()).data());
         if(!item||(item.role==='admin'&&!await adminRole(uid))||
            (policy.days&&item.bookingAt<Date.now()-policy.days*dayMs))
             throw new HttpsError('not-found','삭제되었거나 이 계정에서 열 수 없는 알림이에요.');
+        const finish=async detail=>{
+            if(data.markRead===true&&unreadNotice(item)){
+                // Update (not merge-set): concurrent retention/deletion cannot recreate an item.
+                try{await ref.update({readAt:FieldValue.serverTimestamp()});}
+                catch(e){if(e.code!==5)throw e;}
+            }
+            return detail;
+        };
         const detail={id:data.id,title:item.title,body:item.body,bank:item.bank,kind:item.kind||null,role:item.role};
-        if(item.role==='admin'&&item.kind==='canceled')return {...detail,expiry:item.expiry===true||item.title==='국제테니스장 가예약 자동취소'};
-        if(item.role==='admin'&&item.kind==='refund_requested'&&postIdOk(item.postId))return {...detail,postId:item.postId};
+        if(item.role==='admin'&&item.kind==='canceled')return finish({...detail,expiry:item.expiry===true||item.title==='국제테니스장 가예약 자동취소'});
+        if(item.role==='admin'&&item.kind==='refund_requested'&&postIdOk(item.postId))return finish({...detail,postId:item.postId});
         if(item.role==='admin'&&item.kind==='cancel_requested'&&Array.isArray(item.pendingSlots))
-            return {...detail,pendingCancel:await resolvePendingCancellation(item,Date.now())};
-        if(item.role!=='admin'||!['received','deposit_reported'].includes(item.kind))return detail;
+            return finish({...detail,pendingCancel:await resolvePendingCancellation(item,Date.now())});
+        if(item.role!=='admin'||!['received','deposit_reported'].includes(item.kind))return finish(detail);
         // A link grants no privileges and performs no booking write.
-        if(typeof item.requestId!=='string'||item.requestId.length>200)return {...detail,approval:null};
+        if(typeof item.requestId!=='string'||item.requestId.length>200)return finish({...detail,approval:null});
         const docs=await db.collection('reservations').where('requestId','==',item.requestId).limit(25).get();
         const rows=docs.docs.map(doc=>({id:doc.id,d:doc.data()}));
         if(item.kind==='deposit_reported'){
-            return {...detail,approval:depositReportApproval(rows,item,Date.now())};
+            return finish({...detail,approval:depositReportApproval(rows,item,Date.now())});
         }
-        return {...detail,approval:approvalTarget(rows,item,Date.now())};
+        return finish({...detail,approval:approvalTarget(rows,item,Date.now())});
+    }
+    case 'inboxUnread': {
+        const [admin,profile]=await Promise.all([adminRole(uid),noticeUsers.doc(uid).get()]);
+        const policy=inboxPolicy(profile.data());
+        const cutoff=Math.max(inboxUnreadSince,policy.days?Date.now()-policy.days*dayMs:0);
+        // Use only the existing bookingAt index. Return no details and never mutate the inbox.
+        const {docs}=await inboxOrder(uid).where('bookingAt','>=',cutoff).limit(policy.count)
+            .select('role','bookingAt','readAt').get();
+        return {unread:docs.reduce((count,snapshot)=>{
+            const item=snapshot.data();
+            return count+Number(canShowNotice(item,admin,cutoff)&&unreadNotice(item));
+        },0)};
     }
     case 'inbox': {
         const pageSize=data.pageSize===20?20:10;
@@ -434,13 +459,13 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         if(docs.size>policy.count||docs.docs.some(d=>cutoff&&(d.data().bookingAt||0)<cutoff)){
             if(!profile.data()?.cleanupAt)await user.set({cleanupAt:Date.now()},{merge:true});
         }
-        const allowed=docs.docs.slice(0,policy.count).filter(d=>(admin||d.data().role!=='admin')&&(d.data().bookingAt||0)>=cutoff);
+        const allowed=docs.docs.slice(0,policy.count).filter(d=>canShowNotice(d.data(),admin,cutoff));
         const pageCount=Math.max(1,Math.ceil(allowed.length/pageSize));
         const page=Number.isInteger(data.page)?Math.min(pageCount,Math.max(1,data.page)):1;
         // Clients from before paging still receive the entries array.
-        return {page,pageCount,total:allowed.length,policy,entries:allowed.slice((page-1)*pageSize,page*pageSize).map(x=>{
+        return {page,pageCount,total:allowed.length,unread:allowed.filter(x=>unreadNotice(x.data())).length,policy,entries:allowed.slice((page-1)*pageSize,page*pageSize).map(x=>{
             const {title,body,bank,bookingAt,role,delivery,kind,pendingSlots}=x.data();
-            return {id:x.id,title,body,bank,bookingAt,role,delivery,kind:kind||null,
+            return {id:x.id,title,body,bank,bookingAt,role,delivery,kind:kind||null,unread:unreadNotice(x.data()),
                 pendingCancel:role==='admin'&&kind==='cancel_requested'&&Array.isArray(pendingSlots)};
         })};
     }

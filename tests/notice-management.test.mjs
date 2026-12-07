@@ -6,28 +6,38 @@ const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
 const s=read('push-server/index.mjs');
 const segment=(start,end)=>s.slice(s.indexOf(start),s.indexOf(end,s.indexOf(start)));
 const guards=segment('const inboxPolicy=', 'const ready=');
-const actions=segment("    case 'inbox':", '    default:');
+const actions=segment("    case 'detail':", '    default:');
 const copy=x=>JSON.parse(JSON.stringify(x));
 
-function inbox(){
+function inbox({uid='member',admin=false}={}){
+    const now=Date.parse('2026-12-07T07:35:00Z');
     const rows=Array.from({length:112},(_,i)=>({id:String(i).padStart(64,'0'),
-        data:()=>({bookingAt:Date.now()-i*60000,role:'member',kind:'received'})}));
-    for(const r of rows)r.ref='member/'+r.id;
+        data:()=>({bookingAt:now-i*60000,role:'member',kind:'received'})}));
+    for(const r of rows)r.ref=uid+'/'+r.id;
     const profile={};
     let deleted=[];
     const from=source=>{
         let filtered=[...source],skip=0,n=Infinity;
         const q={
             orderBy:()=>q,offset:i=>{skip=i;return q;},limit:i=>{n=i;return q;},
-            where:(_,op,ms)=>{filtered=filtered.filter(r=>r.data().bookingAt<ms);return q;},
-            doc:id=>'member/'+id,get:async()=>({docs:filtered.slice(skip,skip+n),size:filtered.slice(skip,skip+n).length}),
+            where:(_,op,ms)=>{filtered=filtered.filter(r=>op==='<'?r.data().bookingAt<ms:r.data().bookingAt>=ms);return q;},
+            select:()=>q,
+            doc:id=>{
+                const row=source.find(r=>r.id===id);
+                return {path:uid+'/'+id,get:async()=>({data:()=>row?.data()}),update:async patch=>{
+                    if(!row)throw Object.assign(Error('missing'),{code:5});
+                    const prior=row.data();
+                    row.data=()=>({...prior,...patch});
+                }};
+            },get:async()=>({docs:filtered.slice(skip,skip+n),size:filtered.slice(skip,skip+n).length}),
         };
         return q;
     };
     const context={
-        db:{batch:()=>({delete:ref=>deleted.push(ref),commit:async()=>{}})},
+        Date:class extends Date{static now(){return Date.parse('2026-12-07T07:35:00Z');}},
+        db:{batch:()=>({delete:ref=>deleted.push(ref.path??ref),commit:async()=>{}})},
         noticeUsers:{doc:()=>({get:async()=>({data:()=>profile}),set:async d=>Object.assign(profile,d)})},
-        inboxFor:()=>from(rows),adminRole:async()=>false,noticeIdOk:()=>true,HttpsError:Error,
+        inboxFor:id=>from(id===uid?rows:[]),adminRole:async id=>id===uid&&admin,noticeIdOk:()=>true,HttpsError:Error,FieldValue:{serverTimestamp:()=>42},
     };
     vm.createContext(context);vm.runInContext(guards,context);
     const action=vm.runInContext('(async(uid,data)=>{switch(data.action){'+actions+'}})',context);
@@ -78,4 +88,25 @@ test('pending-cancellation link resolves exact original pending slots and skips 
     assert.equal(await resolve(item,Date.now()),null);
     const admin=read('js/admin-actions.js');
     assert.match(admin,/await db\.runTransaction\([\s\S]*d\?\.status!=='PENDING'[\s\S]*reservationApprovalIdentity\(d\)!==entries\[i\]\.identity[\s\S]*tx\.delete\(doc\.ref\)/);
+});
+
+test('badge counts only new visible notifications, across pages, and marks only an explicitly opened detail',async()=>{
+    const v=inbox();
+    const staff=v.rows[1], old=staff.data();
+    staff.data=()=>({...old,role:'admin'});
+    const view=()=>v.action('member',{action:'inboxUnread'});
+    assert.equal((await view()).unread,13);
+    assert.equal((await v.action('member',{action:'inbox',page:1})).unread,13);
+    assert.equal((await v.action('member',{action:'inbox',page:2})).entries[0].unread,true);
+    assert.equal((await v.action('member',{action:'inbox',page:2})).entries[3].unread,false);
+    assert.equal((await v.action('other',{action:'inboxUnread'})).unread,0);
+    await assert.rejects(v.action('member',{action:'detail',id:staff.id,markRead:true}));
+    await assert.rejects(v.action('other',{action:'detail',id:v.rows[0].id,markRead:true}));
+    await v.action('member',{action:'detail',id:v.rows[0].id});
+    assert.equal((await view()).unread,13);
+    await v.action('member',{action:'detail',id:v.rows[0].id,markRead:true});
+    await v.action('member',{action:'detail',id:v.rows[0].id,markRead:true});
+    assert.equal((await view()).unread,12);
+    await v.action('member',{action:'saveInboxPolicy',count:10,days:7});
+    assert.equal((await view()).unread,8);
 });
