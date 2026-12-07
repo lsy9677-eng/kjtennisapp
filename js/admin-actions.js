@@ -420,6 +420,7 @@ function openCancel(el) {
     const canSelect=!isAdmin&&memberCancelableCell(el);
     const showAdminList=isAdmin&&coll==='reservations'&&['PENDING','BOOKED','FIXED'].includes(status);
     window.cancelTarget.checklistActive=showAdminList;
+    window.cancelTarget.recurringCompact=isAdmin&&coll==='recurring';
     document.getElementById('btnEditBook').textContent='수정 저장';
     document.getElementById('modalCancel').classList.toggle('member-cancel-layout',!isAdmin);
     const slotStatus={PENDING:'입금 대기',BOOKED:'예약 확정',FIXED:'정기 예약'};
@@ -455,10 +456,21 @@ function openCancel(el) {
         }
 
         if(coll === 'recurring') {
+            const hour=h=>String(h).padStart(2,'0')+':00';
+            document.getElementById('recurringAdminWhen').textContent=date+' · '+el.dataset.c+'코트 · '+hour(time)+'~'+hour(time+1);
+            document.getElementById('recurringAdminBooker').textContent=name||'예약자 정보 없음';
             cancelGroup.innerHTML = `
-                <button class="btn-full" onclick="handleCancelClick('TIME')" style="background:#f59e0b; border:none; color:white; font-weight:bold; border-radius:8px; margin:0;">1️⃣ 이 시간만 취소 (1시간 휴강)</button>
-                <button class="btn-full" onclick="handleCancelClick('DAY')" style="background:#ea580c; border:none; color:white; font-weight:bold; border-radius:8px; margin:0;">2️⃣ 이 날짜 전체 취소 (오늘 통째로 휴강)</button>
-                <button class="btn-full" onclick="handleCancelClick('ALL')" style="background:#dc2626; border:none; color:white; font-weight:bold; border-radius:8px; margin:0;">3️⃣ 앞으로의 전체 취소 (영구 삭제)</button>
+                <button class="cancel-member-secondary recurring-action-button" type="button" onclick="handleCancelClick('TIME')">이 시간만 휴강</button>
+                <button class="cancel-member-secondary recurring-action-button" type="button" onclick="showRecurringAdminContactEditor()">예약자 정보 수정</button>
+                <details class="recurring-secondary-options">
+                  <summary>기타 관리 옵션</summary>
+                  <div class="recurring-secondary-content">
+                    <button class="cancel-member-secondary recurring-action-button" type="button" onclick="startAdminAdditionalBooking()">이 예약자로 추가 대관</button>
+                    <button class="cancel-member-secondary recurring-action-button" type="button" onclick="handleCancelClick('DAY')">이 예약자의 이 날짜 전체 휴강</button>
+                    <button class="cancel-member-secondary recurring-action-button recurring-delete-button" type="button" onclick="handleCancelClick('ALL')">정기 대관 규칙 삭제</button>
+                    <small>규칙을 삭제하면 그 규칙에 속한 일정도 함께 없어져요.</small>
+                  </div>
+                </details>
             `;
         } else {
             cancelGroup.innerHTML = `
@@ -495,6 +507,14 @@ function openCancel(el) {
     openModal('modalCancel');
     if(canSelect)void loadMemberCancelPopup(window.cancelTarget,el.dataset.memberStamp);
     if(showAdminList)void loadAdminApprovalPopup(window.cancelTarget);
+}
+
+function showRecurringAdminContactEditor(){
+    const target=window.cancelTarget;
+    if(!isAdmin||!target?.recurringCompact)return;
+    const modal=document.getElementById('modalCancel');
+    modal.classList.add('recurring-admin-editing');
+    document.getElementById('dtInfo').focus();
 }
 
 let adminApprovalPopupSequence=0;
@@ -856,7 +876,7 @@ async function processAdminCancel(mode) {
                         `예약자: ${searchName} (${searchPhone})\n` +
                         `대상 요일의 시간: ${timeListStr}\n\n` +
                         `이 정기 예약 규칙(${targetDocs.length}건)을 완전히 삭제하시겠습니까?\n` +
-                        `(앞으로의 모든 일정이 사라집니다)`;
+                        `(삭제한 규칙에 속한 다른 요일 일정도 없어질 수 있습니다.)`;
 
             if(!confirm(msg)) return;
 
