@@ -133,6 +133,14 @@
 #modalCancel .cancel-member-help{font-size:.85rem;line-height:1.45;margin:0 0 4px}
 #modalCancel .cancel-member-secondary{border:1px solid #64748b;background:transparent;color:inherit;cursor:pointer;border-radius:10px;font-weight:600}
 </style>
+<style>
+#modalRefund .refund-account-fields{border:0;padding:0;margin:0;min-width:0}
+#modalRefund .refund-account-fields legend{font-weight:800;margin:0 0 10px;padding:0}
+#modalRefund .refund-account-fields .inp-row{margin:0 0 10px}
+#modalRefund .refund-account-error{margin:0;font-size:.9rem;color:var(--court-ink,#7f1d1d)}
+#modalRefund .refund-account-error:empty{display:none}
+#modalRefund .refund-account-fields input[aria-invalid="true"]{outline:2px solid #dc2626;outline-offset:1px}
+</style>
 </head>
 <body>
 <aside id="appInstallBanner" aria-label="홈 화면에 추가 안내" hidden>
@@ -1062,11 +1070,16 @@
 </div>
 <p id="rfMsg" style="font-size:0.75rem; color:#c2410c; margin:5px 0 0; text-align:right;">-</p>
 </div>
-<div class="inp-row">
-<label>환불받을 계좌 정보 (은행/계좌번호/예금주)</label>
-<input id="rfAccount" placeholder="예: 농협 123-4567-8900 홍길동" type="text"/>
-</div>
-<button class="btn-full bg-red" onclick="moveToCancelBoard()">취소 요청 게시글 작성하기</button>
+<form id="refundAccountForm" autocomplete="off" oninput="resetRefundFormFeedback()" onreset="resetRefundFormFeedback()" onsubmit="event.preventDefault();moveToCancelBoard()">
+<fieldset class="refund-account-fields">
+<legend>환불받을 계좌</legend>
+<div class="inp-row"><label for="rfBankName">은행</label><input id="rfBankName" type="text" placeholder="예: 농협" maxlength="30" required/></div>
+<div class="inp-row"><label for="rfAccountNumber">계좌번호</label><input id="rfAccountNumber" type="text" inputmode="numeric" placeholder="계좌번호를 입력하세요" maxlength="36" required/></div>
+<div class="inp-row"><label for="rfAccountHolder">예금주</label><input id="rfAccountHolder" type="text" placeholder="예금주 이름을 입력하세요" maxlength="40" required/></div>
+<p id="refundFieldError" class="refund-account-error" role="alert"></p>
+</fieldset>
+<button type="submit" class="btn-full bg-red">취소 요청 내용 확인</button>
+</form>
 </div>
 </div>
 <script src="./js/firebase-environment.js"></script>
@@ -3233,12 +3246,16 @@ async function cancelFromList(id, coll) {
 }
 /* step13-booking-core-extracted: setPayMethod/copyAcc moved to ./js/booking-core.js */
     function openModal(id) {
+        if(id==='modalRefund')document.getElementById('refundAccountForm')?.reset();
     document.getElementById(id).style.display = 'flex';
     if (id === 'modalJoin') {
         setTimeout(() => showJoinRealNameWarning(false), 80);
     }
 }
-    function closeModal(id) { document.getElementById(id).style.display = 'none'; }
+    function closeModal(id) {
+        if(id==='modalRefund')document.getElementById('refundAccountForm')?.reset();
+        document.getElementById(id).style.display = 'none';
+    }
     window.onclick = null;
 // [추가] 배치도 팝업 띄우기 함수
 /* [수정] 지점별 이미지와 좌표를 불러오는 지도 함수 */
@@ -3663,7 +3680,7 @@ let scoreChart = null;
 <script src="./js/booking-push.js?v=20261207-7"></script>
 <script src="./js/member-manager.js?v=20260922-member-manager-v1"></script>
 <script src="./js/my-reservations.js?v=20261207-cancel-notice"></script>
-<script src="./js/board.js?v=20261207-private-refund"></script>
+<script src="./js/board.js?v=20261207-refund-fields"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
 <div class="modal-win" style="max-width:96vw; width:96vw; padding:14px;">
