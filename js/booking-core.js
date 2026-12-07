@@ -427,8 +427,8 @@ function openBook() {
         
         if(currentPayMethod === 'TRANSFER') {
             const expiryTerms = await loadTransferExpiryTerms();
-            const expiryNotice = expiryTerms ? `\n\n신청 후 ${expiryTerms.minutes}분 안에 입금 확인(관리자 승인)이 되지 않으면 자동취소될 수 있습니다.` : '';
-            const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원\n\n${bankName} ${bankAccount}로 입금하시겠습니까?${expiryNotice}`;
+            const expiryNotice = expiryTerms ? formatTransferExpiryNotice(expiryTerms.minutes) : '';
+            const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원${expiryNotice}\n\n${bankName} ${bankAccount}로 입금하시겠습니까?`;
             if(!confirm(confirmMsg)) return;
 
             // ▼▼▼ [매크로 방지] 서버 측 reCAPTCHA 검증 ▼▼▼
@@ -517,6 +517,22 @@ async function loadTransferExpiryTerms() {
         }
     } catch(_) {}
     return null;
+}
+
+function formatTransferExpiryNotice(minutes) {
+    const hours = Math.floor(minutes / 60);
+    const remainder = minutes % 60;
+    const duration = hours
+        ? `${hours}시간${remainder ? ' '+remainder+'분' : ''} (${minutes}분)`
+        : `${minutes}분`;
+    return `\n\n⏳ 승인 기한: 가예약 접수 후 ${duration}\n입금했더라도 기한 내 관리자 승인이 없으면 자동취소될 수 있습니다.`;
+}
+
+function formatBookingCompletion({ isAdmin, uid, center, date, courtSummary, amount, expiryTerms }) {
+    if (isAdmin) return '예약이 완료되었습니다.';
+    const message = '가예약 신청되었습니다. 입금 확인 후 최종 승인됩니다.';
+    if (uid !== 'TRANSFER' || center !== '국제' || !expiryTerms) return message;
+    return `${message}\n\n📅 ${date}\n${courtSummary}\n💰 ${amount}원${formatTransferExpiryNotice(expiryTerms.minutes)}`;
 }
 
 async function saveBook(uid, expiryTerms = null) {
@@ -704,9 +720,10 @@ async function performBookingSave(uid, expiryTerms) {
         }
         if (document.getElementById('macroMonitorBox') && document.getElementById('macroMonitorBox').style.display !== 'none') loadMacroMonitor();
         showSuccessAnimation();
-        setTimeout(() => {
-            alert(isAdmin ? '예약이 완료되었습니다.' : '가예약 신청되었습니다. 입금 확인 후 최종 승인됩니다.');
-        }, 800);
+        const completionMessage = formatBookingCompletion({
+            isAdmin, uid, center: bookingCenter, date, courtSummary: courtTimeStr, amount: amt, expiryTerms
+        });
+        setTimeout(() => alert(completionMessage), 800);
 
         closeModal('modalBook');
         _invalidateReservationsCache(bookingCenter, date); // 예약 완료 → 캐시 무효화
