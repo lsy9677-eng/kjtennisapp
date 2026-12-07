@@ -26,7 +26,7 @@ const noticeIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
 const sendOptions=(t,body,tag,title,id)=>({
   token:t,
   ...(noticeIdOk(id)?{data:{bookingNoticeId:id}}:{}),
-  webpush:{headers:{TTL:'1800'},notification:{title,body,tag,icon:APP+'abc-192.png'},
+  webpush:{headers:{TTL:'1800'},notification:{title,body,tag,icon:APP+'abc-192.png',badge:APP+'notification-badge.png'},
       fcmOptions:{link:APP+'?notice='+(noticeIdOk(id)?id:'1')}},
 });
 const invalidToken=e=>['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(e?.code);
