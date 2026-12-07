@@ -1013,6 +1013,65 @@ function openGroupDetail(jsonStr) {
     openModal('modalGroupDetail');
 }
 
+
+function openPendingCancellationNotice(target) {
+    if(!isAdmin||!target?.details?.length)return;
+    const uid=auth.currentUser?.uid;
+    const list=document.getElementById('groupDetailList');
+    const title=document.querySelector('#modalGroupDetail .modal-head');
+    const action=document.getElementById('btnGroupAction');
+    title.textContent='가예약 취소 요청 처리'+(target.name?' · '+target.name:'');
+    title.style.color='#b91c1c';
+    list.replaceChildren();
+    const help=document.createElement('p');
+    help.textContent='요청된 시간만 표시됩니다. 체크한 시간만 취소하며, 입금 내역은 취소 전에 확인해 주세요.';
+    list.append(help);
+    const selected=new Map();
+    for(const entry of target.details){
+        const label=document.createElement('label');
+        label.style.cssText='display:flex;align-items:center;gap:8px;min-height:42px';
+        const input=document.createElement('input');
+        input.type='checkbox';input.checked=true;
+        label.append(input,document.createTextNode(entry.date+' · '+entry.court+'코트 '+entry.time+':00'));
+        list.append(label);selected.set(input,entry);
+    }
+    action.className='btn-full bg-red';
+    action.style.background='';
+    action.textContent='선택한 가예약 취소';
+    action.onclick=async()=>{
+        if(!isAdmin||!uid||auth.currentUser?.uid!==uid)return;
+        const entries=[...selected].filter(([input])=>input.checked).map(([,entry])=>entry);
+        if(!entries.length)return alert('취소할 가예약을 선택해 주세요.');
+        if(!confirm('선택한 가예약 '+entries.length+'건을 취소할까요? 이미 확정되었거나 다른 예약으로 바뀐 시간은 취소되지 않습니다.'))return;
+        action.disabled=true;
+        try{
+            const backup=await recoveryBackupReservationsByIds(entries.map(e=>e.id),
+                '가예약 취소 요청 '+entries.length+'건 처리 전','RESERVATION_DELETE');
+            await db.runTransaction(async tx=>{
+                if(!isAdmin||auth.currentUser?.uid!==uid)throw Error('관리자 계정으로 다시 로그인해 주세요.');
+                const docs=await Promise.all(entries.map(e=>tx.get(db.collection('reservations').doc(e.id))));
+                for(const [i,doc] of docs.entries()){
+                    const d=doc.data();
+                    if(d?.status!=='PENDING'||d.center!=='국제'||reservationApprovalIdentity(d)!==entries[i].identity||
+                        Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')<=Date.now())
+                        throw Error('예약 상태가 바뀌었어요. 알림을 다시 열어 최신 상태를 확인해 주세요.');
+                }
+                for(const doc of docs){
+                    const d=doc.data();
+                    tx.delete(doc.ref);
+                    if(slotLocksEnabled)tx.delete(db.collection('slot_locks').doc(buildSlotLockId(d.center,d.date,d.court,d.time)));
+                }
+            });
+            if(backup&&typeof confirmBookingCancellationNotice==='function')void confirmBookingCancellationNotice(backup);
+            closeModal('modalGroupDetail');
+            goTab('list');
+            alert('선택한 가예약이 취소되었어요.');
+        }catch(error){alert(error.message||'가예약을 취소하지 못했어요.');}
+        finally{action.disabled=false;}
+    };
+    openModal('modalGroupDetail');
+}
+
 async function doPartialGroupDelete() {
     const checked = document.querySelectorAll('.chk-part-del:checked');
     if(checked.length === 0) return alert('삭제할 항목을 선택하세요.');
