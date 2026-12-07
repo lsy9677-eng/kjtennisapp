@@ -132,7 +132,9 @@ async function addRecurringOccupiedSlotsToMap(center, dateStr, occupiedMap) {
     }
 
 async function loadDB() {
+    syncAdminBatchScope();
     if (loadDBInFlight) {
+        updateAdminBatchButton();
         loadDBPending = true;
         return;
     }
@@ -141,26 +143,28 @@ async function loadDB() {
     try {
         const date = document.getElementById('hiddenDate').value;
         const center = currentCenter;
+        updateAdminBatchButton();
+        // Keep visible checks during same-day refresh, but never show old slots for a new date.
+        const keepBatchMarks = isAdmin && isBatchMode && adminBatchGridScope === adminBatchScope();
+        const clearGrid = () => {
+            document.querySelectorAll('.data-cell').forEach(e => {
+                e.className = 'cell data-cell'; e.innerHTML = '';
+                e.style.background = ''; e.style.boxShadow = ''; e.style.transform = ''; e.style.zIndex = '';
+                delete e.dataset.id; delete e.dataset.coll; delete e.dataset.info; delete e.dataset.ph; delete e.dataset.status; delete e.dataset.adminBatchIdentity;
+            });
+            selected = [];
+            document.getElementById('selCnt').innerText = "0";
+            document.getElementById('btnMainBook').disabled = true;
 
-        document.querySelectorAll('.data-cell').forEach(e => {
-            e.className = 'cell data-cell'; e.innerHTML = '';
-            e.style.background = ''; e.style.boxShadow = ''; e.style.transform = ''; e.style.zIndex = '';
-            delete e.dataset.id; delete e.dataset.coll; delete e.dataset.info; delete e.dataset.ph; delete e.dataset.status;
-        });
-        selected = [];
-        document.getElementById('selCnt').innerText = "0";
-        document.getElementById('btnMainBook').disabled = true;
+            const selZero = new Date(date); selZero.setHours(0,0,0,0);
+            const todayZero = new Date(); todayZero.setHours(0,0,0,0);
+            const curH = new Date().getHours();
+            document.querySelectorAll('.data-cell').forEach(el => {
+                if(selZero < todayZero || (selZero.getTime()===todayZero.getTime() && parseInt(el.dataset.t) < curH)) el.classList.add('past');
+            });
+        };
+        if (!keepBatchMarks) clearGrid();
 
-        deleteQueue = [];
-        document.querySelectorAll('.delete-select').forEach(el => el.classList.remove('delete-select'));
-        document.getElementById('btnBatchExec').style.display = 'none';
-
-        const selZero = new Date(date); selZero.setHours(0,0,0,0);
-        const todayZero = new Date(); todayZero.setHours(0,0,0,0);
-        const curH = new Date().getHours();
-        document.querySelectorAll('.data-cell').forEach(el => {
-            if(selZero < todayZero || (selZero.getTime()===todayZero.getTime() && parseInt(el.dataset.t) < curH)) el.classList.add('past');
-        });
 
         const currentDayNum = new Date(date).getDay();
 
@@ -188,6 +192,7 @@ async function loadDB() {
             loadDBPending=true;
             return;
         }
+        if (keepBatchMarks) clearGrid();
         const resDocs = (_reservationsCache[resCacheKey] || {}).docs || [];
         const recDocs = (_recurringCache[recCacheKey] || {}).docs || [];
         const res = { forEach: (fn) => resDocs.forEach(d => fn({ id: d.id, data: () => d.data })) };
@@ -209,14 +214,17 @@ async function loadDB() {
             todayReservationRows.push({ id: doc.id, ...data });
             paint(data, doc.id, 'reservations');
         });
+        adminBatchGridScope = JSON.stringify([center, date]);
+        renderAdminBatchSelection();
         renderMemberCancelSelection();
-        if(!memberCancelModeCurrent())autoScroll();
+        if(!memberCancelModeCurrent() && !isBatchMode)autoScroll();
         updateMyReservations();
         refreshTodayMyReservationCard(todayReservationRows);
     } catch (err) {
         console.error('예약 데이터 로딩 실패:', err);
     } finally {
         loadDBInFlight = false;
+        updateAdminBatchButton();
         if (loadDBPending) {
             loadDBPending = false;
             scheduleLoadDB(120);

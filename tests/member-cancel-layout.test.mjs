@@ -47,8 +47,8 @@ test('admin recurring opens a compact summary and puts broad actions under addit
     const main=actions.split('<details')[0],extra=actions.split('<details')[1];
     assert.match(main,/이 시간만 휴강/);
     assert.match(main,/예약자 정보 수정/);
-    assert.doesNotMatch(main,/전체 휴강|규칙 삭제|추가 대관/);
+    assert.doesNotMatch(main,/전체 휴강|영구 삭제|추가 대관/);
     assert.match(extra,/이 날짜 전체 휴강/);
-    assert.match(extra,/규칙 삭제/);
+    assert.match(extra,/정기 대관 전체 취소/);
     assert.match(extra,/추가 대관/);
 });
