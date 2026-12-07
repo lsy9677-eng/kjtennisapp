@@ -22,6 +22,9 @@ const inboxFor=uid=>db.collection('_bookingNoticeUsers').doc(uid).collection('in
 const ready=()=>readyFlag.value() && /^[A-Za-z0-9_-]{87}$/.test(vapid.value());
 const tokenOk=t=>typeof t==='string'&&/^[A-Za-z0-9:_-]{20,512}$/.test(t);
 const testDelay=30_000;
+const refundPosts=db.collection('_privateRefundPosts');
+const publicPosts=db.collection('posts');
+const postIdOk=id=>typeof id==='string'&&/^[A-Za-z0-9]{20}$/.test(id);
 const noticeIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
 const sendOptions=(t,body,tag,title,id)=>({
   token:t,
@@ -94,6 +97,70 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             throw new HttpsError('unavailable','테스트 알림을 보낼 수 없습니다. 이 기기 등록을 확인해 주세요.');
         }
         return {accepted:true};
+    }
+    case 'saveRefundPost': {
+        const {postId}=data, edit=data.edit===true;
+        const title=typeof data.title==='string'?data.title.trim():'';
+        const content=typeof data.content==='string'?data.content.trim():'';
+        if(!postIdOk(postId)||!title||title.length>180||!content||content.length>5000)
+            throw new HttpsError('invalid-argument','제목이나 내용이 너무 길거나 올바르지 않습니다.');
+        const priv=refundPosts.doc(postId), pub=publicPosts.doc(postId);
+        return db.runTransaction(async tx=>{
+            const existing=(await tx.get(priv)).data();
+            if(edit){
+                if(existing?.uid!==uid)throw new HttpsError('permission-denied','작성자만 본문과 환불 계좌를 수정할 수 있어요.');
+                tx.update(priv,{title,content});
+                return {saved:true,queued:false};
+            }
+            if(existing?.uid===uid)return {saved:true,queued:existing.queued===true};
+            if(existing||(await tx.get(pub)).exists)throw new HttpsError('already-exists','글쓰기 창을 다시 열어 주세요.');
+            const owner=(await tx.get(db.collection('users').doc(uid))).data();
+            if(!owner)throw new HttpsError('permission-denied','가입한 계정으로 로그인해 주세요.');
+            const intl=data.international===true;
+            const now=Date.now();
+            const cfg=ready()&&intl?normalizeSettings((await tx.get(settingsRef)).data()):null;
+            const memberOn=cfg?.member&&cfg.memberSince<=now;
+            const adminOn=cfg?.admin&&cfg.adminSince<=now;
+            const admins=adminOn?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs:[];
+            const budget=seen.doc(idHash(uid+':cancel-request-rate:'+Math.floor(now/60000)));
+            const count=(await tx.get(budget)).data()?.count??0;
+            if(count>=4)throw new HttpsError('resource-exhausted','잠시 뒤 취소 요청을 다시 등록해 주세요.');
+            const at=FieldValue.serverTimestamp();
+            const author=safeLine(owner.name,40)||'회원';
+            tx.set(budget,{bookingAt:now,count:count+1});
+            tx.create(pub,{category:'취소/환불',title:'취소/환불 요청',author:'회원',content:'작성자와 관리자만 확인할 수 있는 글입니다.',
+                isNotice:false,noticeOrder:999,privateRefund:true,at});
+            tx.create(priv,{title,content,author,uid,international:intl,at,queued:admins.length>0});
+            const noticeTitle='국제테니스장 예약 취소 요청';
+            const locked='취소/환불 요청이 등록됐어요. 앱에서 확인해 주세요.';
+            for(const admin of admins)stageNotice(tx,{uid:admin.id,id:idHash('private-refund:'+postId+':admin:'+admin.id),
+                role:'admin',kind:'refund_requested',bookingAt:now,title:noticeTitle,body:locked,bank:'',lockedScreenBody:locked,postId});
+            if(memberOn)stageNotice(tx,{uid,id:idHash('private-refund:'+postId+':member:'+uid),
+                role:'member',kind:'cancel_requested',bookingAt:now,title:noticeTitle+' 접수',bank:'',
+                body:'요청이 접수됐어요. 아직 취소 또는 환불이 완료된 것은 아니에요.',
+                lockedScreenBody:'요청이 접수됐어요. 아직 취소 또는 환불이 완료된 것은 아니에요.'});
+            return {saved:true,queued:admins.length>0};
+        });
+    }
+    case 'refundPost': {
+        if(!postIdOk(data.postId))throw new HttpsError('invalid-argument','유효하지 않은 게시글입니다.');
+        const post=(await refundPosts.doc(data.postId).get()).data();
+        const admin=post&&await adminRole(uid);
+        if(!post||(post.uid!==uid&&!admin))throw new HttpsError('not-found','이 계정에서 열 수 있는 게시글이 아닙니다.');
+        return {title:post.title,content:post.content,author:post.author,category:'취소/환불',privateRefund:true,
+            own:post.uid===uid,canCopyRefund:admin===true};
+    }
+    case 'deleteRefundPost': {
+        if(!postIdOk(data.postId))throw new HttpsError('invalid-argument','유효하지 않은 게시글입니다.');
+        const admin=await adminRole(uid);
+        const priv=refundPosts.doc(data.postId);
+        return db.runTransaction(async tx=>{
+            const post=(await tx.get(priv)).data();
+            if(!post||(post.uid!==uid&&!admin))throw new HttpsError('not-found','이 계정에서 삭제할 수 있는 게시글이 아닙니다.');
+            tx.delete(priv);
+            tx.delete(publicPosts.doc(data.postId));
+            return {deleted:true};
+        });
     }
     case 'cancelRequest': {
         if(!ready())return {queued:false};
@@ -186,6 +253,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         const item=(await inboxFor(uid).doc(data.id).get()).data();
         if(!item||(item.role==='admin'&&!await adminRole(uid)))throw new HttpsError('not-found','이 계정에서 열 수 있는 알림이 아닙니다.');
         const detail={id:data.id,title:item.title,body:item.body,bank:item.bank,kind:item.kind||null,role:item.role};
+        if(item.role==='admin'&&item.kind==='refund_requested'&&postIdOk(item.postId))return {...detail,postId:item.postId};
         if(item.role!=='admin'||item.kind!=='received')return detail;
         // A link grants no privileges and performs no booking write.
         if(typeof item.requestId!=='string'||item.requestId.length>200)return {...detail,approval:null};

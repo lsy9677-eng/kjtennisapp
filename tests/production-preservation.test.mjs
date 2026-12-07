@@ -6,7 +6,12 @@ import {execFileSync} from 'node:child_process';
 const source=file=>fs.readFileSync(new URL('../'+file,import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const original=file=>execFileSync('git',['show','3b5bb59:'+file],{encoding:'utf8'}).replace(/\r\n/g,'\n');
 test('reservation policies, stored fields and payment-provider body remain unchanged around 429 recovery',()=>{
-    assert.equal(source('js/reservation-data.js').replace(/^        if \(typeof (?:markMyReservedDates|_getMyReservationDocs) === 'function' && [^\n]*\n/gm, ''),original('js/reservation-data.js'));
+    const schedule=source('js/reservation-data.js')
+        .replace(/^        if \(typeof (?:markMyReservedDates|_getMyReservationDocs) === 'function' && [^\n]*\n/gm, '')
+        .replace('        const center = currentCenter;\n','')
+        .replace("        if (document.getElementById('hiddenDate').value!==date||currentCenter!==center) {\n            loadDBPending=true;\n            return;\n        }\n",'')
+        .replace('        renderMemberCancelSelection();\n        if(!memberCancelModeCurrent())autoScroll();','        autoScroll();');
+    assert.equal(schedule,original('js/reservation-data.js'));
     const full=source('js/booking-core.js');
     assert.match(full,/expiryConsentRequestId: requestId/);
     const core=full.split(String.fromCharCode(10))

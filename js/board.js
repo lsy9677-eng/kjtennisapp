@@ -5,10 +5,14 @@
  */
 
 
+let privateRefundDraftId=null;
+
 // ===== openWrite =====
 function openWrite() {
     // [추가] 새 글 작성 모드로 초기화
-    editTargetId = null; 
+    editTargetId = null;
+    privateRefundDraftId=null;
+    document.getElementById('pstCat').disabled=false;
     document.querySelector('#modalWrite .modal-head').innerText = "글쓰기";
     document.querySelector('#modalWrite .btn-full').innerText = "등록";
 
@@ -52,7 +56,9 @@ async function savePost() {
     const file = fileInput.files[0];
 
     if(!title || !author || !content) return alert("제목, 작성자, 내용은 필수입니다.");
-    if(!editTargetId && !pwd) return alert("비밀번호를 입력해주세요.");
+    const privateRefundEdit=Boolean(editTargetId&&currPost?.privateRefund);
+    const privateRefundNew=!editTargetId&&cat==='취소/환불';
+    if(!editTargetId && !pwd && !privateRefundNew) return alert("비밀번호를 입력해주세요.");
 
     const btn = document.querySelector('#modalWrite .btn-full'); 
     const originText = btn.innerText;
@@ -60,6 +66,26 @@ async function savePost() {
     btn.disabled = true;
 
     try {
+        if(privateRefundEdit||privateRefundNew){
+            const international=currentCenter==='국제';
+            if(!editTargetId&&!privateRefundDraftId)privateRefundDraftId=db.collection('posts').doc().id;
+            const result=await bookingRefundPost('saveRefundPost',{postId:editTargetId||privateRefundDraftId,
+                edit:privateRefundEdit,title,content,international});
+            if(privateRefundNew&&international){
+                if(confirm((result.queued?'취소 요청을 등록하고 관리자 앱 알림을 요청했습니다.':'취소 요청은 게시판에 등록했습니다.')+'\n관리자에게 문자도 보낼까요?')){
+                    try{
+                        const adminPhone=await getAdminPhoneNumber();
+                        const msg='[예약 취소 요청] 회원이 앱 게시판에 취소 요청을 등록했습니다. 취소/환불 게시판을 확인해 주세요.';
+                        const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
+                        location.href='sms:'+adminPhone+(isIOS?'&':'?')+'body='+encodeURIComponent(msg);
+                    }catch(_){alert('게시글은 등록됐지만 문자 앱을 열지 못했어요.');}
+                }
+            }else alert(privateRefundEdit?'수정되었습니다.':'등록되었습니다.');
+            privateRefundDraftId=null;
+            closeModal('modalWrite');
+            loadPosts();
+            return;
+        }
         let fileUrl = null;
         let fileName = null;
 
@@ -90,24 +116,13 @@ async function savePost() {
         }
 
         if(editTargetId) {
+            if(cat==='취소/환불'||currPost?.category==='취소/환불')throw Error('기존 취소/환불 글은 이 화면에서 수정할 수 없어요. 필요한 경우 새 비밀글을 등록해 주세요.');
             await db.collection("posts").doc(editTargetId).update(data);
             alert("수정되었습니다.");
         } else {
             data.at = new Date();
-            if(cat==='취소/환불'&&currentCenter==='국제')data.cancelCenter='국제';
-            const post=await db.collection("posts").add(data);
-            if(data.cancelCenter==='국제'){
-                const queued=typeof queueBookingCancelNotice==='function'&&await queueBookingCancelNotice({postId:post.id});
-                if(confirm((queued?'취소 요청을 등록하고 관리자 앱 알림을 요청했습니다.':'취소 요청은 게시판에 등록했습니다.')+'\n관리자에게 문자도 보낼까요?')){
-                    try{
-                        const adminPhone=await getAdminPhoneNumber();
-                        const msg='[예약 취소 요청] '+(currentUser?.name||'회원')+'님이 앱 게시판에 취소 요청을 등록했습니다. 취소/환불 게시판을 확인해 주세요.';
-                        const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
-                        const link='sms:'+adminPhone+(isIOS?'&':'?')+'body='+encodeURIComponent(msg);
-                        if(APP_ENV.isDevelopment)devEffect('sms-mock',link);else location.href=link;
-                    }catch(_){alert('게시글은 등록됐지만 문자 앱을 열지 못했어요.');}
-                }
-            }else alert("등록되었습니다.");
+            await db.collection("posts").add(data);
+            alert("등록되었습니다.");
         }
         
         closeModal('modalWrite');
@@ -125,6 +140,10 @@ async function savePost() {
 
 // ===== tryEditPost =====
 async function tryEditPost() {
+    if(currPost?.privateRefund){
+        if(!currPost.own)return alert('작성자만 본문과 환불 계좌를 수정할 수 있어요.');
+        return openEditForm();
+    }
     // 1. 관리자는 프리패스
     if(isAdmin) {
         openEditForm();
@@ -152,6 +171,7 @@ function openEditForm() {
     closeModal('modalView'); 
     
     editTargetId = currPostId;
+    document.getElementById('pstCat').disabled=Boolean(currPost.privateRefund);
     document.getElementById('pstFile').value = "";
     document.querySelector('#modalWrite .modal-head').innerText = "글 수정하기";
     document.querySelector('#modalWrite .btn-full').innerText = "수정 저장";
@@ -473,12 +493,40 @@ function renderPostItem(container, id, d, isNotice) {
         container.appendChild(div);
     }
 
+function readRefundAccount(content) {
+    const lines=typeof content==='string'?content.split(/\r?\n/):[];
+    const values=lines.map(line=>line.match(/^\s*환불\s*계좌(?:\s*정보)?\s*[:：]\s*(.+?)\s*$/)?.[1]).filter(Boolean);
+    return values.length===1&&values[0].length<=160&&/[0-9]{3}/.test(values[0])?values[0]:'';
+}
+
+async function showPrivateRefundPost(id){
+    const uid=auth.currentUser?.uid;
+    const post=await bookingRefundPost('refundPost',{postId:id});
+    if(uid!==auth.currentUser?.uid)return;
+    showPost(id,post);
+}
+
 // ===== showPost =====
 function showPost(id, d) {
     currPostId = id; currPost = d;
     document.getElementById('vTitle').innerText = d.title;
     document.getElementById('vAuthor').innerText = d.author;
     document.getElementById('vContent').innerText = d.content;
+    const copy=document.getElementById('copyRefundAccount');
+    const copyStatus=document.getElementById('copyRefundStatus');
+    const account=isAdmin&&d.privateRefund&&d.canCopyRefund===true?readRefundAccount(d.content):'';
+    const viewer=auth.currentUser?.uid;
+    copy.hidden=!account;
+    copyStatus.textContent='';
+    copy.onclick=account?async()=>{
+        if(!isAdmin||viewer!==auth.currentUser?.uid||currPostId!==id)return;
+        try {
+            await navigator.clipboard.writeText(account);
+            copyStatus.textContent='환불계좌를 복사했어요. 이체 전에 예금주를 확인해 주세요.';
+        } catch (_) {
+            copyStatus.textContent='복사할 수 없어요. 본문에서 환불계좌를 길게 눌러 복사해 주세요.';
+        }
+    }:null;
     
     // ▼▼▼ [추가] 파일 다운로드 링크 처리 ▼▼▼
     const fileArea = document.getElementById('vFileArea');
@@ -589,6 +637,15 @@ async function deleteComment(cmtId, originPwd) {
 async function deletePost() {
     if(!confirm("정말 이 글을 삭제하시겠습니까?")) return;
 
+    if(currPost?.privateRefund){
+        try {
+            await bookingRefundPost('deleteRefundPost',{postId:currPostId});
+            closeModal('modalView');
+            loadPosts();
+        } catch(e){alert('삭제 실패: '+e.message);}
+        return;
+    }
+
     // 1. 관리자면 비밀번호 없이 즉시 삭제
     if(isAdmin) {
          db.collection("posts").doc(currPostId).delete().then(() => { 
@@ -693,19 +750,25 @@ ${detailsTxt}
     // 카테고리 설정
     const catSelect = document.getElementById('pstCat');
     if(catSelect) catSelect.value = "취소/환불";
+    toggleFileBox();
     
     // 제목 및 내용 설정
     document.getElementById('pstTitle').value = `[취소요청] ${userName} 예약 취소합니다.`;
     document.getElementById('pstContent').value = content;
     
-    // 비밀번호 안내
-    document.getElementById('pstPwd').placeholder = "비밀번호를 입력하세요 (필수)";
+    // 로그인 기반 비밀글: 별도의 비밀번호가 필요하지 않습니다.
+    document.getElementById('pstPwd').placeholder = "취소/환불 요청은 로그인으로 보호됩니다.";
 
-    alert("내용이 자동으로 입력되었습니다.\n비밀번호를 입력하고 [등록] 버튼을 눌러주세요.");
+    alert("내용을 확인하고 [등록]을 눌러주세요. 작성자와 관리자만 본문을 볼 수 있어요.");
 }
 
 // ===== checkSecretAndShow =====
 async function checkSecretAndShow(id, post, isSecret) {
+    if(post.privateRefund){
+        try {await showPrivateRefundPost(id);}
+        catch(e){alert(e.message);}
+        return;
+    }
     // 1. 공지사항이거나 관리자면 바로 통과
     if (!isSecret || isAdmin) {
         showPost(id, post);
@@ -734,6 +797,8 @@ async function checkSecretAndShow(id, post, isSecret) {
 // ===== toggleFileBox =====
 function toggleFileBox() {
     const cat = document.getElementById('pstCat').value;
+    const pwd = document.getElementById('pstPwd');
+    if(pwd?.parentElement)pwd.parentElement.hidden=cat==='취소/환불';
     const fileRow = document.getElementById('fileUploadRow');
     
     // '단체대관'일 때만 보이고, 나머지는 숨김

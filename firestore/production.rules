@@ -77,13 +77,26 @@ service cloud.firestore {
 
     match /posts/{postId} {
       allow read: if true;
-      allow create: if isSignedIn();
-      allow update, delete: if isSignedIn();
+      allow create: if isSignedIn() && !request.resource.data.keys().hasAny(['privateRefund']);
+      allow update: if isSignedIn() && !resource.data.get('privateRefund', false) &&
+        !request.resource.data.keys().hasAny(['privateRefund']);
+      allow delete: if isSignedIn() && !resource.data.get('privateRefund', false);
 
       match /comments/{commentId} {
-        allow read: if true;
-        allow write: if isSignedIn();
+        function canUsePostComments() {
+          let stub = get(/databases/$(database)/documents/posts/$(postId));
+          let privatePost = /databases/$(database)/documents/_privateRefundPosts/$(postId);
+          return exists(/databases/$(database)/documents/posts/$(postId)) &&
+            (!stub.data.get('privateRefund', false) ||
+              (exists(privatePost) && (isAdmin() || signedInAs(get(privatePost).data.uid))));
+        }
+        allow read: if canUsePostComments();
+        allow write: if isSignedIn() && canUsePostComments();
       }
+    }
+
+    match /_privateRefundPosts/{postId} {
+      allow read, write: if false;
     }
 
     match /settings/{docId} {

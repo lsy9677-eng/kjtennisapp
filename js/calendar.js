@@ -454,6 +454,7 @@ if (rainProb >= 40 || (code >= 51 && code <= 99)) {
 
 function pickDate(s) { 
     const hidden = document.getElementById('hiddenDate');
+    if(hidden.value!==s)stopMemberCancelSelection();
     hidden.value = s;
     updateBookingContext();
 
