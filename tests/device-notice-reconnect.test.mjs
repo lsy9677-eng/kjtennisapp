@@ -19,10 +19,10 @@ async function harness(){
     const listen=(where)=>(id,cb)=>where.set(id,cb);
     const event=(type)=>({type});
     const user=uid=>({uid,getIdToken:async()=>uid});
-    let failRegister=0,prompts=0,onAuth;
+    let failRegister=0,prompts=0,onAuth,sdkError;
     const auth={currentUser:null,onAuthStateChanged(cb){onAuth=cb;}};
     const notification={permission:'denied',async requestPermission(){prompts++;return this.permission;}};
-    const ls=storage();const ms=()=>({getToken:async()=>'opaque-token',onMessage(){},deleteToken:async()=>{}});
+    const ls=storage();const ms=()=>({getToken:async()=>{if(sdkError){const error=sdkError;sdkError=null;throw error;}return 'opaque-token';},onMessage(){},deleteToken:async()=>{}});
     ms.isSupported=async()=>true;
     const document={getElementById:element,visibilityState:'visible',referrer:'',
         addEventListener:listen(dom),head:{append(){throw Error('SDK should be stubbed');}}};
@@ -47,7 +47,7 @@ async function harness(){
         auth(uid,admin=true){
             c.isAdmin=admin;c.currentUser=uid?{uid}:null;auth.currentUser=uid?user(uid):null;onAuth(auth.currentUser);
         },
-        failNext(){failRegister=1;},
+        failNext(){failRegister=1;}, blockSDK(){sdkError=Object.assign(Error('Messaging: permission-blocked'),{code:'messaging/permission-blocked'});},
         open:window.openBookingPush,
         setSwitch:checked=>element('bookingPushDevice').onchange({currentTarget:Object.assign(element('bookingPushDevice'),{checked})}),
         fire:(type,from='window')=>({window:win,document:dom,permission:perm})[from].get(type)?.(event(type)),
@@ -102,4 +102,16 @@ test('the old subscription gets refreshed on login and transient registration ca
     assert.equal(h.prompts,0);
     assert.equal(h.requests.find(r=>r.action==='unregister')?.token,'old-token');
     assert.equal(JSON.parse(h.ls.getItem(key)).token,'opaque-token');
+});
+
+test('device surfaces Firebase permission-blocked in Korean and connects after the user returns',async()=>{
+    const h=await harness();
+    h.auth('admin');await h.open();h.notification.permission='granted';h.blockSDK();await h.setSwitch(true);
+    assert.equal(h.count('register'),0);
+    assert.match(h.element('bookingPushDeviceHelp').textContent,/알림 차단 중/);
+    assert.doesNotMatch(h.element('bookingPushStatus').textContent,/permission-blocked/);
+    h.fire('focus');await settle();
+    assert.equal(h.count('register'),1);
+    assert.equal(h.element('bookingPushTest').disabled,false);
+    assert.doesNotMatch(h.element('bookingPushDeviceHelp').textContent,/알림 차단 중/);
 });
