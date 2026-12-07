@@ -24,7 +24,11 @@ test('refund, cancellation and sharing logic remain unchanged outside list read/
     const withoutListReadAndRendering = value => value
         .replace(/async function _getMyReservationDocs\(\) \{[\s\S]*?(?=function openMyResList\()/,'')
         .replace(/async function loadMyResData\(isUpcoming\) \{[\s\S]*?(?=async function openDutchPayModal\()/,'');
-    assert.equal(withoutListReadAndRendering(stripped),withoutListReadAndRendering(original('js/my-reservations.js')));
+    const beforePush = text => text
+        .replace(/^    if\(typeof queueBookingCancelNotice==='function'\)await queueBookingCancelNotice\(\{ids:(?:targets\.map\(t=>t\.id\)|\[target\.id\])\}\);\n/gm,'')
+        .replace('가승인 취소 요청을 접수할까요?\\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.', '가승인(입금 대기) 상태의 예약입니다.\\n관리자에게 가승인 취소 요청 문자를 보내시겠습니까?')
+        .replace('선택한 ${targets.length}건의 가승인 취소를 요청할까요?\\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.', '선택한 ${targets.length}건은 가승인(입금 대기) 상태입니다.\\n관리자에게 가승인 취소 요청 문자를 보내시겠습니까?');
+    assert.equal(withoutListReadAndRendering(beforePush(stripped)),withoutListReadAndRendering(original('js/my-reservations.js')));
     const helpers=source('js/booking-helpers.js');
     for(const fn of ['getSeasonalPricingMatch','getConfiguredPriceInfo','getMatrixPriceBySlot','getPriceForDate','calcPrice']){
         const start='function '+fn+'(';

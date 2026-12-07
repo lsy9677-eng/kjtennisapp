@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {changeSettings,normalizeSettings,pendingGroup,planNotices} from '../push-server/core.mjs';
+import {changeSettings,normalizeSettings,pendingGroup,planNotices,approvalTarget,cancellationSlot,expiryCancellation,planCancellation} from '../push-server/core.mjs';
 const at=Date.parse('2026-12-07T04:10:00Z');
 const time=ms=>({toMillis:()=>ms});
 const cfg={member:true,admin:true,memberNote:'입금 후 확인해 주세요.',adminNote:'예약 현황을 확인하세요.'};
-const base={requestId:'req_test_1', uid:'user-one', date:'2026-12-14', center:'국제',
+const base={requestId:'req_test_1', uid:'user-one', name:'테스트 예약자', date:'2026-12-14', center:'국제',
     at:time(at), court:2, time:19, requestStartedAtMs:at-1000, requestSlotCount:2, status:'PENDING',
     actorRole:'USER', paymentUid:'TRANSFER', source:'WEB_APP_V10', expiryConsentRequestId:'req_test_1',
     expiryPolicySinceMs:at-3000, expiryMinutes:120};
@@ -31,7 +31,7 @@ test('one committed transfer per audience; excludes partial, approved, changed s
     assert.equal(pendingGroup(rows,{...base,paymentUid:'CARD'},at+1000),null);
     assert.equal(pendingGroup(rows,base,at+1_800_001),null);
 });
-test('inbox carries actual bank and valid deadline, but lock screen has neither bank nor member identity',()=>{
+test('inbox carries actual bank and valid deadline, but only admin push shows the booker’s name',()=>{
     const group=pendingGroup(rows,base,at+1000);
     const settings=changeSettings({},cfg,at-1);
     const expiry={enabled:true,activeSince:time(at-3000),minutes:120};
@@ -44,6 +44,9 @@ test('inbox carries actual bank and valid deadline, but lock screen has neither 
     assert.match(result[0].body,/2코트 19시, 20시/);
     assert.match(result[0].body,/입금 후 확인해 주세요/);
     assert.doesNotMatch(result[0].lockedScreenBody,/가상은행|000-00|user-one/);
+    assert.doesNotMatch(result[0].lockedScreenBody,/테스트 예약자/);
+    assert.match(result[1].lockedScreenBody,/테스트 예약자/);
+    assert.doesNotMatch(result[1].lockedScreenBody,/가상은행|000-00/);
     const repeat=planNotices(group,settings,['staff'],{}, {...expiry,enabled:false});
     assert.equal(repeat[0].id,result[0].id);
     assert.equal(repeat[0].deadline,null);
@@ -55,4 +58,25 @@ test('manual SMS path remains independent; staged functions do not invoke Aligo'
     assert.match(read('js/booking-push.js'),/Notification\.requestPermission\(/);
     assert.match(read('index.html'),/id="bookingPushMember"/);
     assert.match(read('index.html'),/id="bookingPushStaff"/);
+});
+
+test('admin approval target is tied to live original request and never reopens closed slots',()=>{
+    const [member,staff]=planNotices(pendingGroup(rows,base,at+1000),changeSettings({},cfg,at-1),['staff'],null,null);
+    assert.deepEqual(approvalTarget(rows,staff,at+1000).details.map(x=>x.id),rows.map(r=>r.id));
+    assert.equal(approvalTarget(rows,member,at+1000),null);
+    assert.equal(approvalTarget(rows.map(r=>({...r,d:{...r.d,status:'BOOKED'}})),staff,at+1000),null);
+    assert.equal(approvalTarget(rows.map(r=>({...r,d:{...r.d,at:time(at+1)}})),staff,at+1000),null);
+});
+test('cancellation distinguishes confirmed, provisional and grouped expiry, not old cleanup',()=>{
+    assert.equal(cancellationSlot(base,rows[0].id,at+1).status,'PENDING');
+    const booked=cancellationSlot({...base,status:'BOOKED'},rows[0].id,at+1);
+    assert.equal(booked.status,'BOOKED');
+    assert.equal(cancellationSlot(base,rows[0].id,Date.parse('2026-12-30T00:00:00Z')),null);
+    const exp=expiryCancellation({...base,canceledAt:time(at+1),reason:'UNCONFIRMED_BANK_TRANSFER_TIMEOUT',slots:[{court:2,time:19},{court:2,time:20}]});
+    const result=planCancellation(exp,'expire',changeSettings({},cfg,at-1),['staff']);
+    assert.equal(result.length,2);
+    assert.match(result[1].title,/자동취소/);
+    assert.match(result[1].body,/2코트 19시, 20시/);
+    assert.doesNotMatch(result[0].body,/테스트 예약자/);
+    assert.deepEqual(planCancellation(booked,'slot',changeSettings({},cfg,at+2),['staff']),[]);
 });
