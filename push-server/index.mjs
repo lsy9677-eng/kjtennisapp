@@ -586,7 +586,7 @@ async function enqueueApproval(oldRecord,after,id){
         stageNotice(tx,entry);
     });
 }
-export const enqueueBookingPush=onDocumentWritten({...opt,retry:true,document:'reservations/{id}'},async event=>{
+export const enqueueBookingPush=onDocumentWritten({...opt,document:'reservations/{id}'},async event=>{
     const previous=event.data?.before;
     const before=previous?.data(), after=event.data?.after?.data();
     const slotId=previous?.id||event.data?.after?.id||event.params.id;
