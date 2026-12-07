@@ -239,6 +239,7 @@
 <button class="btn-sm bg-blue" id="btnListAll" onclick="loadAllRes('all')" style="flex:1; min-width:70px;">전체</button>
 <button class="btn-sm bg-gray" id="btnListGen" onclick="loadAllRes('general')" style="flex:1; min-width:70px;">일반</button>
 <button class="btn-sm bg-gray" id="btnListPend" onclick="loadAllRes('pending')" style="flex:1; min-width:70px;">가승인</button>
+<button class="btn-sm bg-gray" type="button" onclick="openBookingPush()">가예약 알림함</button>
 <button class="btn-sm bg-gray" id="expiryAuditOpen" type="button" onclick="openExpiryAudit()" hidden>자동취소 기록</button>
 <button class="btn-sm bg-gray" id="btnListFix" onclick="loadAllRes('recurring')" style="flex:1; min-width:70px;">정기</button>
 </div>
@@ -1297,7 +1298,11 @@ function doAppUpdate(btnElement) {
         navigator.serviceWorker.getRegistrations().then(function(registrations) {
             // 실행 중인 서비스워커 모두 종료
             for(let registration of registrations) {
-                registration.unregister();
+                if(registration.active?.scriptURL === new URL('/sw.js',location.origin).href) {
+                    registration.update().catch(()=>{});
+                } else {
+                    registration.unregister();
+                }
             }
         }).then(() => {
             // 저장된 캐시 파일들 싹 삭제
@@ -3600,6 +3605,7 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261027-design-v1"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
+<script src="./js/booking-push.js?v=20261207-1"></script>
 <script src="./js/member-manager.js?v=20260922-member-manager-v1"></script>
 <script src="./js/my-reservations.js?v=20261110-read-dedupe-v1"></script>
 <script src="./js/board.js?v=20260619-step20"></script>
@@ -3727,11 +3733,38 @@ let scoreChart = null;
 <section class="settings-detail citizen-proof-section"><h3>김해시민 인증 사진 첨부·재신청</h3><p id="citizenProofHelp">김해 주소와 이름을 확인할 수 있는 사진을 첨부해 주세요. 주민등록번호 등 민감정보는 가려 주세요. JPG·PNG 권장, 최대 20MB. 사진 선택 후 아래 저장 버튼을 눌러 주세요.</p><label for="userSettingsProof">인증 사진 선택</label><input id="userSettingsProof" type="file" accept="image/*,.heic,.heif" aria-describedby="citizenProofHelp citizenProofUploadStatus" onchange="showCitizenProofSelection(this)"/><p id="citizenProofUploadStatus" role="status" aria-live="polite"></p></section>
 <button type="button" class="account-primary" id="btnSaveUserSettings" onclick="saveUserSettingsInfo()">변경사항 저장</button></section>
 <section class="settings-section" id="appInstallSettings"><h3>홈 화면에서 이용하기</h3><p class="account-description">홈 화면에 아이콘을 추가해 바로 예약하세요.</p><button type="button" class="account-secondary" onclick="requestAppInstall()">홈 화면에 추가</button></section><section class="settings-section"><h3>앱 사용 환경</h3>
+<div class="settings-preference"><div><strong>가예약 접수 알림</strong><p>이 기기 알림 켜기·끄기 및 알림함 확인</p></div><button type="button" class="account-secondary" onclick="openBookingPush()">알림 설정</button></div>
 <div class="settings-preference"><div><label for="userNotificationToggle">예약 알림</label><p>내일 이용할 예약을 알려드려요.</p></div><label class="toggle-switch"><input id="userNotificationToggle" type="checkbox" onchange="toggleNotification()"/><span class="slider"></span></label></div>
 <div class="settings-preference"><div><label for="userDarkModeToggle">다크 모드</label><p>어두운 화면으로 전환합니다.</p></div><label class="toggle-switch"><input id="userDarkModeToggle" type="checkbox" onchange="toggleDarkMode()"/><span class="slider"></span></label></div>
 </section><button type="button" id="btnUserSettingsLogout" class="account-secondary" onclick="doLogout()">로그아웃</button><button type="button" class="account-secondary" onclick="closeModal('modalUserSettings')">닫기</button>
 </div></div>
 <!-- ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲ -->
+<dialog id="bookingPushDialog" aria-labelledby="bookingPushTitle" style="width:min(480px, calc(100% - 28px));max-height:calc(100dvh - 30px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">
+<div class="modal-win" style="width:100%;max-width:none;max-height:none;box-sizing:border-box;overflow:visible;">
+<h2 class="modal-head" id="bookingPushTitle">가예약 알림</h2>
+<p id="bookingPushStatus" role="status"></p>
+<section class="settings-section" aria-label="이 기기의 알림">
+<strong id="bookingPushDeviceState">이 기기: 꺼짐</strong>
+<button type="button" class="btn-full bg-blue" id="bookingPushEnable" disabled>이 기기 알림 켜기</button>
+<button type="button" class="btn-full bg-gray" id="bookingPushDisable" disabled>이 기기 알림 끄기</button>
+<button type="button" class="btn-full bg-gray" id="bookingPushTest" disabled>이 기기로 테스트</button>
+</section>
+<section class="settings-section" id="bookingPushAdmin" hidden>
+<h3>관리자 설정</h3>
+<label><input type="checkbox" id="bookingPushMember"> 예약자에게 앱 알림</label>
+<div class="inp-row"><label for="bookingPushMemberNote">예약자 안내 문구</label><input id="bookingPushMemberNote" maxlength="60"></div>
+<label><input type="checkbox" id="bookingPushStaff"> 관리자에게 앱 알림</label>
+<div class="inp-row"><label for="bookingPushStaffNote">관리자 안내 문구</label><input id="bookingPushStaffNote" maxlength="60"></div>
+<p>자동 문자는 연결 전이라 꺼져 있어요. 기존 관리자 문자 보내기는 그대로 사용할 수 있습니다.</p>
+<button type="button" class="btn-full bg-blue" id="bookingPushAdminSave">앱 알림 설정 저장</button>
+</section>
+<section aria-label="알림함">
+<h3>최근 가예약 알림</h3>
+<div id="bookingPushInbox"></div>
+<button type="button" class="account-secondary" id="bookingPushReload">알림함 새로고침</button>
+</section>
+<form method="dialog"><button class="btn-full bg-gray">닫기</button></form>
+</div></dialog>
 <div aria-label="주요 메뉴" id="mobileBottomNav">
 <button data-nav="res" onclick="goTab('res')" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 1v4m8-4v4M4 9h16m-11 5h2m3 0h2m-7 4h2"/></svg></span><span>예약</span></button>
 <button data-nav="mylist" id="mobileMyListBtn" onclick="openMyResList(); setMobileNavActive('mylist');" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="2" width="6" height="5" rx="1.5"/><path d="m8 13 2 2 5-5m-7 8h8"/></svg></span><span id="mobileMyListLabel">내예약</span></button>

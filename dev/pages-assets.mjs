@@ -9,7 +9,7 @@ export const publicAssets = [
     'court_map.jpg', 'abc-192.png', 'abc-512.png', '.well-known/assetlinks.json', '_headers',
     ...['app-install','config','environment','firebase-environment','sdk-loader','utils','policy-settings',
         'reservation-data','auth','calendar','reservation-ui','booking-helpers','booking-core',
-        'recovery-center','admin-actions','admin-settings','reservation-expiry-admin','member-manager','my-reservations','board','notice-popup']
+        'recovery-center','admin-actions','admin-settings','reservation-expiry-admin','booking-push','member-manager','my-reservations','board','notice-popup']
         .map(name => 'js/' + name + '.js')
 ];
 export async function copyPublicAssets(destination) {
