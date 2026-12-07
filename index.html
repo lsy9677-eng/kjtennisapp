@@ -16,7 +16,7 @@
 <meta content="yes" name="apple-mobile-web-app-capable"/>
 <meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"/>
 <meta content="#14233d" name="theme-color"/>
-<link href="./css/app.bundle.css?v=20261207-expiry-ui" rel="stylesheet"/>
+<link href="./css/app.bundle.css?v=20261207-nav" rel="stylesheet"/>
 <style>
 #bookingPushDialog .push-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin:0;font-size:.95rem;font-weight:700;color:inherit;cursor:pointer}
 #bookingPushDialog .push-switch-control{display:inline-flex;align-items:center;gap:7px;position:relative;flex:none}
@@ -136,7 +136,7 @@
 </div>
 </header>
 <div class="tabs">
-<div class="tab active" onclick="goTab('res')">예약하기</div>
+<div class="tab active" onclick="goTab('res')">코트현황</div>
 <div class="tab" id="tabList" onclick="goTab('list')" style="display:none;">예약현황</div>
 <div class="tab" onclick="goTab('board')">게시판</div>
 </div>
@@ -202,10 +202,10 @@
 <div class="desktop-quick-title">빠른 이동</div>
 <div class="desktop-quick-sub">내 예약 확인 · 일정 공유</div>
 <div class="desktop-quick-grid">
-<button class="desktop-quick-btn" onclick="goTab('res')">🏠 예약</button>
-<button class="desktop-quick-btn violet" onclick="openMyResList()">📋 내예약</button>
-<button class="desktop-quick-btn sky" onclick="goTab('board')">💬 게시판</button>
-<button class="desktop-quick-btn alt" onclick="openSettings()">⚙️ 설정</button>
+<button class="desktop-quick-btn active" data-nav="res" aria-current="page" onclick="goTab('res')">🏠 코트현황</button>
+<button class="desktop-quick-btn violet" data-nav="mylist" onclick="openMyResList()">📋 내예약</button>
+<button class="desktop-quick-btn sky" data-nav="board" onclick="goTab('board')">💬 게시판</button>
+<button class="desktop-quick-btn alt" data-nav="settings" onclick="openSettings()">⚙️ 설정</button>
 </div>
 </div>
 <!-- 내 예약 빠른 보기 카드 -->
@@ -1684,7 +1684,7 @@ function showNotification(title, body) {
     const notification = new Notification(title, {
         body: body,
         icon: 'abc-192.png',
-        badge: 'abc-192.png',
+        badge: '/notification-badge.png',
         vibrate: [200, 100, 200],
         tag: 'tennis-reminder',
         requireInteraction: false
@@ -3622,7 +3622,7 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261027-design-v1"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
-<script src="./js/booking-push.js?v=20261207-3"></script>
+<script src="./js/booking-push.js?v=20261207-4"></script>
 <script src="./js/member-manager.js?v=20260922-member-manager-v1"></script>
 <script src="./js/my-reservations.js?v=20261207-cancel-notice"></script>
 <script src="./js/board.js?v=20261207-cancel-notice"></script>
@@ -3789,57 +3789,34 @@ let scoreChart = null;
 <form method="dialog"><button type="submit" class="btn-full bg-gray">닫기</button></form>
 </div></dialog>
 <div aria-label="주요 메뉴" id="mobileBottomNav">
-<button data-nav="res" onclick="goTab('res')" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 1v4m8-4v4M4 9h16m-11 5h2m3 0h2m-7 4h2"/></svg></span><span>예약</span></button>
-<button data-nav="mylist" id="mobileMyListBtn" onclick="openMyResList(); setMobileNavActive('mylist');" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="2" width="6" height="5" rx="1.5"/><path d="m8 13 2 2 5-5m-7 8h8"/></svg></span><span id="mobileMyListLabel">내예약</span></button>
+<button class="active" data-nav="res" aria-current="page" onclick="goTab('res')" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 1v4m8-4v4M4 9h16m-11 5h2m3 0h2m-7 4h2"/></svg></span><span>코트현황</span></button>
+<button data-nav="mylist" id="mobileMyListBtn" onclick="openMyResList()" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="2" width="6" height="5" rx="1.5"/><path d="m8 13 2 2 5-5m-7 8h8"/></svg></span><span id="mobileMyListLabel">내예약</span></button>
 <button data-nav="board" onclick="goTab('board')" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 11a8 8 0 0 1-8 8H8l-5 3v-6a8 8 0 0 1-1-4V9a7 7 0 0 1 7-7h5a7 7 0 0 1 7 7Z"/><path d="M7 8h9M7 12h6"/></svg></span><span>게시판</span></button>
-<button id="adminReservationsNav" data-nav="manage" onclick="goTab('list'); setMobileNavActive('manage');" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="2" width="6" height="5" rx="1.5"/><path d="m8 13 2 2 5-5m-7 8h8"/></svg></span><span>예약현황</span></button>
-<button data-nav="settings" onclick="openSettings(); setMobileNavActive('settings');" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--court-panel)"/><circle cx="16" cy="17" r="3" fill="var(--court-panel)"/></svg></span><span>설정</span></button>
+<button id="adminReservationsNav" data-nav="manage" onclick="goTab('list')" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="2" width="6" height="5" rx="1.5"/><path d="m8 13 2 2 5-5m-7 8h8"/></svg></span><span>예약현황</span></button>
+<button data-nav="settings" onclick="openSettings()" type="button"><span class="icon"><svg class="ui-icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--court-panel)"/><circle cx="16" cy="17" r="3" fill="var(--court-panel)"/></svg></span><span>설정</span></button>
 </div>
 <script>
 (function(){
-  window.setMobileNavActive = function(name){
-    document.querySelectorAll('#mobileBottomNav button').forEach(function(btn){
-      btn.classList.toggle('active', btn.getAttribute('data-nav') === name);
+  window.syncMobileNav = function(){
+    const shown=id=>document.getElementById(id)?.style.display==='flex';
+    const page=id=>document.getElementById(id)?.classList.contains('active');
+    const active=shown('modalSet')||shown('modalUserSettings')?'settings':
+      shown('modalMyRes')?'mylist':page('view-board')?'board':page('view-list')?'manage':'res';
+    document.querySelectorAll('#mobileBottomNav button[data-nav],#desktopSideRail button[data-nav]').forEach(btn=>{
+      const selected=btn.dataset.nav===active;
+      btn.classList.toggle('active',selected);
+      if(selected)btn.setAttribute('aria-current',active==='mylist'||active==='settings'?'true':'page');
+      else btn.removeAttribute('aria-current');
     });
   };
-
-  function syncMobileNav(){
-    var resView = document.getElementById('view-res');
-    var listView = document.getElementById('view-list');
-    var boardView = document.getElementById('view-board');
-    var active = 'res';
-    if(boardView && boardView.classList.contains('active')) active = 'board';
-    else if(listView && listView.classList.contains('active')) active = 'manage';
-    else if(resView && resView.classList.contains('active')) active = 'res';
-    setMobileNavActive(active);
-  }
 
   function syncAdminReservationEntry(){
     var label = document.getElementById('mobileMyListLabel');
     if(label) label.textContent = '내예약';
   }
 
-  function bindTopTabs(){
-    document.querySelectorAll('.tab').forEach(function(tab){
-      tab.addEventListener('click', function(){
-        setTimeout(syncMobileNav, 30);
-        setTimeout(syncMobileNav, 180);
-      });
-    });
-  }
-
-  if(document.readyState === 'loading'){
-    document.addEventListener('DOMContentLoaded', function(){
-      bindTopTabs();
-      syncAdminReservationEntry();
-      syncMobileNav();
-    });
-  }else{
-    bindTopTabs();
-    syncAdminReservationEntry();
-    syncMobileNav();
-  }
-
+  syncAdminReservationEntry();
+  window.syncMobileNav();
   window.syncAdminReservationEntry = syncAdminReservationEntry;
 })();
 </script>
@@ -3893,7 +3870,6 @@ let scoreChart = null;
     var active = getActiveView();
     if(active !== 'res'){
       if(typeof goTab === 'function') goTab('res');
-      if(typeof setMobileNavActive === 'function') setMobileNavActive('res');
       return true;
     }
     return false;
@@ -3905,6 +3881,7 @@ let scoreChart = null;
       ensureAppHistory();
       var before = getActiveView();
       originalGoTab(t);
+      window.syncMobileNav();
       currentAppView = getActiveView();
       if(before !== currentAppView) pushAppState('tab:' + currentAppView);
     };
@@ -3915,7 +3892,16 @@ let scoreChart = null;
     window.openModal = function(id){
       ensureAppHistory();
       originalOpenModal(id);
+      window.syncMobileNav();
       pushAppState('modal:' + id);
+    };
+  }
+
+  var originalCloseModal = window.closeModal;
+  if(typeof originalCloseModal === 'function'){
+    window.closeModal = function(id){
+      originalCloseModal(id);
+      window.syncMobileNav();
     };
   }
 

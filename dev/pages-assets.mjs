@@ -6,7 +6,7 @@ import { root } from './tools.mjs';
 export const publicAssets = [
     'index.html', 'css/app.bundle.css', 'manifest.json', 'sw.js', 'reset-cache.html',
     'assets/neungdong-map.svg', 'assets/dongbu-map.svg', 'assets/oldtown-map.svg',
-    'court_map.jpg', 'abc-192.png', 'abc-512.png', '.well-known/assetlinks.json', '_headers',
+    'court_map.jpg', 'abc-192.png', 'abc-512.png', 'notification-badge.png', '.well-known/assetlinks.json', '_headers',
     ...['app-install','config','environment','firebase-environment','sdk-loader','utils','policy-settings',
         'reservation-data','auth','calendar','reservation-ui','booking-helpers','booking-core',
         'recovery-center','admin-actions','admin-settings','reservation-expiry-admin','booking-push','member-manager','my-reservations','board','notice-popup']

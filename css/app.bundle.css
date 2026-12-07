@@ -5423,3 +5423,21 @@ body #modalUserSettings input[type=file]::file-selector-button{padding:10px;marg
 #modalExpiry .expiry-actions{display:grid;grid-template-columns:1fr 1.35fr;gap:8px;}
 #modalExpiry .btn-full{padding:10px 8px;min-height:44px;font-size:14px;margin-top:8px;}
 #modalExpiry .btn-full:disabled{opacity:.55;cursor:default;}
+
+/* Booking navigation: current page and modal entry share the same selection. */
+body #mobileBottomNav button.active {
+  color: #1746a2 !important;
+  background: #e8f0ff !important;
+  font-weight: 850 !important;
+}
+body #mobileBottomNav button.active .icon .ui-icon { stroke-width: 2.35; }
+body #mobileBottomNav button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+body #desktopSideRail .desktop-quick-btn.active {
+  font-weight: 800;
+  color: var(--court-brand) !important;
+  border-color: var(--court-brand) !important;
+}
+body.dark-mode #mobileBottomNav button.active {
+  color: #c0d7ff !important;
+  background: #243759 !important;
+}

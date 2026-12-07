@@ -51,7 +51,7 @@
                 messaging.onMessage(p=>{
                     if(Notification.permission==='granted'&&p.notification?.title&&local()?.uid===auth.currentUser?.uid) {
                         reg.showNotification(p.notification.title,{
-                            body:p.notification.body,icon:'/abc-192.png',tag:p.messageId ? 'booking-fg-'+p.messageId : undefined,
+                            body:p.notification.body,icon:'/abc-192.png',badge:'/notification-badge.png',tag:p.messageId ? 'booking-fg-'+p.messageId : undefined,
                             data:{bookingForeground:true,noticeId:noticeIdOk(p.data?.bookingNoticeId)?p.data.bookingNoticeId:null},
                         }).catch(()=>{});
                     }
