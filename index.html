@@ -1026,7 +1026,7 @@
 <script src="./js/calendar.js?v=20261110-read-dedupe-v1"></script>
 <script src="./js/reservation-ui.js?expiry-guard=1&v=20261027-design-v1"></script>
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
-<script src="./js/booking-core.js?v=20261207-expiry-v2"></script>
+<script src="./js/booking-core.js?v=20261207-expiry-v3"></script>
 <script src="./js/recovery-center.js?v=20260813-recovery-v1"></script>
 <script src="./js/admin-actions.js?expiry-guard=1&v=20260813-recovery-v1"></script>
 
@@ -1718,7 +1718,7 @@ window.addEventListener('load', () => {
 });
 
 /* ========== 축하 애니메이션 ========== */
-function showSuccessAnimation() {
+function showSuccessAnimation(expiryMinutes = null) {
     document.getElementById('bookingResultDialog')?.remove();
     const pending = !isAdmin;
     const transfer = currentPayMethod === 'TRANSFER';
@@ -1739,6 +1739,17 @@ function showSuccessAnimation() {
     const amount = document.createElement('div');amount.className = 'booking-result-amount';
     amount.textContent = '이용 금액 ' + document.getElementById('txtPrice').innerText + '원';
     panel.append(badge,title,description,summary,amount);
+    if (pending && transfer && Number.isInteger(expiryMinutes)) {
+        const deadline = document.createElement('p');
+        deadline.className = 'booking-result-bank';
+        deadline.dataset.bookingExpiryDeadline = '';
+        deadline.style.whiteSpace = 'pre-line';
+        const [label, warning] = formatTransferExpiryNotice(expiryMinutes).trim().split('\n');
+        const heading = document.createElement('strong');
+        heading.textContent = label;
+        deadline.append(heading, document.createTextNode('\n' + warning));
+        panel.append(deadline);
+    }
     if (pending && transfer) {
         const bank = document.createElement('p');bank.className = 'booking-result-bank';
         bank.textContent = '입금 계좌 · ' + document.getElementById('dispBank').textContent + ' ' + document.getElementById('dispAcc').textContent;

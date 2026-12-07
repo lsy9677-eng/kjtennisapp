@@ -528,11 +528,8 @@ function formatTransferExpiryNotice(minutes) {
     return `\n\n⏳ 승인 기한: 가예약 접수 후 ${duration}\n입금했더라도 기한 내 관리자 승인이 없으면 자동취소될 수 있습니다.`;
 }
 
-function formatBookingCompletion({ isAdmin, uid, center, date, courtSummary, amount, expiryTerms }) {
-    if (isAdmin) return '예약이 완료되었습니다.';
-    const message = '가예약 신청되었습니다. 입금 확인 후 최종 승인됩니다.';
-    if (uid !== 'TRANSFER' || center !== '국제' || !expiryTerms) return message;
-    return `${message}\n\n📅 ${date}\n${courtSummary}\n💰 ${amount}원${formatTransferExpiryNotice(expiryTerms.minutes)}`;
+function bookingResultExpiryMinutes({ isAdmin, uid, center, expiryTerms }) {
+    return !isAdmin && uid === 'TRANSFER' && center === '국제' ? expiryTerms?.minutes ?? null : null;
 }
 
 async function saveBook(uid, expiryTerms = null) {
@@ -719,11 +716,13 @@ async function performBookingSave(uid, expiryTerms) {
             catch (monitorError) { console.warn('예약 저장 후 모니터링 처리 실패:', monitorError); }
         }
         if (document.getElementById('macroMonitorBox') && document.getElementById('macroMonitorBox').style.display !== 'none') loadMacroMonitor();
-        showSuccessAnimation();
-        const completionMessage = formatBookingCompletion({
-            isAdmin, uid, center: bookingCenter, date, courtSummary: courtTimeStr, amount: amt, expiryTerms
-        });
-        setTimeout(() => alert(completionMessage), 800);
+        const expiryMinutes = bookingResultExpiryMinutes({isAdmin, uid, center:bookingCenter, expiryTerms});
+        showSuccessAnimation(expiryMinutes);
+        if (expiryMinutes === null) {
+            setTimeout(() => {
+                alert(isAdmin ? '예약이 완료되었습니다.' : '가예약 신청되었습니다. 입금 확인 후 최종 승인됩니다.');
+            }, 800);
+        }
 
         closeModal('modalBook');
         _invalidateReservationsCache(bookingCenter, date); // 예약 완료 → 캐시 무효화
