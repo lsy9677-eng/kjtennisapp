@@ -31,3 +31,12 @@
 
 /js/deposit-notice.js
   Cache-Control: no-cache, no-store, must-revalidate
+
+/js/calendar.js
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/js/reservation-ui.js
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/js/reservation-data.js
+  Cache-Control: no-cache, no-store, must-revalidate

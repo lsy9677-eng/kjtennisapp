@@ -13,6 +13,7 @@ function changeCenter() {
     selected = [];
     document.getElementById('selCnt').innerText = '0';
     document.getElementById('btnMainBook').disabled = true;
+    updateSelectionSummary();
     updateBookingContext();
     loadWeeklyWeather();
 
@@ -650,6 +651,8 @@ function onCellClick(e) {
     validateSelection();
 }
 
+let bookingSelectionDate = '';
+
 function addSelect(c, t) {
     if (selected.some(s => s.c === c && s.t === t)) return; // 중복 방지
     const el = document.getElementById(`c-${c}-${t}`);
@@ -657,6 +660,7 @@ function addSelect(c, t) {
         // 지난 시간은 자동 선택에도 포함되면 안 됨
         if (el.classList.contains('past')) return;
         el.innerHTML = `<div class="orb select-orb">V</div>`;
+        if (!selected.length) bookingSelectionDate = document.getElementById('hiddenDate')?.value || '';
         selected.push({c: c, t: t});
     }
 }
@@ -841,6 +845,13 @@ function showMap(courtNum) {
     openModal('modalMap');
 }
 
+function formatBookingSelectionDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+    const date = new Date(value+'T00:00:00Z');
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0,10) !== value) return '';
+    return date.getUTCFullYear()+'년 '+(date.getUTCMonth()+1)+'월 '+date.getUTCDate()+'일 ('+'일월화수목금토'[date.getUTCDay()]+')';
+}
+
 // Presentation only: the existing slot validation remains authoritative.
 function updateSelectionSummary(needsContinuousTime = false) {
     const label = document.getElementById('selectionSummary');
@@ -848,7 +859,7 @@ function updateSelectionSummary(needsContinuousTime = false) {
     if (!label || !clear) return;
     clear.hidden = selected.length === 0;
     label.dataset.warning = String(needsContinuousTime);
-    if (!selected.length) { label.textContent = '원하는 시간대를 선택하세요'; return; }
+    if (!selected.length) { bookingSelectionDate = ''; label.textContent = '원하는 시간대를 선택하세요'; return; }
     const courts = new Map();
     selected.forEach(({c,t}) => { if (!courts.has(c)) courts.set(c,[]); courts.get(c).push(t); });
     const parts = [...courts].sort((a,b)=>a[0]-b[0]).map(([court,times]) => {
@@ -862,7 +873,8 @@ function updateSelectionSummary(needsContinuousTime = false) {
         ranges.push(String(start).padStart(2,'0')+':00–'+String(end+1).padStart(2,'0')+':00');
         return court+'코트 '+ranges.join(', ');
     });
-    label.textContent = parts.join(' · ')+' · 총 '+selected.length+'시간'+(needsContinuousTime ? ' — 연속 2시간 이상 선택해 주세요' : '');
+    const date = formatBookingSelectionDate(bookingSelectionDate);
+    label.textContent = [date, ...parts, '총 '+selected.length+'시간'].filter(Boolean).join(' · ')+(needsContinuousTime ? ' — 연속 2시간 이상 선택해 주세요' : '');
 }
 function clearBookingSelection() {
     [...selected].forEach(({c,t}) => removeSelect(c,t));
