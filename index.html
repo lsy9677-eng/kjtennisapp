@@ -154,6 +154,11 @@
 #modalCancel .admin-approval-checklist p{margin:6px 0}
 #modalCancel .admin-approval-checklist button{width:100%;min-height:44px}
 </style>
+<style>
+#modalCancel .admin-confirmed-reservation-row{cursor:default}
+#modalCancel .admin-confirmed-reservation-row>span:first-child{width:18px}
+#modalCancel .admin-approval-checklist button[hidden]{display:none!important}
+</style>
 </head>
 <body>
 <aside id="appInstallBanner" aria-label="홈 화면에 추가 안내" hidden>
@@ -638,6 +643,7 @@
 <span class="modal-close" onclick="closeModal('modalCancel')">×</span>
 <div class="modal-head"><span class="cancel-admin-heading">예약 정보 관리</span><span class="cancel-member-heading">내 예약</span></div>
 <p id="memberCancelSummary" class="cancel-member-summary"></p>
+<div id="adminApproveBtns" style="display:none; margin-bottom:10px;"></div>
 <div class="inp-row cancel-admin-field">
 <label>예약자 이름 (관리자 수정가능)</label>
 <input id="dtInfo" readonly="" style="background:#f1f5f9;" type="text"/>
@@ -664,7 +670,6 @@
 </div>
 </div>
 <button class="btn-full bg-blue" id="btnEditBook" onclick="doEdit()" style="display:none; margin-bottom:10px;">수정 저장</button>
-<div id="adminApproveBtns" style="display:none; margin-bottom:10px;"></div>
 <div id="cancelBtnGroup" style="display:flex; gap:10px; margin-top:10px;">
 <button class="btn-full" id="btnCancelOne" onclick="handleCancelClick('ONE')" style="background:#f87171; margin-top:0; flex:1; border:none; color:white; font-weight:bold; border-radius:12px;">
                 이 시간만 취소
@@ -1099,7 +1104,7 @@
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
 <script src="./js/booking-core.js?v=20261207-expiry-v3"></script>
 <script src="./js/recovery-center.js?v=20260813-recovery-v1"></script>
-<script src="./js/admin-actions.js?expiry-guard=1&v=20261207-cancel-popup-list"></script>
+<script src="./js/admin-actions.js?expiry-guard=1&v=20261207-admin-all-reservations"></script>
 
 <script>
 /* step20-release-candidate: admin settings, my reservations, booking core separated; release candidate generated. */
