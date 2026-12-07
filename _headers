@@ -40,3 +40,9 @@
 
 /js/reservation-data.js
   Cache-Control: no-cache, no-store, must-revalidate
+
+/js/my-reservations.js
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/js/admin-actions.js
+  Cache-Control: no-cache, no-store, must-revalidate

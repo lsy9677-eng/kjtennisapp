@@ -1918,3 +1918,131 @@ function deleteFromStats(id) {
 
     document.addEventListener('DOMContentLoaded', () => { ensureAdditionalButton(); });
 })();
+
+/* 관리자 예약현황: 알림 보관과 별개인 입금 확인 요청 목록 (읽기 전용). */
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+    const $=id=>document.getElementById(id);
+    const listView=$('view-list'),pendingButton=$('btnListPend');
+    if(!listView||!pendingButton||typeof auth==='undefined')return;
+    const dlg=document.createElement('dialog');
+    if(typeof dlg.showModal!=='function')return;
+    const action=document.createElement('button');
+    action.id='adminDepositReviewOpen';
+    action.type='button';
+    action.className='btn-sm bg-blue';
+    action.textContent='입금 확인 요청';
+    action.hidden=true;
+    pendingButton.after(action);
+    dlg.id='adminDepositReviewDialog';
+    dlg.setAttribute('aria-labelledby','adminDepositReviewTitle');
+    dlg.style.cssText='width:min(560px,calc(100% - 28px));max-height:84dvh;padding:16px;border:1px solid var(--court-line,#d7e1f0);border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);overflow:auto;box-sizing:border-box';
+    const title=document.createElement('h2');
+    title.id='adminDepositReviewTitle';
+    title.textContent='국제테니스장 입금 확인 요청';
+    title.style.cssText='margin:0 0 7px;font-size:18px';
+    const intro=document.createElement('p');
+    intro.textContent='회원이 입금 완료를 알린 가예약이에요. 실제 계좌 내역을 확인한 뒤 승인하세요.';
+    intro.style.cssText='margin:0 0 12px;font-size:13px;line-height:1.5';
+    const status=document.createElement('p');
+    status.setAttribute('role','status');
+    status.style.cssText='margin:8px 0;font-size:13px;line-height:1.5';
+    const list=document.createElement('div');
+    const refresh=document.createElement('button');
+    refresh.type='button';refresh.className='btn-sm bg-blue';refresh.textContent='목록 새로고침';
+    const close=document.createElement('button');
+    close.type='button';close.className='btn-sm bg-gray';close.textContent='닫기';
+    const controls=document.createElement('div');
+    controls.style.cssText='display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap';
+    controls.append(refresh,close);
+    dlg.append(title,intro,controls,status,list);
+    document.body.append(dlg);
+    close.onclick=()=>dlg.close();
+    const when=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'});
+    const {origin}=window.location;
+    const allowed=()=>APP_ENV.mode==='production'&&origin==='https://tenniskj-app.pages.dev'&&isAdmin===true&&
+        !!auth.currentUser?.uid&&currentUser?.uid===auth.currentUser.uid&&listView.classList.contains('active');
+    let sequence=0;
+    function sync(){
+        action.hidden=!allowed();
+        if(!allowed()&&dlg.open)dlg.close();
+    }
+    async function request(name,data={}){
+        const user=auth.currentUser;
+        if(!allowed())throw Error('관리자 계정에서만 이용할 수 있어요.');
+        const token=await user.getIdToken();
+        if(!allowed()||auth.currentUser?.uid!==user.uid)throw Error('로그인 상태가 바뀌었어요.');
+        const controller=typeof AbortController==='function'?new AbortController():null;
+        const timer=controller?setTimeout(()=>controller.abort(),12000):null;
+        try{
+            const response=await fetch('https://asia-northeast3-tenniskj.cloudfunctions.net/bookingPushSettings',{
+                method:'POST',cache:'no-store',...(controller?{signal:controller.signal}:{}),
+                headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+                body:JSON.stringify({data:{action:name,...data}})
+            });
+            const body=await response.json();
+            if(!response.ok||body.error)throw Error(body.error?.message||'입금 확인 목록을 불러오지 못했어요.');
+            return body.result;
+        }finally{if(timer!==null)clearTimeout(timer);}
+    }
+    const errorMessage=e=>e?.name==='AbortError'?'응답이 늦어졌어요. 목록 새로고침으로 다시 시도해 주세요.':
+        '입금 확인 목록을 불러오지 못했어요. 목록 새로고침으로 다시 시도해 주세요.';
+    async function load(message=''){
+        const uid=auth.currentUser?.uid, id=++sequence;
+        const current=()=>id===sequence&&uid===auth.currentUser?.uid&&allowed()&&dlg.open;
+        if(!current())return;
+        list.replaceChildren();
+        status.textContent='입금 확인 요청을 불러오는 중…';
+        refresh.disabled=true;
+        try{
+            const result=await request('depositReviewQueue');
+            if(!current())return;
+            const entries=Array.isArray(result?.entries)?result.entries:[];
+            status.textContent=[message,entries.length?'승인 기한이 가까운 순 · '+entries.length+'건':'현재 확인할 입금 요청이 없어요.',
+                result?.truncated?'한 번에 확인할 수 있는 범위를 넘었어요. 처리한 뒤 목록을 새로고침해 주세요.':''].filter(Boolean).join(' ');
+            for(const item of entries){
+                const card=document.createElement('article');
+                card.style.cssText='padding:11px;margin:0 0 8px;border:1px solid var(--court-line,#d7e1f0);border-radius:10px;overflow-wrap:anywhere';
+                const name=document.createElement('strong');
+                name.textContent=(item.name||'예약자')+' · '+item.date;
+                const slots=document.createElement('p');
+                slots.style.cssText='margin:5px 0;font-size:13px;line-height:1.45';
+                slots.textContent=formatCourtTimeSummary(item.slots)||'예약 시간은 승인 화면에서 확인하세요.';
+                const deadline=document.createElement('p');
+                deadline.style.cssText='margin:5px 0 9px;font-size:13px;font-weight:700';
+                const timing=item.deadline<=Date.now()?' · 기한 지남':'까지';
+                deadline.textContent=Number.isFinite(item.deadline)?'승인 기한: '+when.format(item.deadline)+timing:'자동취소 기한 표시 없음';
+                const reported=document.createElement('p');
+                reported.style.cssText='margin:5px 0 9px;font-size:12px';
+                reported.textContent=Number.isFinite(item.reportedAt)?'회원이 알린 시각: '+when.format(item.reportedAt):'';
+                const open=document.createElement('button');
+                open.type='button';open.className='btn-sm bg-blue';open.textContent='예약 확인 · 승인';
+                open.onclick=async()=>{
+                    if(!current()||open.disabled)return;
+                    open.disabled=true;status.textContent='가예약의 현재 상태를 확인하는 중…';
+                    try{
+                        const {anchor,requestId,seconds,nanos}=item;
+                        const result=await request('depositReviewApproval',{anchor,requestId,seconds,nanos});
+                        if(!current())return;
+                        if(!result?.approval){void load('이미 처리되었거나 예약 상태가 바뀌었어요.');return;}
+                        dlg.close();
+                        openGroupApprove(encodeURIComponent(JSON.stringify(result.approval)));
+                        const hint=$('depositApproverHint');if(hint)hint.hidden=false;
+                    }catch(e){if(current())status.textContent=errorMessage(e);}
+                    finally{open.disabled=false;}
+                };
+                card.append(name,slots,deadline,reported,open);
+                list.append(card);
+            }
+        }catch(e){if(current())status.textContent=errorMessage(e);}
+        finally{if(current())refresh.disabled=false;}
+    }
+    action.onclick=()=>{
+        if(!allowed())return;
+        dlg.showModal();void load();
+    };
+    refresh.onclick=()=>void load();
+    dlg.addEventListener('close',()=>{if(!dlg.open){sequence++;list.replaceChildren();}});
+    auth.onAuthStateChanged(()=>{if(dlg.open)dlg.close();sync();});
+    new MutationObserver(sync).observe(listView,{attributes:true,attributeFilter:['class']});
+    sync();
+});

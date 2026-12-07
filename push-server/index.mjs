@@ -6,7 +6,7 @@ import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,depositReportKey,depositReportGroup,planDepositNotices,depositReportApproval,activeDepositReports,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
+import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,depositReportKey,depositReportGroup,planDepositNotices,depositReportApproval,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval,activeDepositReports,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -373,6 +373,51 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             tx.set(receipt,{recent:[...recent,{key,at:now,until:group.until}]});
             return {received:true,duplicate:false,key,push};
         });
+    }
+    case 'depositReviewQueue': {
+        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+        const now=Date.now(), limit=400;
+        const today=new Date(now+9*3600000).toISOString().slice(0,10);
+        // Reuse the deployed admin pending reservations index. Do not scan member receipts.
+        const [snap,policy]=await Promise.all([
+            db.collection('reservations').where('center','==','국제').where('status','==','PENDING')
+                .where('date','>=',today).orderBy('date','asc').limit(limit+1).get(),
+            db.doc('_reservationExpiryControl/policy').get(),
+        ]);
+        const groups=depositReviewCandidates(snap.docs.slice(0,limit).map(d=>({id:d.id,d:d.data()})),now);
+        const owners=[...new Set(groups.map(g=>g.first.d.uid))];
+        const receipts=new Map();
+        for(let i=0;i<owners.length;i+=80){
+            const ids=owners.slice(i,i+80);
+            const docs=await db.getAll(...ids.map(owner=>depositReports.doc(idHash(owner))));
+            docs.forEach((doc,j)=>receipts.set(ids[j],doc.data()));
+        }
+        const reportedGroups=groups.filter(g=>activeDepositReports(receipts.get(g.first.d.uid),now).some(r=>r.key===g.key));
+        const policyData=policy.data();
+        const dueSlots=reportedGroups.filter(g=>depositReviewDeadline(g,policyData)!==null)
+            .flatMap(g=>g.rows.map(r=>r.id));
+        const locked=new Set();
+        for(let i=0;i<dueSlots.length;i+=80){
+            const docs=await db.getAll(...dueSlots.slice(i,i+80).map(id=>db.collection('slot_locks').doc(id)));
+            for(const doc of docs)if(doc.exists)locked.add(doc.id);
+        }
+        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+        const sorted=depositReviewRows(reportedGroups,receipts,policyData,locked,now);
+        return {entries:sorted.slice(0,80),truncated:snap.size>limit||sorted.length>80};
+    }
+    case 'depositReviewApproval': {
+        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+        const key=depositReportKey(data.requestId,data.seconds,data.nanos);
+        if(!key||typeof data.anchor!=='string'||!/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(data.anchor))
+            throw new HttpsError('invalid-argument','가예약을 다시 선택해 주세요.');
+        const now=Date.now();
+        const snap=await db.collection('reservations').where('requestId','==',data.requestId).limit(25).get();
+        const rows=snap.docs.map(doc=>({id:doc.id,d:doc.data()}));
+        const hit=depositReviewCandidates(rows,now).find(g=>g.key===key&&g.rows.some(r=>r.id===data.anchor));
+        if(!hit||snap.size>24)return {approval:null};
+        const receipt=(await depositReports.doc(idHash(hit.first.d.uid)).get()).data();
+        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+        return {approval:depositReviewApproval(rows,data.anchor,key,receipt,Date.now())};
     }
     case 'confirmCancellation': {
         if(!ready()||!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 처리할 수 있습니다.');
