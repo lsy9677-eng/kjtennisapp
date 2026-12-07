@@ -49,6 +49,23 @@
         try {const saved=JSON.parse(localStorage.getItem(key));return saved?.uid&&saved?.token?saved:null;}catch(_){return null;}
     };
     const status=text=>{$('bookingPushStatus').textContent=text;};
+    let saveToastTimer;
+    function clearSaveToast(){
+        if(saveToastTimer)clearTimeout(saveToastTimer);
+        saveToastTimer=null;
+        const toast=$('bookingPushSaveToast');
+        if(toast){toast.hidden=true;toast.textContent='';}
+    }
+    function showSaveToast(state,text){
+        clearSaveToast();
+        const toast=$('bookingPushSaveToast');
+        if(!toast||!$('bookingPushDialog')?.open)return;
+        toast.dataset.state=state;
+        toast.hidden=false;
+        toast.textContent=text;
+        if(state==='saved')saveToastTimer=setTimeout(clearSaveToast,5000);
+    }
+    const saveError=e=>e?.code?e.message:'저장 여부를 확인하지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요.';
     const message={
         queued:'발송 대기',accepted:'푸시 서버 수락',partial:'일부 기기 발송 실패',
         failed:'푸시 발송 실패',unknown:'전송 여부 확인 필요',inbox_only:'알림함에만 저장',quiet_hours:'방해 금지 시간 · 알림함에 저장',
@@ -363,6 +380,7 @@
         const uid=auth.currentUser.uid;
         const dlg=$('bookingPushDialog');
         if(!dlg.open)dlg.showModal();
+        clearSaveToast();
         view=null; inboxPage=1;
         $('bookingInboxRetention').open=false;
         $('bookingPushAdmin').hidden=true;
@@ -500,6 +518,7 @@
     window.addEventListener('DOMContentLoaded',()=>{
         const dialog=$('bookingPushDialog'); if(!dialog||!production())return;
         const welcome=$('bookingPushWelcome');
+        dialog.addEventListener?.('close',clearSaveToast);
         $('bookingPushWelcomeOpen').onclick=async()=>{
             const uid=auth.currentUser?.uid;
             if(!uid||busy)return;
@@ -555,20 +574,28 @@
             const start=$('bookingPushQuietStart').value,end=$('bookingPushQuietEnd').value;
             const enabled=$('bookingPushQuietEnabled').checked;
             const feedback=$('bookingPushQuietStatus');
-            if(!start||!end||start===end){feedback.textContent='시작과 종료 시간을 서로 다르게 입력해 주세요.';return;}
+            if(!start||!end||start===end){
+                feedback.textContent='시작과 종료 시간을 서로 다르게 입력해 주세요.';
+                showSaveToast('error',feedback.textContent);return;
+            }
             feedback.textContent='저장 중…';
-            busy=true;setButtons();
+            busy=true;setButtons();showSaveToast('saving','방해 금지 시간을 저장하는 중…');
             try{
                 const result=await call('saveAdminQuietHours',{enabled,start,end});
                 if(auth.currentUser?.uid!==uid||!view?.admin)return;
-                const quiet=result.adminQuietHours;
+                const quiet=result?.adminQuietHours;
+                if(quiet?.enabled!==enabled||quiet.start!==start||quiet.end!==end)throw Error('Save not confirmed');
                 view={...view,adminQuietHours:quiet};
                 $('bookingPushQuietEnabled').checked=quiet.enabled;
                 $('bookingPushQuietStart').value=quiet.start;
                 $('bookingPushQuietEnd').value=quiet.end;
                 feedback.textContent=quiet.enabled?'방해 금지 시간 '+quiet.start+'~'+quiet.end+' (한국 시간)을 저장했어요.':'방해 금지 시간을 껐어요.';
-            }catch(e){if(auth.currentUser?.uid===uid&&view?.admin)feedback.textContent=e.message;}
-            finally{busy=false;setButtons();}
+                showSaveToast('saved','방해 금지 시간 저장 완료');
+            }catch(e){
+                if(auth.currentUser?.uid===uid&&view?.admin){
+                    feedback.textContent=saveError(e);showSaveToast('error',feedback.textContent);
+                }
+            }finally{busy=false;setButtons();}
         };
         $('bookingPushReload').onclick=()=>loadInbox();
         $('bookingInboxPrevious').onclick=()=>loadInbox(inboxPage-1);
@@ -582,33 +609,45 @@
             catch(e){status(e.message);$('bookingInboxDelete').disabled=false;}
         };
         $('bookingInboxSave').onclick=async()=>{
+            const save=$('bookingInboxSave'),uid=auth.currentUser?.uid;
+            if(!uid||busy||save.disabled)return;
             const days=Number($('bookingInboxDays').value),count=Number($('bookingInboxCount').value);
             if(!confirm('이 계정의 알림을 최대 '+count+'개'+(days?', '+days+'일':'')+'까지만 보관할까요? 기준을 넘은 알림은 복구할 수 없어요.'))return;
-            $('bookingInboxSave').disabled=true;
+            save.disabled=true;
+            busy=true;setButtons();showSaveToast('saving','알림 보관 설정을 저장하는 중…');
             try{
-                await call('saveInboxPolicy',{days,count});
+                const result=await call('saveInboxPolicy',{days,count});
+                if(auth.currentUser?.uid!==uid)return;
+                if(result?.policy?.days!==days||result?.policy?.count!==count)throw Error('Save not confirmed');
                 $('bookingInboxRetention').open=false;
-                await loadInbox(1);
                 status('보관 설정을 저장했어요. 기준을 넘은 알림은 자동으로 정리돼요.');
-            }catch(e){status(e.message);}
-            finally{$('bookingInboxSave').disabled=false;}
+                showSaveToast('saved','알림 보관 설정 저장 완료');
+                await loadInbox(1);
+            }catch(e){
+                if(auth.currentUser?.uid===uid){status(saveError(e));showSaveToast('error',saveError(e));}
+            }finally{save.disabled=false;busy=false;setButtons();}
         };
         $('bookingPushAdminSave').onclick=async()=>{
             if(busy||!view?.admin)return;
             const uid=auth.currentUser?.uid,feedback=$('bookingPushAdminSaveStatus');
+            const requested={
+                member:$('bookingPushMember').checked,admin:$('bookingPushStaff').checked,
+                memberNote:displayNote($('bookingPushMemberNote').value,'member'),
+                adminNote:displayNote($('bookingPushStaffNote').value,'admin'),
+            };
             feedback.textContent='공통 설정을 저장하는 중…';
-            busy=true;setButtons();
+            busy=true;setButtons();showSaveToast('saving','관리자 공통 설정을 저장하는 중…');
             try{
-                const settings=await call('config',{
-                    member:$('bookingPushMember').checked,admin:$('bookingPushStaff').checked,
-                    memberNote:displayNote($('bookingPushMemberNote').value,'member'),
-                    adminNote:displayNote($('bookingPushStaffNote').value,'admin'),
-                });
+                const settings=await call('config',requested);
                 if(auth.currentUser?.uid!==uid||!view?.admin)return;
+                if(settings?.member!==requested.member||settings?.admin!==requested.admin)throw Error('Save not confirmed');
                 renderView({...view,settings});
                 feedback.textContent='관리자 공통 설정을 저장했어요. 이 휴대폰의 수신 상태는 위의 ‘이 기기 알림’에서 확인해 주세요.';
+                showSaveToast('saved','관리자 공통 설정 저장 완료');
             }catch(e){
-                if(auth.currentUser?.uid===uid)feedback.textContent='공통 설정을 저장하지 못했어요. '+e.message;
+                if(auth.currentUser?.uid===uid){
+                    feedback.textContent=saveError(e);showSaveToast('error',feedback.textContent);
+                }
             }finally{busy=false;setButtons();}
         };
         let pendingRefund=null;
@@ -725,6 +764,7 @@
                 if(hint){hint.textContent='';hint.hidden=true;}
                 welcome.close();
                 dialog.close();
+                clearSaveToast();
                 $('bookingNoticeDetail').close();
                 clearPrivateRefundOnAccountChange();
                 if($('modalGroupDetail')?.style.display==='flex')closeModal('modalGroupDetail');
