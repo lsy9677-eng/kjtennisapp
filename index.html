@@ -171,6 +171,26 @@
 #modalCancel.admin-checklist-active:not(.admin-checklist-editing) .cancel-admin-field,
 #modalCancel.admin-checklist-active:not(.admin-checklist-editing) #btnEditBook{display:none!important}
 </style>
+<style>
+#modalCancel .member-cancel-court-group{display:grid;gap:5px;margin-bottom:8px}
+#modalCancel .member-cancel-court-group>strong{font-size:.88rem;padding:2px 0}
+#modalCancel .recurring-admin-heading,#modalCancel .recurring-admin-summary{display:none}
+#modalCancel.recurring-admin-compact .cancel-admin-heading{display:none}
+#modalCancel.recurring-admin-compact .recurring-admin-heading{display:inline}
+#modalCancel.recurring-admin-compact .recurring-admin-summary{display:grid;gap:4px;padding:12px;border:1px solid #64748b;border-radius:10px;margin:0 0 12px}
+#modalCancel.recurring-admin-compact:not(.recurring-admin-editing) .cancel-admin-field,
+#modalCancel.recurring-admin-compact:not(.recurring-admin-editing) #btnEditBook,
+#modalCancel.recurring-admin-compact #editRecurArea,
+#modalCancel.recurring-admin-compact #btnAdminAdditionalBooking{display:none!important}
+#modalCancel.recurring-admin-compact #cancelBtnGroup{gap:8px}
+#modalCancel .recurring-action-button{width:100%;min-height:44px;padding:9px 12px;line-height:1.4;word-break:keep-all}
+#modalCancel .recurring-secondary-options{border:1px solid #64748b;border-radius:10px;padding:0 10px}
+#modalCancel .recurring-secondary-options>summary{cursor:pointer;padding:10px 2px;font-weight:650}
+#modalCancel .recurring-secondary-content{display:grid;gap:8px;padding:0 0 10px}
+#modalCancel .recurring-secondary-content small{line-height:1.4}
+#modalCancel .recurring-delete-button{border-color:#ef4444;color:#b91c1c}
+@media(prefers-color-scheme:dark){#modalCancel .recurring-delete-button{color:#f87171}}
+</style>
 </head>
 <body>
 <aside id="appInstallBanner" aria-label="홈 화면에 추가 안내" hidden>
@@ -653,8 +673,9 @@
 <div class="modal-mask" id="modalCancel">
 <div class="modal-win">
 <span class="modal-close" onclick="closeModal('modalCancel')">×</span>
-<div class="modal-head"><span class="cancel-admin-heading">예약 정보 관리</span><span class="cancel-member-heading">내 예약</span></div>
+<div class="modal-head"><span class="cancel-admin-heading">예약 정보 관리</span><span class="recurring-admin-heading">정기 대관</span><span class="cancel-member-heading">내 예약</span></div>
 <p id="memberCancelSummary" class="cancel-member-summary"></p>
+<div id="recurringAdminSummary" class="recurring-admin-summary"><strong id="recurringAdminWhen"></strong><span id="recurringAdminBooker"></span></div>
 <div id="adminApproveBtns" style="display:none; margin-bottom:10px;"></div>
 <div class="inp-row cancel-admin-field">
 <label>예약자 이름 (관리자 수정가능)</label>
@@ -1112,11 +1133,11 @@
 <script src="./js/reservation-data.js?v=20261207-member-cancel"></script>
 <script src="./js/auth.js?v=20261120-citizen-proof-v1"></script>
 <script src="./js/calendar.js?v=20261207-member-cancel"></script>
-<script src="./js/reservation-ui.js?expiry-guard=1&v=20261207-cancel-popup-list"></script>
+<script src="./js/reservation-ui.js?expiry-guard=1&v=20261207-member-court-groups"></script>
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
 <script src="./js/booking-core.js?v=20261207-expiry-v3"></script>
 <script src="./js/recovery-center.js?v=20260813-recovery-v1"></script>
-<script src="./js/admin-actions.js?expiry-guard=1&v=20261207-admin-checklist-actions"></script>
+<script src="./js/admin-actions.js?expiry-guard=1&v=20261207-recurring-compact"></script>
 
 <script>
 /* step20-release-candidate: admin settings, my reservations, booking core separated; release candidate generated. */
@@ -3272,7 +3293,8 @@ async function cancelFromList(id, coll) {
         if(id==='modalCancel'){
             const modal=document.getElementById(id);
             modal.classList.toggle('admin-checklist-active',Boolean(isAdmin&&window.cancelTarget?.checklistActive));
-            modal.classList.remove('admin-checklist-editing');
+            modal.classList.remove('admin-checklist-editing','recurring-admin-editing');
+            modal.classList.toggle('recurring-admin-compact',Boolean(isAdmin&&window.cancelTarget?.recurringCompact));
         }
         if(id==='modalRefund')document.getElementById('refundAccountForm')?.reset();
     document.getElementById(id).style.display = 'flex';

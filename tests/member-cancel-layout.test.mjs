@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const js=read('js/admin-actions.js');
 const html=read('index.html');
-function view(admin,selectable){
+function view(admin,selectable,coll='reservations'){
     const storage=new Map();
     const document={getElementById(id){
         if(!storage.has(id))storage.set(id,{value:id==='hiddenDate'?'2099-01-02':'',dataset:{},style:{},
@@ -15,7 +15,7 @@ function view(admin,selectable){
     const c={document,window:{},isAdmin:admin,memberCancelableCell:()=>selectable,_reservationUiCellIsMine:()=>true,openModal(){},loadMemberCancelPopup(){},loadAdminApprovalPopup(){storage.get('adminApproveBtns').loaded=true;}};
     const start=js.indexOf('function openCancel(el)');
     vm.createContext(c);vm.runInContext(js.slice(start,js.indexOf('let adminApprovalPopupSequence',start)),c);
-    c.openCancel({dataset:{id:'mock',coll:'reservations',status:'BOOKED',t:'17',c:'3',info:'가상회원'}});
+    c.openCancel({dataset:{id:'mock',coll,status:coll==='recurring'?'FIXED':'BOOKED',t:'17',c:'3',info:'가상회원'}});
     return storage;
 }
 test('member mobile cancellation shows booking summary and separate actions in priority order',()=>{
@@ -36,4 +36,19 @@ test('admin cancellation retains its edit and existing cancellation controls',()
     assert.equal(v.get('adminApproveBtns').style.display,'block');
     assert.equal(v.get('adminApproveBtns').loaded,true);
     assert.match(v.get('cancelBtnGroup').innerHTML,/이 예약 1건만 취소/);
+});
+
+test('admin recurring opens a compact summary and puts broad actions under additional options',()=>{
+    const v=view(true,false,'recurring');
+    assert.equal(v.get('recurringAdminWhen').textContent,'2099-01-02 · 3코트 · 17:00~18:00');
+    assert.equal(v.get('recurringAdminBooker').textContent,'가상회원');
+    assert.equal(v.get('adminApproveBtns').style.display,'none');
+    const actions=v.get('cancelBtnGroup').innerHTML;
+    const main=actions.split('<details')[0],extra=actions.split('<details')[1];
+    assert.match(main,/이 시간만 휴강/);
+    assert.match(main,/예약자 정보 수정/);
+    assert.doesNotMatch(main,/전체 휴강|규칙 삭제|추가 대관/);
+    assert.match(extra,/이 날짜 전체 휴강/);
+    assert.match(extra,/규칙 삭제/);
+    assert.match(extra,/추가 대관/);
 });

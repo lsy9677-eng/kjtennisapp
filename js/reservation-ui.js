@@ -459,10 +459,19 @@ async function loadMemberCancelPopup(target,clickedStamp){
         const snap=await db.collection('reservations').where('date','==',mode.date).where('center','==',mode.center).get({source:'server'});
         if(!live())return;
         const rows=snap.docs.map(doc=>asMemberCancellationSlot(doc.id,doc.data(),mode)).filter(Boolean)
-            .sort((a,b)=>a.time-b.time||a.court-b.court);
+            .sort((a,b)=>a.court-b.court||a.time-b.time);
         if(!rows.length){status.textContent='이 날짜에 취소 요청할 내 예약이 없어요.';return;}
         const entries=new Map();
+        let group=null,previousCourt=null;
         for(const item of rows){
+            if(!group||item.court!==previousCourt){
+                previousCourt=item.court;
+                group=document.createElement('div');
+                group.className='member-cancel-court-group';
+                const heading=document.createElement('strong');
+                heading.textContent=item.court+'코트';
+                group.append(heading);root.append(group);
+            }
             const label=document.createElement('label');
             label.className='member-cancel-popup-row';
             const check=document.createElement('input');
@@ -470,11 +479,12 @@ async function loadMemberCancelPopup(target,clickedStamp){
             check.checked=item.id===target.id&&item.stamp===clickedStamp;
             const text=document.createElement('strong');
             const hour=h=>String(h).padStart(2,'0')+':00';
-            text.textContent=hour(item.time)+'~'+hour(item.time+1)+' · '+item.court+'코트';
+            text.textContent=hour(item.time)+'~'+hour(item.time+1);
+            check.setAttribute('aria-label',item.court+'코트 '+text.textContent);
             const badge=document.createElement('small');
             badge.textContent=item.status==='PENDING'?'입금 대기':item.status==='FIXED'?'정기 예약':'예약 확정';
             label.append(check,text,badge);
-            root.append(label);entries.set(check,item);
+            group.append(label);entries.set(check,item);
         }
         const selected=()=>[...entries].filter(([check])=>check.checked).map(([,item])=>item);
         const refresh=()=>{

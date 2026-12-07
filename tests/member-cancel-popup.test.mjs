@@ -5,12 +5,12 @@ import vm from 'node:vm';
 const ui=readFileSync(new URL('../js/reservation-ui.js',import.meta.url),'utf8');
 const between=(a,b)=>ui.slice(ui.indexOf(a),ui.indexOf(b,ui.indexOf(a)));
 function fixture(){
-    const elements={}; const node=()=>({textContent:'',children:[],style:{display:'flex'},append(...x){this.children.push(...x);}});
+    const elements={}; const node=()=>({textContent:'',children:[],style:{display:'flex'},append(...x){this.children.push(...x);},setAttribute(key,value){this[key]=value;}});
     const doc={getElementById(id){return elements[id]??=node()},createElement:node};
     const mode={uid:'owner',center:'국제',date:'2099-01-02'};
     const row=(time,court,status,add={})=>({time,court,status,...mode,at:{seconds:3,nanoseconds:4},...add});
     const data=new Map([
-        ['b',row(18,6,'BOOKED')],['a',row(16,5,'BOOKED')],['c',row(18,7,'PENDING')],
+        ['b',row(18,6,'BOOKED')],['a',row(19,5,'BOOKED')],['c',row(18,7,'PENDING')],
         ['other',row(15,1,'BOOKED',{uid:'stranger'})],['other-date',row(15,1,'BOOKED',{date:'2099-01-03'})],
     ]);
     const snap=id=>({id,exists:data.has(id),data:()=>data.get(id)});
@@ -33,13 +33,15 @@ function fixture(){
         between('async function submitCheckedMemberSlots','async function submitMemberCancelSelection'),c);
     return {elements,target,result,ctx:c,data,async display(){
         await c.loadMemberCancelPopup(target,c.memberGridSlotStamp(data.get('b')));
-        return elements.memberCancelPopupRows.children;
+        return elements.memberCancelPopupRows.children.flatMap(group=>group.children.slice(1));
     }};
 }
 test('popup shows only the member’s eligible reservations for the selected date, sorted and preselects only clicked time',async()=>{
     const f=fixture(),rows=await f.display();
     assert.equal(rows.length,3);
-    assert.deepEqual(rows.map(row=>row.children[1].textContent),['16:00~17:00 · 5코트','18:00~19:00 · 6코트','18:00~19:00 · 7코트']);
+    assert.deepEqual(f.elements.memberCancelPopupRows.children.map(group=>group.children[0].textContent),['5코트','6코트','7코트']);
+    assert.deepEqual(rows.map(row=>row.children[1].textContent),['19:00~20:00','18:00~19:00','18:00~19:00']);
+    assert.equal(rows[1].children[0]['aria-label'],'6코트 18:00~19:00');
     assert.deepEqual(rows.map(row=>row.children[0].checked),[false,true,false]);
     assert.equal(f.elements.memberCancelPopupSubmit.textContent,'선택한 1건 취소 요청');
 });
