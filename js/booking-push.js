@@ -4,12 +4,23 @@
     const root=window.location.origin+'/';
     const route='https://asia-northeast3-tenniskj.cloudfunctions.net/bookingPushSettings';
     const key='kj-booking-push-device-v1';
+    const welcomeKey='kj-booking-push-welcome-v1';
+    const optInKey=uid=>key+':opt-in:'+uid;
+    const rememberOptIn=(uid,on)=>{
+        if(!uid)return;
+        try{if(on)localStorage.setItem(optInKey(uid),'1');else localStorage.removeItem(optInKey(uid));}catch(_){}
+    };
+    const remembered=uid=>{
+        try{return localStorage.getItem(optInKey(uid))==='1';}catch(_){return false;}
+    };
+    const pushSupported=()=>('Notification' in window)&&('serviceWorker' in navigator)&&('PushManager' in window);
+    const registeredHere=uid=>local()?.uid===uid&&window.Notification?.permission==='granted';
     const noticeIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
     const refundPostIdOk=id=>typeof id==='string'&&/^[A-Za-z0-9]{20}$/.test(id);
     const refundSmsSessionKey='kjtennis-refund-sms-link';
     const noticeSessionKey='kjtennis-booking-notice-link';
     let linkSequence=0,inboxSequence=0,inboxPage=1,inboxPages=1;
-    let account=null, view=null, busy=false, sdkPromise, foreground=false;
+    let account=null, view=null, busy=false, sdkPromise, foreground=false, offeredUid=null;
     const defaultNotes=Object.freeze({
         member:'예약 상세의 계좌와 금액을 확인해 입금해 주세요. 관리자 승인 후 예약이 확정됩니다.',
         admin:'새 가예약입니다. 입금 내역을 확인한 뒤 예약 현황에서 승인해 주세요.',
@@ -355,39 +366,52 @@
             await call('register',{token});
             if(user!==auth.currentUser?.uid)throw Error('로그인 상태가 바뀌었습니다.');
             localStorage.setItem(key,JSON.stringify({token,uid:user}));
+            rememberOptIn(user,true);
             status('이 기기의 알림이 켜졌어요. 테스트 알림으로 수신을 확인해 보세요.');
         }catch(e){status(e.message);}
         finally{busy=false;setButtons();}
     }
     async function disable(force=false){
         const stored=local();
-        if(!stored)return true;
+        const uid=auth.currentUser?.uid;
+        if(force&&stored?.uid===uid)rememberOptIn(uid,true);
+        if(!stored){if(!force)rememberOptIn(uid,false);return true;}
         try{
             if(stored.uid===auth.currentUser?.uid)await call('unregister',{token:stored.token});
             // Drop the browser subscription as well when supported.
             if(sdkPromise){const {messaging}=await sdkPromise;await messaging.deleteToken().catch(()=>{});}
             localStorage.removeItem(key);
+            if(!force)rememberOptIn(uid,false);
             return true;
         }catch(e){if(!force)status(e.message);return false;}
     }
     window.disconnectBookingPushBeforeLogout=()=>Promise.race([disable(true),new Promise(resolve=>setTimeout(resolve,1200))]);
     async function refreshDevice(user){
         const saved=local();
-        if(!user||!saved||saved.uid!==user.uid||!production()||!('Notification' in window)||Notification.permission!=='granted')return;
+        if(!user||!production()||!pushSupported()||Notification.permission!=='granted'||
+           (saved?.uid!==user.uid&&!remembered(user.uid)))return false;
         try{
             const cfg=await call('view');
-            if(!cfg.ready)return;
+            if(!cfg.ready||auth.currentUser?.uid!==user.uid)return false;
             const {messaging,reg}=await sdk();
             await navigator.serviceWorker.ready;
             const token=await messaging.getToken({serviceWorkerRegistration:reg,vapidKey:cfg.publicKey});
             if(!token||auth.currentUser?.uid!==user.uid)return;
             await call('register',{token});
-            if(token!==saved.token&&auth.currentUser?.uid===user.uid)await call('unregister',{token:saved.token}).catch(()=>{});
+            if(saved?.uid===user.uid&&token!==saved.token&&auth.currentUser?.uid===user.uid)await call('unregister',{token:saved.token}).catch(()=>{});
+            if(auth.currentUser?.uid!==user.uid)return false;
             localStorage.setItem(key,JSON.stringify({token,uid:user.uid}));
-        }catch(_){}
+            rememberOptIn(user.uid,true);
+            return true;
+        }catch(_){return false;}
     }
     window.addEventListener('DOMContentLoaded',()=>{
         const dialog=$('bookingPushDialog'); if(!dialog||!production())return;
+        const welcome=$('bookingPushWelcome');
+        $('bookingPushWelcomeOpen').onclick=()=>{
+            welcome.close();
+            void openBookingPush();
+        };
         $('bookingPushDevice').onchange=async(event)=>{
             if(busy){setButtons();return;}
             if(event.currentTarget.checked){await enable();setButtons();return;}
@@ -515,6 +539,7 @@
                 if(pending||pendingRefund)openModal('modalLogin');
                 return;
             }
+            if(pendingRefund||pending)welcome.close();
             if(pendingRefund){
                 const id=pendingRefund;pendingRefund=null;pending=null;
                 try{
@@ -540,12 +565,47 @@
             routeWhenSignedIn();
             event.ports?.[0]?.postMessage({accepted:true});
         });
+        const validMember=uid=>auth.currentUser?.uid===uid&&currentUser?.uid===uid&&!isAdmin;
+        const alreadyOffered=uid=>{
+            try{return sessionStorage.getItem(welcomeKey)===uid;}catch(_){return false;}
+        };
+        let refresh=null;
+        function refreshOnce(user){
+            if(refresh?.uid!==user.uid)refresh={uid:user.uid,work:refreshDevice(user)};
+            return refresh.work;
+        }
+        window.maybeOfferBookingPush=async uid=>{
+            if(!uid||!validMember(uid)||alreadyOffered(uid)||offeredUid===uid||registeredHere(uid))return;
+            offeredUid=uid;
+            const user=auth.currentUser;
+            if(pushSupported()&&Notification.permission==='granted'&&remembered(uid)){
+                if(await refreshOnce(user))return; // Prior opt-in in this browser, no new permission prompt.
+            }
+            for(let i=0;i<24&&validMember(uid)&&['modalLogin','modalJoin'].some(id=>$(id)?.style.display==='flex');i++)
+                await new Promise(resolve=>setTimeout(resolve,125));
+            if(!validMember(uid)||registeredHere(uid)||pending||pendingRefund||dialog.open||
+               $('bookingNoticeDetail').open||['modalLogin','modalJoin','modalView'].some(id=>$(id)?.style.display==='flex'))return;
+            const supported=pushSupported();
+            const blocked=window.Notification?.permission==='denied';
+            $('bookingPushWelcomeText').textContent=!supported
+                ?'이 브라우저에서는 푸시를 받을 수 없어요. 설치한 예약 앱이나 알림을 지원하는 브라우저에서 다시 열어 주세요.'
+                :blocked?'이 기기의 알림이 차단되어 있어요. 휴대폰 또는 브라우저 설정에서 알림을 허용한 뒤, 앱의 예약 알림을 켜 주세요.'
+                :'이 기기에서 가예약 접수, 예약 확정, 취소 안내를 받을 수 있어요. 알림 설정에서 이 기기 알림을 켜 주세요.';
+            $('bookingPushWelcomeOpen').hidden=!supported;
+            if(!welcome.open)welcome.showModal();
+            try{sessionStorage.setItem(welcomeKey,uid);}catch(_){}
+        };
         auth.onAuthStateChanged(user=>{
+            if(!user){
+                try{sessionStorage.removeItem(welcomeKey);}catch(_){}
+                offeredUid=null;refresh=null;
+            }
             if(account&&account!==user?.uid){
                 view=null;
                 $('bookingPushAdminPersonal').hidden=true;
                 const hint=$('bookingAdminNoticeHint');
                 if(hint){hint.textContent='';hint.hidden=true;}
+                welcome.close();
                 dialog.close();
                 $('bookingNoticeDetail').close();
                 clearPrivateRefundOnAccountChange();
@@ -553,8 +613,9 @@
                 linkSequence++;
             }
             account=user?.uid??null;
-            if(user)refreshDevice(user);
+            if(user)void refreshOnce(user);
             routeWhenSignedIn();
+            if(user)void window.maybeOfferBookingPush(user.uid);
         });
     });
 }());

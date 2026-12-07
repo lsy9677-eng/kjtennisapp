@@ -402,6 +402,7 @@ function initAuthStateListener() {
 
                 updateAdminUI();
                 showAutomationPolicyLoginNoticeOnce();
+                window.maybeOfferBookingPush?.(user.uid);
                 try {
                     if (_authRefreshTimer) clearTimeout(_authRefreshTimer);
                     _authRefreshTimer = setTimeout(() => {
