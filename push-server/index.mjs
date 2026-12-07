@@ -1,5 +1,5 @@
 import {initializeApp} from 'firebase-admin/app';
-import {FieldValue,getFirestore} from 'firebase-admin/firestore';
+import {FieldValue,Timestamp,getFirestore} from 'firebase-admin/firestore';
 import {getMessaging} from 'firebase-admin/messaging';
 import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
@@ -130,7 +130,7 @@ async function enqueue(base) {
         }
     });
 }
-export const enqueueBookingPush=onDocumentWritten({...opt,document:'reservations/{id}',retry:true},async event=>{
+export const enqueueBookingPush=onDocumentWritten({...opt,document:'reservations/{id}'},async event=>{
     const before=event.data?.before.data(), after=event.data?.after.data();
     if(!after||before?.requestId===after.requestId)return;
     await enqueue(after);
@@ -180,10 +180,10 @@ async function deliver(jobRef) {
     batch.update(inboxFor(claim.uid).doc(jobRef.id),{delivery});
     await batch.commit();
 }
-export const deliverBookingPush=onDocumentCreated({...opt,document:'_bookingNoticeOutbox/{id}',retry:true},async event=>{
+export const deliverBookingPush=onDocumentCreated({...opt,document:'_bookingNoticeOutbox/{id}'},async event=>{
     if(event.data)await deliver(event.data.ref);
 });
-export const recoverBookingPush=onSchedule({...opt,schedule:'every 5 minutes',timeZone:'Asia/Seoul'},async()=>{
+export const recoverBookingPush=onSchedule({...opt,schedule:'every 5 minutes',timeZone:'Asia/Seoul',timeoutSeconds:120},async()=>{
     if(!ready())return;
     const stale=await jobs.where('state','==','sending').limit(60).get();
     for(const ref of stale.docs){
@@ -197,4 +197,19 @@ export const recoverBookingPush=onSchedule({...opt,schedule:'every 5 minutes',ti
     }
     const queued=await jobs.where('state','==','queued').limit(40).get();
     for(const j of queued.docs)await deliver(j.ref);
+    // An overlapping sweep recovers a missed Firestore event without a week of
+    // infrastructure retries. Older reservations are never silently replayed.
+    const cfg=normalizeSettings((await settingsRef.get()).data());
+    if(!cfg.member&&!cfg.admin)return;
+    const sweepStart=Date.now();
+    const recent=await db.collection('reservations').where('at','>=',Timestamp.fromMillis(sweepStart-900_000))
+        .orderBy('at','desc').limit(180).get();
+    const checked=new Set();
+    for(const doc of recent.docs){
+        if(Date.now()-sweepStart>45_000)break;
+        const d=doc.data();
+        if(d.center!=='국제'||d.status!=='PENDING'||d.paymentUid!=='TRANSFER'||!d.requestId||checked.has(d.requestId))continue;
+        checked.add(d.requestId);
+        await enqueue(d);
+    }
 });
