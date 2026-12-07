@@ -725,11 +725,8 @@ async function performBookingSave(uid, expiryTerms) {
         }
 
         closeModal('modalBook');
-        _invalidateReservationsCache(bookingCenter, date); // 예약 완료 → 캐시 무효화
-        _invalidateMyReservedDatesCache(bookingCenter, bkPhone);
-        scheduleLoadDB(0);
+        refreshAfterCourtMutation(bookingCenter, date, {phone:bkPhone});
         drawCalendar();
-        refreshTodayMyReservationCard(true);
 
         if(!isAdmin) {
             setTimeout(() => {

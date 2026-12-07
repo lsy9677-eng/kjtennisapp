@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const source=fs.readFileSync(new URL('../js/booking-core.js',import.meta.url),'utf8');
 const limited=()=>Object.assign(new Error('Server responded with status 429'),{code:'unknown'});
 function fixture({failBefore=0,loseCommit=false,monitorFailure=false,existing}={}) {
-    const rows=new Map(existing||[]),writes=[],logs=[],alerts=[],waits=[];
+    const rows=new Map(existing||[]),writes=[],logs=[],alerts=[],waits=[],refreshes=[];
     let attempts=0;
     const nodes=Object.fromEntries(['hiddenDate','txtPrice','bkName','bkPhone','btnDoPay'].map(id=>[id,{value:'2030-11-04',innerText:'1000',style:{}}]));
     const c={Date,Math,Map,Number,String,Array,console:{warn(){},error(){}},
@@ -16,7 +16,7 @@ function fixture({failBefore=0,loseCommit=false,monitorFailure=false,existing}={
         alert:message=>alerts.push(message),confirm:()=>false,formatCourtTimeSummary:()=>'',createBookingRequestId:()=> 'request-one',getMacroClientId:()=> 'synthetic-client',
         buildSlotLockId:(...parts)=>parts.join('_'),logBookingAttempt:async meta=>logs.push(meta),checkBookingGuards:async()=>{},validateDailyReservationLimits:async()=>{},
         hasRecurringConflict:async()=>false,addRecurringOccupiedSlotsToMap:async()=>{},validateRequestedSlotPattern:()=>{},maybeAutoBlockUser:async()=>{if(monitorFailure)throw limited();},
-        showSuccessAnimation(){},closeModal(){},_invalidateReservationsCache(){},_invalidateMyReservedDatesCache(){},scheduleLoadDB(){},drawCalendar(){},refreshTodayMyReservationCard(){},sendSmsToAdmin(){},
+        showSuccessAnimation(){},closeModal(){},_invalidateReservationsCache(){},_invalidateMyReservedDatesCache(){},scheduleLoadDB(){},refreshAfterCourtMutation(center,date){refreshes.push([center,date]);},drawCalendar(){},refreshTodayMyReservationCard(){},sendSmsToAdmin(){},
         db:{collection:()=>({doc:id=>({id}),where(){return this;},get:async()=>({forEach(){}})}),runTransaction:async operation=>{
             attempts++;if(attempts<=failBefore)throw limited();
             const pending=[];
@@ -26,11 +26,12 @@ function fixture({failBefore=0,loseCommit=false,monitorFailure=false,existing}={
         }} };
     c.window=c;vm.createContext(c);vm.runInContext(source,c);
     c.isBookingPriceReady=()=>true;c.updateBookingSubmitAvailability=()=>{nodes.btnDoPay.disabled=c.bookingSaveInProgress||c.bookingPaymentInProgress;};
-    return {c,rows,writes,logs,alerts,waits,nodes,attempts:()=>attempts};
+    return {c,rows,writes,logs,alerts,waits,refreshes,nodes,attempts:()=>attempts};
 }
 test('member HTTP 429 before save retries with backoff and saves both pending slots once',async()=>{
     const f=fixture({failBefore:2});await f.c.saveBook('TRANSFER');
     assert.equal(f.attempts(),3);assert.equal(f.rows.size,2);assert.equal(f.writes.length,2);
+    assert.deepEqual(f.refreshes,[['국제','2030-11-04']]);
     assert.ok(f.waits.includes(1000)||f.waits.some(n=>n>=1000&&n<1300));assert.ok(f.waits.some(n=>n>=2500&&n<2800));
     assert.equal(f.logs.filter(log=>log.result==='TRY').length,1);assert.equal(f.logs.filter(log=>log.result==='SUCCESS').length,1);
     for(const row of f.rows.values()){assert.equal(row.status,'PENDING');assert.equal(row.paymentUid,'TRANSFER');}
@@ -45,7 +46,7 @@ test('occupied slot belonging to another request is never overwritten after retr
     assert.equal(f.attempts(),2);assert.equal(f.writes.length,0);assert.equal(f.rows.get(id),other);assert.match(f.alerts[0],/선점/);
 });
 test('persistent 429 stops after three attempts, restores button and gives an actionable message',async()=>{
-    const f=fixture({failBefore:9});await f.c.saveBook('TRANSFER');assert.equal(f.attempts(),3);assert.equal(f.writes.length,0);assert.match(f.alerts[0],/내 예약/);assert.doesNotMatch(f.alerts[0],/Server responded/);assert.equal(f.nodes.btnDoPay.disabled,false);
+    const f=fixture({failBefore:9});await f.c.saveBook('TRANSFER');assert.equal(f.attempts(),3);assert.equal(f.writes.length,0);assert.equal(f.refreshes.length,0);assert.match(f.alerts[0],/내 예약/);assert.doesNotMatch(f.alerts[0],/Server responded/);assert.equal(f.nodes.btnDoPay.disabled,false);
 });
 test('post-commit monitoring 429 cannot turn a saved member reservation into failure',async()=>{
     const f=fixture({monitorFailure:true});await f.c.saveBook('TRANSFER');assert.equal(f.rows.size,2);assert.equal(f.logs.filter(log=>log.result==='FAIL').length,0);assert.deepEqual(f.alerts,[]);

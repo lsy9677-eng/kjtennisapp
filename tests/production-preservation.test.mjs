@@ -14,7 +14,8 @@ test('reservation policies, stored fields and payment-provider body remain uncha
         betweenText(baseSchedule,'async function hasRecurringConflict','async function loadDB'));
     const fetchStart='        const currentDayNum = new Date(date).getDay();';
     const fetchEnd="        if (document.getElementById('hiddenDate').value!==date";
-    assert.equal(betweenText(schedule,fetchStart,fetchEnd).trimEnd(),
+    assert.equal(betweenText(schedule,fetchStart,fetchEnd)
+        .replace(/        if \(revision !== courtCacheRevision\) \{[\s\S]*?\n        \}\n/,'').trimEnd(),
         betweenText(baseSchedule,fetchStart,'        const resDocs =').trimEnd());
     const full=source('js/booking-core.js');
     assert.match(full,/expiryConsentRequestId: requestId/);
