@@ -5,6 +5,8 @@
     const route='https://asia-northeast3-tenniskj.cloudfunctions.net/bookingPushSettings';
     const key='kj-booking-push-device-v1';
     const noticeIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
+    const refundPostIdOk=id=>typeof id==='string'&&/^[A-Za-z0-9]{20}$/.test(id);
+    const refundSmsSessionKey='kjtennis-refund-sms-link';
     const noticeSessionKey='kjtennis-booking-notice-link';
     let linkSequence=0,inboxSequence=0,inboxPage=1,inboxPages=1;
     let account=null, view=null, busy=false, sdkPromise, foreground=false;
@@ -145,6 +147,43 @@
         if(!detail.open)detail.showModal();
     }
     window.bookingRefundPost=(action,data)=>call(action,data);
+    async function openRefundSmsPost(id) {
+        const uid=auth.currentUser?.uid;
+        if(!uid||!refundPostIdOk(id))return;
+        const seq=++linkSequence;
+        const active=()=>seq===linkSequence&&auth.currentUser?.uid===uid;
+        showNoticeDetail('취소/환불 요청','비공개 요청글을 불러오는 중…');
+        try{
+            const post=await call('refundPost',{postId:id});
+            for(let i=0;i<40&&active()&&currentUser?.uid!==uid;i++){
+                if(!$('bookingNoticeDetail').open)return;
+                await new Promise(resolve=>setTimeout(resolve,125));
+            }
+            if(!active()||!$('bookingNoticeDetail').open)return;
+            if(currentUser?.uid!==uid||post?.privateRefund!==true||
+                !(post.own===true||(post.canCopyRefund===true&&isAdmin))){
+                throw Error('이 계정에서 열 수 있는 비공개 요청글이 아닙니다.');
+            }
+            $('bookingNoticeDetail').close();
+            currentBoardFilter='취소/환불';
+            const filter=$('boardRefundFilter');
+            document.querySelectorAll('.filter-btn').forEach(el=>el.classList.toggle('active',el===filter));
+            goTab('board');
+            showPost(id,post);
+        }catch(_){
+            if(active()&&$('bookingNoticeDetail').open)showNoticeDetail('취소/환불 요청',
+                '비공개 글을 열지 못했어요. 관리자 계정 또는 요청을 작성한 계정으로 로그인한 뒤 문자 링크를 다시 열어 주세요.');
+        }
+    }
+    function clearPrivateRefundOnAccountChange(){
+        if(!currPost?.privateRefund)return;
+        closeModal('modalView');
+        currPostId=null;
+        currPost=null;
+        for(const id of ['vTitle','vAuthor','vContent','copyRefundStatus'])$(id).textContent='';
+        $('copyRefundAccount').onclick=null;
+        $('copyRefundAccount').hidden=true;
+    }
     async function openNotice(id){
         const uid=auth.currentUser?.uid;
         if(!uid||!noticeIdOk(id))return;
@@ -315,6 +354,25 @@
             }catch(e){status(e.message);}
             finally{busy=false;setButtons();}
         };
+        let pendingRefund=null;
+        try{
+            const saved=sessionStorage.getItem(refundSmsSessionKey);
+            if(refundPostIdOk(saved))pendingRefund=saved;
+        }catch(_){}
+        function readRefundSmsLink(){
+            const url=new URL(location.href);
+            if(!url.hash.startsWith('#refund-post='))return false;
+            const id=url.hash.slice('#refund-post='.length);
+            url.hash='';
+            history.replaceState(history.state,'',url.href);
+            pendingRefund=refundPostIdOk(id)?id:null;
+            try{
+                if(pendingRefund)sessionStorage.setItem(refundSmsSessionKey,pendingRefund);
+                else sessionStorage.removeItem(refundSmsSessionKey);
+            }catch(_){}
+            return true;
+        }
+        readRefundSmsLink();
         const url=new URL(location.href);
         const fromUrl=url.searchParams.get('notice');
         let pending=fromUrl==='1'||noticeIdOk(fromUrl)?fromUrl:null;
@@ -330,7 +388,16 @@
         }
         function routeWhenSignedIn(){
             if(!auth.currentUser){
-                if(pending)openModal('modalLogin');
+                if(pending||pendingRefund)openModal('modalLogin');
+                return;
+            }
+            if(pendingRefund){
+                const id=pendingRefund;pendingRefund=null;pending=null;
+                try{
+                    sessionStorage.removeItem(refundSmsSessionKey);
+                    sessionStorage.removeItem(noticeSessionKey);
+                }catch(_){}
+                void openRefundSmsPost(id);
                 return;
             }
             const target=pending;pending=null;
@@ -338,6 +405,9 @@
             if(target==='1')openBookingPush();
             else if(noticeIdOk(target))openNotice(target);
         }
+        window.addEventListener('hashchange',()=>{
+            if(readRefundSmsLink())routeWhenSignedIn();
+        });
         navigator.serviceWorker?.addEventListener('message',event=>{
             const target=event.data?.id;
             if(event.data?.type!=='kj-booking-notice'||(target!=='1'&&!noticeIdOk(target)))return;
@@ -350,6 +420,7 @@
             if(account&&account!==user?.uid){
                 dialog.close();
                 $('bookingNoticeDetail').close();
+                clearPrivateRefundOnAccountChange();
                 if($('modalGroupDetail')?.style.display==='flex')closeModal('modalGroupDetail');
                 linkSequence++;
             }
