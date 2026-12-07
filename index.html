@@ -159,6 +159,18 @@
 #modalCancel .admin-confirmed-reservation-row>span:first-child{width:18px}
 #modalCancel .admin-approval-checklist button[hidden]{display:none!important}
 </style>
+<style>
+#modalCancel .admin-checklist-court{display:grid;gap:5px;margin-bottom:8px}
+#modalCancel .admin-checklist-court>strong{font-size:.88rem;padding:2px 0}
+#modalCancel .admin-checklist-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#modalCancel .admin-checklist-buttons button{margin:0;padding:8px;min-height:44px;word-break:keep-all}
+#modalCancel .admin-checklist-buttons button[data-checklist-action="approve"]{grid-column:1/-1}
+#modalCancel .admin-checklist-danger{color:#b91c1c;border-color:#ef4444}
+#modalCancel .admin-checklist-buttons button:disabled{opacity:.55;cursor:not-allowed}
+#modalCancel.admin-checklist-active #cancelBtnGroup,
+#modalCancel.admin-checklist-active:not(.admin-checklist-editing) .cancel-admin-field,
+#modalCancel.admin-checklist-active:not(.admin-checklist-editing) #btnEditBook{display:none!important}
+</style>
 </head>
 <body>
 <aside id="appInstallBanner" aria-label="홈 화면에 추가 안내" hidden>
@@ -1104,7 +1116,7 @@
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
 <script src="./js/booking-core.js?v=20261207-expiry-v3"></script>
 <script src="./js/recovery-center.js?v=20260813-recovery-v1"></script>
-<script src="./js/admin-actions.js?expiry-guard=1&v=20261207-admin-all-reservations"></script>
+<script src="./js/admin-actions.js?expiry-guard=1&v=20261207-admin-checklist-actions"></script>
 
 <script>
 /* step20-release-candidate: admin settings, my reservations, booking core separated; release candidate generated. */
@@ -3257,6 +3269,11 @@ async function cancelFromList(id, coll) {
 }
 /* step13-booking-core-extracted: setPayMethod/copyAcc moved to ./js/booking-core.js */
     function openModal(id) {
+        if(id==='modalCancel'){
+            const modal=document.getElementById(id);
+            modal.classList.toggle('admin-checklist-active',Boolean(isAdmin&&window.cancelTarget?.checklistActive));
+            modal.classList.remove('admin-checklist-editing');
+        }
         if(id==='modalRefund')document.getElementById('refundAccountForm')?.reset();
     document.getElementById(id).style.display = 'flex';
     if (id === 'modalJoin') {
