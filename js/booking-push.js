@@ -23,13 +23,14 @@
             ?'휴대폰 설정 → 알림 → 앱 알림에서 예약 앱을 허용한 뒤 이 화면으로 돌아오세요. Chrome에서 열었다면 사이트 알림도 허용해 주세요.'
             :'Chrome에서 예약 사이트를 열고 주소 왼쪽 사이트 정보 → 권한 → 알림을 허용해 주세요. Chrome 앱 알림도 켜져 있어야 해요.';
     };
+    const blockedPermission=error=>['messaging/permission-blocked','messaging/permission-default'].includes(error?.code);
     const noticeIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
     const refundPostIdOk=id=>typeof id==='string'&&/^[A-Za-z0-9]{20}$/.test(id);
     const refundSmsSessionKey='kjtennis-refund-sms-link';
     const noticeSessionKey='kjtennis-booking-notice-link';
     let linkSequence=0,inboxSequence=0,inboxPage=1,inboxPages=1;
     let account=null, view=null, busy=false, sdkPromise, foreground=false, offeredUid=null;
-    let reconnect=null, lastReconnect=null, logoutUid=null, retryTimer=null;
+    let reconnect=null, lastReconnect=null, logoutUid=null, retryTimer=null, blockedUid=null;
     const defaultNotes=Object.freeze({
         member:'예약 상세의 계좌와 금액을 확인해 입금해 주세요. 관리자 승인 후 예약이 확정됩니다.',
         admin:'새 가예약입니다. 입금 내역을 확인한 뒤 예약 현황에서 승인해 주세요.',
@@ -94,16 +95,17 @@
         const wants=wantsDevice(uid);
         const permission=window.Notification?.permission;
         const connecting=!!uid&&reconnect?.uid===uid;
+        const blocked=permission==='denied'||(!!uid&&blockedUid===uid);
         const device=$('bookingPushDevice');
         device.checked=wants;
         device.disabled=busy||(!wants&&!view?.ready);
         $('bookingPushDeviceHelp').textContent=!pushSupported()?'이 환경에서는 알림을 받을 수 없어요. 예약 앱이나 Chrome에서 열어 주세요.'
-            :permission==='denied'?'알림 차단 중 · '+permissionHelp()
+            :blocked?'알림 차단 중 · '+permissionHelp()
             :connecting?'이 기기의 알림을 자동으로 연결하고 있어요.'
             :registered?'이 기기의 알림이 연결됐어요. 예약 알림은 발생하면 자동으로 와요.'
             :wants?(permission==='granted'?'알림 연결을 다시 시도할게요.':'휴대폰에서 알림을 허용하고 돌아오면 자동으로 연결해요.')
             :'알림을 받을 휴대폰마다 한 번만 켜 주세요.';
-        $('bookingPushTest').disabled=busy||connecting||!view?.ready||!registered;
+        $('bookingPushTest').disabled=busy||connecting||blocked||!view?.ready||!registered;
         const lock=busy||!view?.admin;
         $('bookingPushAdminProcessing').disabled=lock||typeof view?.adminProcessingNotices!=='boolean';
         for(const id of ['bookingPushQuietEnabled','bookingPushQuietStart','bookingPushQuietEnd','bookingPushQuietSave'])$(id).disabled=lock||!view?.adminQuietHours;
@@ -386,6 +388,7 @@
         await call('register',{token});
         if(auth.currentUser?.uid!==uid)return false;
         localStorage.setItem(key,JSON.stringify({token,uid}));
+        if(blockedUid===uid)blockedUid=null;
         rememberOptIn(uid,true);
         if(saved?.uid===uid&&saved.token!==token)await call('unregister',{token:saved.token}).catch(()=>{});
         return true;
@@ -406,8 +409,12 @@
             if(!await registerDevice(uid,cfg))throw Error('이 기기를 연결하지 못했어요. 앱을 다시 열면 재시도합니다.');
             lastReconnect={uid,at:Date.now(),ok:true};
             status('이 기기의 알림을 켰어요.');
-        }catch(e){if(auth.currentUser?.uid===uid)status(e.message);}
-        finally{busy=false;setButtons();if(!registeredHere(uid))void resumeDevice();}
+        }catch(e){
+            if(auth.currentUser?.uid===uid){
+                if(blockedPermission(e))blockedUid=uid;
+                status(blockedPermission(e)?permissionHelp():e.message);
+            }
+        }finally{busy=false;setButtons();if(!registeredHere(uid)&&blockedUid!==uid)void resumeDevice();}
     }
     async function disable(force=false){
         const uid=auth.currentUser?.uid;
@@ -424,6 +431,7 @@
                 if(local()?.uid===uid)localStorage.removeItem(key);
             }
             if(!force)rememberOptIn(uid,false);
+            if(blockedUid===uid)blockedUid=null;
             if(lastReconnect?.uid===uid)lastReconnect=null;
             return true;
         }catch(e){if(!force)status(e.message);return false;}
@@ -449,14 +457,14 @@
             try{
                 const cfg=await call('view');
                 if(auth.currentUser?.uid===uid&&logoutUid!==uid)ok=await registerDevice(uid,cfg);
-            }catch(_){}
+            }catch(e){if(auth.currentUser?.uid===uid&&blockedPermission(e))blockedUid=uid;}
             if(auth.currentUser?.uid===uid){
                 lastReconnect={uid,at:Date.now(),ok};
                 if(ok&&!hadConnection){
                     if($('bookingPushWelcome')?.open)$('bookingPushWelcome').close();
                     if($('bookingPushDialog')?.open)status('이 기기의 알림을 자동으로 연결했어요.');
                 }
-                if(!ok&&!retry&&logoutUid!==uid&&!retryTimer&&Notification.permission==='granted'){
+                if(!ok&&!retry&&logoutUid!==uid&&blockedUid!==uid&&!retryTimer&&Notification.permission==='granted'){
                     retryTimer=setTimeout(()=>{
                         retryTimer=null;
                         if(auth.currentUser?.uid===uid)void resumeDevice(undefined,true);
@@ -487,7 +495,7 @@
             finally{busy=false;setButtons();}
         };
         $('bookingPushTest').onclick=async()=>{
-            const token=local()?.token;if(busy||!registeredHere(auth.currentUser?.uid)||!token)return;
+            const token=local()?.token;if(busy||!registeredHere(auth.currentUser?.uid)||blockedUid===auth.currentUser?.uid||!token)return;
             busy=true;setButtons();
             try{await call('test',{token});status('테스트 알림을 요청했어요. 휴대폰에 실제로 뜨는지 확인해 주세요.');}catch(e){status(e.message);}
             finally{busy=false;setButtons();}
@@ -668,7 +676,7 @@
                 offeredUid=null;
             }
             if(account!==user?.uid){
-                lastReconnect=null;logoutUid=null;
+                lastReconnect=null;logoutUid=null;blockedUid=null;
                 if(retryTimer)clearTimeout(retryTimer);retryTimer=null;
             }
             if(account&&account!==user?.uid){
