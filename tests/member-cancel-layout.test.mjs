@@ -14,7 +14,7 @@ function view(admin,selectable){
     }};
     const c={document,window:{},isAdmin:admin,memberCancelableCell:()=>selectable,_reservationUiCellIsMine:()=>true,openModal(){},loadMemberCancelPopup(){},loadAdminApprovalPopup(){storage.get('adminApproveBtns').loaded=true;}};
     const start=js.indexOf('function openCancel(el)');
-    vm.createContext(c);vm.runInContext(js.slice(start,js.indexOf('function handleCancelClick',start)),c);
+    vm.createContext(c);vm.runInContext(js.slice(start,js.indexOf('let adminApprovalPopupSequence',start)),c);
     c.openCancel({dataset:{id:'mock',coll:'reservations',status:'BOOKED',t:'17',c:'3',info:'가상회원'}});
     return storage;
 }
