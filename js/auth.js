@@ -614,7 +614,9 @@ function sendResetEmail() {
         if(confirm("로그아웃 하시겠습니까?")) {
             localStorage.removeItem('isAdm');
             isAdmin = false;
-            auth.signOut().then(() => {
+            const disconnect = typeof window.disconnectBookingPushBeforeLogout === 'function'
+                ? window.disconnectBookingPushBeforeLogout() : null;
+            Promise.resolve(disconnect).then(() => auth.signOut()).then(() => {
                 alert("로그아웃 되었습니다.");
                 location.reload();
             }).catch(() => { location.reload(); });

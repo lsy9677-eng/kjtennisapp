@@ -1,0 +1,1 @@
+{"functions":[{"source":"push-server","codebase":"booking-push","runtime":"nodejs22","ignore":["node_modules",".git","*.local","firebase-debug.log"]}]}
