@@ -5,6 +5,11 @@
     const route='https://asia-northeast3-tenniskj.cloudfunctions.net/bookingPushSettings';
     const key='kj-booking-push-device-v1';
     let account=null, view=null, busy=false, sdkPromise, foreground=false;
+    const defaultNotes=Object.freeze({
+        member:'예약 상세의 계좌와 금액을 확인해 입금해 주세요. 관리자 승인 후 예약이 확정됩니다.',
+        admin:'새 가예약입니다. 입금 내역을 확인한 뒤 예약 현황에서 승인해 주세요.',
+    });
+    const displayNote=(value,role)=>value?.trim()||defaultNotes[role];
     const production=()=>APP_ENV.mode==='production'&&window.location.origin==='https://tenniskj-app.pages.dev';
     const local=()=>{
         try {const saved=JSON.parse(localStorage.getItem(key));return saved?.uid&&saved?.token?saved:null;}catch(_){return null;}
@@ -55,12 +60,16 @@
         return sdkPromise;
     }
     function setButtons(){
-        const enabled=local()?.uid===auth.currentUser?.uid && (typeof Notification==='undefined'||Notification.permission==='granted');
-        $('bookingPushEnable').disabled=busy||!view?.ready||enabled;
-        $('bookingPushDisable').disabled=busy||local()?.uid!==auth.currentUser?.uid;
-        $('bookingPushTest').disabled=busy||!view?.ready||!enabled;
-        $('bookingPushAdminSave').disabled=busy||!view?.admin;
-        $('bookingPushDeviceState').textContent=enabled?'이 기기: 켜짐':'이 기기: 꺼짐';
+        const uid=auth.currentUser?.uid;
+        const registered=!!uid&&local()?.uid===uid;
+        const allowed=typeof Notification!=='undefined'&&Notification.permission==='granted';
+        const device=$('bookingPushDevice');
+        device.checked=registered;
+        device.disabled=busy||(!registered&&!view?.ready);
+        $('bookingPushDeviceHelp').textContent=registered&&!allowed?'기기 또는 브라우저 설정에서 알림을 허용해야 받을 수 있어요.':'알림을 받을 휴대폰마다 켜 주세요.';
+        $('bookingPushTest').disabled=busy||!view?.ready||!registered||!allowed;
+        const lock=busy||!view?.admin;
+        for(const id of ['bookingPushMember','bookingPushStaff','bookingPushMemberNote','bookingPushStaffNote','bookingPushAdminSave'])$(id).disabled=lock;
     }
     function renderView(v){
         view=v;
@@ -68,8 +77,8 @@
         if(v.admin){
             $('bookingPushMember').checked=v.settings.member;
             $('bookingPushStaff').checked=v.settings.admin;
-            $('bookingPushMemberNote').value=v.settings.memberNote;
-            $('bookingPushStaffNote').value=v.settings.adminNote;
+            $('bookingPushMemberNote').value=displayNote(v.settings.memberNote,'member');
+            $('bookingPushStaffNote').value=displayNote(v.settings.adminNote,'admin');
         }
         setButtons();
     }
@@ -159,8 +168,13 @@
     }
     window.addEventListener('DOMContentLoaded',()=>{
         const dialog=$('bookingPushDialog'); if(!dialog||!production())return;
-        $('bookingPushEnable').onclick=enable;
-        $('bookingPushDisable').onclick=async()=>{if(busy)return;busy=true;setButtons();if(await disable())status('이 기기의 알림을 껐어요.');busy=false;setButtons();};
+        $('bookingPushDevice').onchange=async(event)=>{
+            if(busy){setButtons();return;}
+            if(event.currentTarget.checked){await enable();setButtons();return;}
+            busy=true;setButtons();
+            try{if(await disable())status('이 기기의 알림을 껐어요.');}
+            finally{busy=false;setButtons();}
+        };
         $('bookingPushTest').onclick=async()=>{
             const token=local()?.token;if(busy||!token)return;
             busy=true;setButtons();
@@ -174,7 +188,8 @@
             try{
                 const settings=await call('config',{
                     member:$('bookingPushMember').checked,admin:$('bookingPushStaff').checked,
-                    memberNote:$('bookingPushMemberNote').value,adminNote:$('bookingPushStaffNote').value,
+                    memberNote:displayNote($('bookingPushMemberNote').value,'member'),
+                    adminNote:displayNote($('bookingPushStaffNote').value,'admin'),
                 });
                 renderView({...view,settings});
                 status('앱 알림 설정을 저장했어요. 실제 문자 발송은 하지 않습니다.');
