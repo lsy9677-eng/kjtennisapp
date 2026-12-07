@@ -79,6 +79,29 @@ function reservationApprovalIdentity(d) {
         at instanceof Date ? at.getTime() : (at || null);
     return JSON.stringify([d.requestId || null, d.uid || null, stamp, d.name || '', d.phone || '', d.center || '', d.date || '', d.court, d.time]);
 }
+// Store the grouping alongside the deletions, so the server never has to guess
+// which hours belonged to the same click or wait for other Firestore events.
+async function writeCancellationGroup(writer,docs){
+    const rows=docs.flatMap(doc=>{
+        const d=doc.data();
+        return d?.center==='국제'&&['BOOKED','PENDING'].includes(d.status)&&
+            typeof d.uid==='string'&&d.uid&&d.uid!=='guest'&&
+            doc.id===['국제',d.date,d.court,d.time].join('_')?[{id:doc.id,d}]:[];
+    });
+    if(rows.length<2)return;
+    const store=db.collection('recovery_points'), group=store.doc();
+    const noticeMarkerAt=firebase.firestore.FieldValue.serverTimestamp();
+    const slots=await Promise.all(rows.map(async ({id,d})=>{
+        const at=d.at;
+        const stamp=Number.isInteger(at?.seconds)?at.seconds+':'+at.nanoseconds:(at?.toMillis?.()||'');
+        const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([id,d.uid,d.requestId||'',stamp])));
+        const key=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+        return {key,id,center:d.center,uid:d.uid,name:typeof d.name==='string'?d.name.slice(0,60):'',date:d.date,
+            court:d.court,time:d.time,status:d.status};
+    }));
+    writer.set(group,{noticeMarkerAt,slots});
+    for(const {key} of slots)writer.set(store.doc('notice_cancel_'+key),{noticeMarkerAt,group:group.id});
+}
 let pendingGroupIdentities = new Map();
 async function approveUnchangedPending(entries) {
     if (!isAdmin || !entries.length || entries.length > 400) throw new Error('승인 대상이 올바르지 않습니다.');
@@ -539,6 +562,8 @@ async function mutateCheckedAdminReservations(entries,center,live,update=null){
             const d=doc.data();return db.collection('slot_locks').doc(buildSlotLockId(d.center,d.date,d.court,d.time));
         }):[];
         const locks=update&&writeLocks?await Promise.all(lockRefs.map(ref=>tx.get(ref))):[];
+        if(!live())throw Error('예약 관리 창을 다시 열어 주세요.');
+        if(!update)await writeCancellationGroup(tx,docs);
         if(!live())throw Error('예약 관리 창을 다시 열어 주세요.');
         for(const [i,doc] of docs.entries()){
             if(update){
@@ -1358,6 +1383,7 @@ function openPendingCancellationNotice(target) {
                         Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')<=Date.now())
                         throw Error('예약 상태가 바뀌었어요. 알림을 다시 열어 최신 상태를 확인해 주세요.');
                 }
+                await writeCancellationGroup(tx,docs);
                 for(const doc of docs){
                     const d=doc.data();
                     tx.delete(doc.ref);

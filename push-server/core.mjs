@@ -118,6 +118,61 @@ export function planCancellation(event,key,settings,adminIds){
             lockedScreenBody:[who,details,reason].filter(Boolean).join(' · ').slice(0,160)};
     });
 }
+// Build notices at the operation level, while keeping each member's
+// receipt restricted to their own canceled hours.
+const cancelRange=(list)=>{
+    const hours=[...new Set(list)].sort((a,b)=>a-b), parts=[];
+    for(let i=0;i<hours.length;){
+        const start=hours[i];let end=start+1;
+        while(++i<hours.length&&hours[i]===end)end++;
+        parts.push(start+'~'+end+'시');
+    }
+    return parts.join(', ');
+};
+export function planGroupedCancellation(events,key,at,settings,adminIds){
+    const cfg=normalizeSettings(settings);
+    const canceled=new Map();
+    for(const e of events){
+        if(!canceled.has(e.uid))canceled.set(e.uid,[]);
+        canceled.get(e.uid).push(e);
+    }
+    const schedule=(rows)=>{
+        const dates=new Map();
+        for(const e of rows){
+            if(!dates.has(e.date))dates.set(e.date,new Map());
+            const courts=dates.get(e.date);
+            for(const {court,time} of e.slots){
+                if(!courts.has(court))courts.set(court,[]);
+                courts.get(court).push(time);
+            }
+        }
+        return [...dates.keys()].sort().map(date=>date+' · '+[...dates.get(date)].sort(([a],[b])=>a-b)
+            .map(([court,hours])=>court+'코트 '+cancelRange(hours)).join(' / ')).join('\n');
+    };
+    const entries=new Map();
+    const make=(uid,role,rows,lines)=>{
+        const size=rows.reduce((a,r)=>a+r.slots.length,0);
+        const type=rows.every(e=>e.status==='PENDING')?'가예약 취소':'예약 취소';
+        const title='국제테니스장 '+type+' · '+size+'시간';
+        const suffix='\n… 나머지 시간 생략';
+        entries.set(uid,{uid,role,kind:'canceled',id:idHash('batch-canceled:'+key+':'+uid),bookingAt:at,title,bank:'',
+            body:lines.length>4000?lines.slice(0,4000-suffix.length)+suffix:lines,
+            lockedScreenBody:lines.length>155?lines.slice(0,155).replaceAll('\n',' · ').slice(0,155)+'…':lines.replaceAll('\n',' · ').slice(0,160)});
+    };
+    if(cfg.admin&&cfg.adminSince<=at){
+        for(const uid of new Set(adminIds)){
+            // Preserve the owner copy when an admin's own reservation is canceled;
+            // that account receives only one notice.
+            if(cfg.member&&cfg.memberSince<=at&&canceled.has(uid))continue;
+            const others=[...canceled].filter(([owner])=>owner!==uid);
+            if(!others.length)continue;
+            make(uid,'admin',others.flatMap(([,rows])=>rows),others.map(([,rows])=>
+                ['예약자: '+(safeLine(rows[0].name,40)||'이름 없음'),schedule(rows)].join('\n')).join('\n\n'));
+        }
+    }
+    if(cfg.member&&cfg.memberSince<=at)for(const [uid,rows] of canceled)make(uid,'member',rows,schedule(rows));
+    return [...entries.values()];
+}
 export function approvalTarget(rows, notice, now){
     if(notice.kind!=='received'||notice.role!=='admin'||!bookingIdRe.test(notice.requestId??'')||
        !userIdOK(notice.ownerUid)||!isoDate(notice.date)||!rows.length||rows.length>24)return null;

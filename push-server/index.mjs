@@ -6,7 +6,7 @@ import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
+import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -365,7 +365,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
                     if(expired&&expired.uid===record.uid&&Math.abs(expired.at-at)<300000&&
                        expired.slots.some(slot=>slot.court===previous.court&&slot.time===previous.time))continue;
                 }
-                await enqueueCancellation(record,removalKey(slotId,previous));
+                await enqueueRemoval(record,removalKey(slotId,previous));
                 count++;
             }
         }
@@ -501,6 +501,60 @@ async function enqueueCancellation(record,key){
         for(const entry of plan)stageNotice(tx,entry);
     });
 }
+const cancelMarkers=db.collection('recovery_points');
+async function enqueueRemoval(record,key){
+    const marker=(await cancelMarkers.doc('notice_cancel_'+key.slice('removed:'.length)).get()).data();
+    const markerAt=marker?.noticeMarkerAt?.toMillis?.();
+    if(!markerAt||Math.abs(record.at-markerAt)>300000||!/^[A-Za-z0-9]{20}$/.test(marker.group??'')){
+        await enqueueCancellation(record,key);
+        return;
+    }
+    const group=(await cancelMarkers.doc(marker.group).get()).data();
+    const at=group?.noticeMarkerAt?.toMillis?.();
+    if(at!==markerAt||Date.now()-at>DEFAULT_TTL||!Array.isArray(group.slots)||group.slots.length>150||
+       !group.slots.some(s=>s.key===key.slice('removed:'.length)&&s.uid===record.uid))return;
+    const distinct=new Set();
+    const events=group.slots.flatMap(slot=>{
+        const e=typeof slot?.key==='string'&&/^[0-9a-f]{64}$/.test(slot.key)?cancellationSlot(slot,slot.id,at):null;
+        if(!e||distinct.has(slot.id))return [];
+        distinct.add(slot.id);
+        return [{record:e,id:slot.id,key:slot.key}];
+    });
+    if(!events.length)return;
+    const ref=seen.doc(idHash('batch-cancellation:'+marker.group));
+    if((await ref.get()).exists)return;
+    await db.runTransaction(async tx=>{
+        if((await tx.get(ref)).exists)return;
+        const prefs=normalizeSettings((await tx.get(settingsRef)).data());
+        if(!prefs.member&&!prefs.admin)return;
+        const current=await tx.getAll(...events.map(e=>db.collection('reservations').doc(e.id)));
+        // Rebooked hours can exist again. Never announce a cancellation for
+        // a grouped slot whose original reservation is still active.
+        const removed=events.filter((e,i)=>{
+            const d=current[i].data();
+            return !d||d.status==='CANCELED'||removalKey(e.id,d)!=='removed:'+e.key;
+        }).map(e=>e.record);
+        if(!removed.length)return;
+        const owners=await tx.getAll(...[...new Set(removed.map(e=>e.uid))].map(uid=>db.collection('users').doc(uid)));
+        const allowed=new Set(owners.filter(d=>d.exists).map(d=>d.id));
+        const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs:[];
+        const profiles=admins.length?await tx.getAll(...admins.map(d=>noticeUsers.doc(d.id))):[];
+        const plan=planGroupedCancellation(removed.filter(e=>allowed.has(e.uid)),marker.group,at,prefs,
+            profiles.filter(d=>adminProcessingEnabled(d.data())).map(d=>d.id));
+        if(!plan.length)return;
+        tx.create(ref,{bookingAt:at,total:plan.length});
+        for(const entry of plan)stageNotice(tx,entry);
+    });
+}
+async function trimCancellationMarkers(){
+    // The notices expire after 30 minutes. Keep the atomic marker and group
+    // longer than Firestore's retry window so redeliveries cannot split a group.
+    const expired=await cancelMarkers.where('noticeMarkerAt','<',Timestamp.fromMillis(Date.now()-3*86400000)).limit(160).get();
+    if(expired.empty)return;
+    const batch=db.batch();
+    for(const item of expired.docs)batch.delete(item.ref);
+    await batch.commit();
+}
 async function enqueueApproval(oldRecord,after,id){
     if(!ready())return;
     const sample=approvedSlot(oldRecord,after,id,Date.now());
@@ -549,7 +603,7 @@ export const enqueueBookingPush=onDocumentWritten({...opt,document:'reservations
             if(expired&&expired.uid===record.uid&&Math.abs(expired.at-at)<60000&&
                expired.slots.some(slot=>slot.court===before.court&&slot.time===before.time))return;
         }
-        await enqueueCancellation(record,removalKey(slotId,before));
+        if(Date.now()-record.at<=DEFAULT_TTL)await enqueueRemoval(record,removalKey(slotId,before));
         return;
     }
     if(before?.status==='PENDING'&&after?.status==='BOOKED'){
@@ -642,6 +696,7 @@ export const recoverBookingPush=onSchedule({...opt,schedule:'every 5 minutes',ti
         });
     }
     await trimDueInboxes().catch(()=>{});
+    await trimCancellationMarkers().catch(()=>{});
     const queued=await jobs.where('state','==','queued').limit(40).get();
     for(const j of queued.docs)await deliver(j.ref);
     // An overlapping sweep recovers a missed Firestore event without a week of
