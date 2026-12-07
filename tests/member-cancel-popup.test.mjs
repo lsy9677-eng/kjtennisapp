@@ -116,7 +116,7 @@ test('checked edit and delete use exact original reservation identity and matchi
     const rows={'r/a':{center,date,time:17,court:3,status:'BOOKED',key:'a'},
                 'r/b':{center,date,time:18,court:3,status:'PENDING',key:'b'}};
     const log=[];
-    const c={slotLocksEnabled:true,buildSlotLockId:(center,date,court,time)=>[center,date,court,time].join('_'),reservationApprovalIdentity:d=>d.key,
+    const c={writeCancellationGroup:async(_,docs)=>{if(docs.length>1)log.push(['group',docs.length]);},slotLocksEnabled:true,buildSlotLockId:(center,date,court,time)=>[center,date,court,time].join('_'),reservationApprovalIdentity:d=>d.key,
       db:{collection:name=>({doc:id=>(name==='reservations'?'r/':'lock/')+id}),
         runTransaction:async work=>work({get:async ref=>({ref,exists:true,data:()=>rows[ref]}),
             update:(ref,value)=>log.push(['update',ref,value.name]),delete:ref=>log.push(['delete',ref])})}};
@@ -130,4 +130,9 @@ test('checked edit and delete use exact original reservation identity and matchi
     log.length=0;
     await c.mutateCheckedAdminReservations([targets[0]],center,()=>true);
     assert.deepEqual(log,[['delete','r/a'],['delete','lock/국제_2099-01-02_3_17']]);
+    log.length=0;
+    rows['r/b'].status='PENDING';
+    await c.mutateCheckedAdminReservations(targets,center,()=>true);
+    assert.deepEqual(log,[['group',2],['delete','r/a'],['delete','lock/국제_2099-01-02_3_17'],
+        ['delete','r/b'],['delete','lock/국제_2099-01-02_3_18']]);
 });

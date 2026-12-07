@@ -170,7 +170,7 @@
   }
 
   async function getRecoveryMetaList(){
-    const snap=await db.collection('recovery_points').get();
+    const snap=await db.collection('recovery_points').where('recoveryType','==','meta').get();
     const rows=[];
     snap.forEach(doc=>{
       const d=doc.data()||{};
