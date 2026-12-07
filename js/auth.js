@@ -336,6 +336,7 @@ function initAuthStateListener() {
     /* [수정] 로그인 상태 변경 감지 */
     auth.onAuthStateChanged(user => {
         syncDeveloperSession(user);
+        if (user?.uid !== currentUser?.uid) clearLoginEmailChangeFields(true);
         const btnSet = document.getElementById('btnSet');
         const btnMyRes = document.getElementById('btnMyRes');
 
@@ -624,10 +625,124 @@ function sendResetEmail() {
     }
 
 
+
+// Firebase Auth login address is independent of the contact address in users/{uid}.
+let loginEmailChangeSequence = 0;
+let loginEmailChangePending = false;
+function canChangeOwnLoginEmail(user) {
+    return Boolean(user?.uid && user.uid === currentUser?.uid &&
+        typeof user.email === 'string' && user.email.trim() &&
+        Array.isArray(user.providerData) &&
+        user.providerData.some(provider => provider.providerId === 'password' &&
+            String(provider.email || '').toLowerCase() === user.email.toLowerCase()) &&
+        typeof user.reauthenticateWithCredential === 'function' &&
+        typeof user.verifyBeforeUpdateEmail === 'function');
+}
+function clearLoginEmailChangeFields(reset = false) {
+    loginEmailChangeSequence++;
+    const password = document.getElementById('loginEmailCurrentPassword');
+    if (password) password.value = '';
+    if (reset) {
+        const email = document.getElementById('loginEmailNew');
+        const details = document.getElementById('loginEmailChangeFields');
+        const status = document.getElementById('loginEmailChangeStatus');
+        const label = document.getElementById('loginEmailCurrent');
+        if (email) email.value = '';
+        if (details) { details.open = false; details.hidden = true; }
+        if (status) status.textContent = '';
+        if (label) label.textContent = '';
+    }
+}
+function syncOwnLoginEmailSettings() {
+    const user = auth.currentUser;
+    const fields = document.getElementById('loginEmailChangeFields');
+    const unavailable = document.getElementById('loginEmailUnavailable');
+    const label = document.getElementById('loginEmailCurrent');
+    const available = canChangeOwnLoginEmail(user);
+    clearLoginEmailChangeFields(true);
+    if (fields) fields.hidden = !available;
+    if (unavailable) unavailable.hidden = available;
+    if (label) label.textContent = available ? '현재 로그인 이메일: ' + user.email : '';
+}
+async function requestLoginEmailChange() {
+    if (loginEmailChangePending) return;
+    const user = auth.currentUser;
+    const newInput = document.getElementById('loginEmailNew');
+    const passwordInput = document.getElementById('loginEmailCurrentPassword');
+    const button = document.getElementById('btnRequestLoginEmailChange');
+    const status = document.getElementById('loginEmailChangeStatus');
+    if (!newInput || !passwordInput || !button || !status) return;
+    if (APP_ENV.isDevelopment) {
+        passwordInput.value = '';
+        status.textContent = '개발 환경에서는 실제 메일을 보내지 않아요.';
+        return;
+    }
+    if (!canChangeOwnLoginEmail(user)) {
+        passwordInput.value = '';
+        status.textContent = '이메일과 비밀번호로 로그인하는 본인 계정에서만 변경할 수 있어요.';
+        return;
+    }
+    const newEmail = newInput.value.trim();
+    if (!newEmail || newEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+        status.textContent = '새 이메일 주소를 확인해 주세요.';
+        newInput.focus();
+        return;
+    }
+    if (newEmail.toLowerCase() === user.email.toLowerCase()) {
+        status.textContent = '현재 로그인 이메일과 다른 주소를 입력해 주세요.';
+        newInput.focus();
+        return;
+    }
+    if (!passwordInput.value) {
+        status.textContent = '본인 확인을 위해 현재 비밀번호를 입력해 주세요.';
+        passwordInput.focus();
+        return;
+    }
+    const sequence = ++loginEmailChangeSequence;
+    const uid = user.uid;
+    const oldEmail = user.email;
+    const stillCurrent = () => sequence === loginEmailChangeSequence &&
+        auth.currentUser?.uid === uid && auth.currentUser.email === oldEmail && currentUser?.uid === uid;
+    loginEmailChangePending = true;
+    button.disabled = true;
+    status.textContent = '본인 확인 중입니다…';
+    try {
+        const authentication = user.reauthenticateWithCredential(
+            firebase.auth.EmailAuthProvider.credential(oldEmail, passwordInput.value)
+        );
+        passwordInput.value = '';
+        await authentication;
+        if (!stillCurrent()) return;
+        await user.verifyBeforeUpdateEmail(newEmail);
+        if (!stillCurrent()) return;
+        newInput.value = '';
+        status.textContent = '새 이메일로 확인 메일을 보냈어요. 메일의 링크를 누른 뒤 새 주소로 로그인해 주세요. 링크를 누르기 전에는 기존 주소로 로그인합니다.';
+    } catch (error) {
+        if (!stillCurrent()) return;
+        const messages = {
+            'auth/wrong-password': '현재 비밀번호가 맞지 않아요.',
+            'auth/invalid-credential': '현재 비밀번호를 다시 확인해 주세요.',
+            'auth/invalid-login-credentials': '현재 비밀번호를 다시 확인해 주세요.',
+            'auth/user-mismatch': '현재 로그인한 계정을 다시 확인해 주세요.',
+            'auth/email-already-in-use': '사용할 수 없는 이메일 주소예요. 다른 주소를 입력해 주세요.',
+            'auth/invalid-email': '새 이메일 주소를 확인해 주세요.',
+            'auth/requires-recent-login': '보안을 위해 다시 로그인한 뒤 시도해 주세요.',
+            'auth/too-many-requests': '시도가 너무 많아요. 잠시 뒤 다시 시도해 주세요.',
+            'auth/network-request-failed': '인터넷 연결을 확인한 뒤 다시 시도해 주세요.'
+        };
+        status.textContent = messages[error?.code] || '변경 확인 메일을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+    } finally {
+        if (stillCurrent()) passwordInput.value = '';
+        loginEmailChangePending = false;
+        button.disabled = false;
+    }
+}
+
 function openUserSettings() {
     console.log('openUserSettings 호출됨');
     
     if (!currentUser) return;
+    syncOwnLoginEmailSettings();
     if (saveUserSettingsInfo.pending) { openModal('modalUserSettings'); return; }
     const proofStatus = document.getElementById('citizenProofUploadStatus');
     if (proofStatus) proofStatus.textContent = '사진을 선택한 뒤 변경사항 저장을 눌러 주세요.';

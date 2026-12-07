@@ -913,7 +913,7 @@
 <h3 style="font-size:1rem; color:var(--danger); margin-bottom:15px;">🛠️ 관리자 특수 도구</h3>
 <div style="background:#eff6ff; padding:15px; border-radius:12px; border:1px solid #bfdbfe; margin-bottom:15px;">
 <label style="font-weight:bold; color:#1d4ed8; display:block; margin-bottom:8px;">👤 회원 정보 관리</label>
-<p style="font-size:0.75rem; color:#475569; margin-bottom:10px; line-height:1.5;">이름·전화번호·회원정보 이메일을 검색하고 수정합니다. 로그인 계정 자체의 이메일은 변경하지 않습니다.</p>
+<p style="font-size:0.75rem; color:#475569; margin-bottom:10px; line-height:1.5;">연락용 정보 수정, 회원 비밀번호 재설정 메일, 김해시민 인증을 관리합니다. 로그인 이메일은 회원 본인만 새 주소를 확인한 뒤 변경할 수 있습니다.</p>
 <button class="btn-full bg-blue" type="button" onclick="openMemberManager()" style="margin-top:0; font-size:0.85rem;">회원 정보 관리 열기</button>
 </div>
 <div style="background:#fefce8; padding:15px; border-radius:12px; border:1px solid #fef08a; margin-bottom:15px;">
@@ -1132,7 +1132,7 @@
 <script src="./js/utils.js?v=20260619-step20"></script>
 <script src="./js/policy-settings.js?v=20260716-policy-v1"></script>
 <script src="./js/reservation-data.js?v=20261207-court-refresh"></script>
-<script src="./js/auth.js?v=20261120-citizen-proof-v1"></script>
+<script src="./js/auth.js?v=20261207-member-login-email"></script>
 <script src="./js/calendar.js?v=20261207-member-cancel"></script>
 <script src="./js/reservation-ui.js?expiry-guard=1&v=20261207-batch-selection"></script>
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
@@ -3313,6 +3313,7 @@ async function cancelFromList(id, coll) {
     }
 }
     function closeModal(id) {
+        if(id==='modalUserSettings' && typeof clearLoginEmailChangeFields==='function')clearLoginEmailChangeFields(true);
         if(id==='modalRefund')document.getElementById('refundAccountForm')?.reset();
         document.getElementById(id).style.display = 'none';
     }
@@ -3738,10 +3739,10 @@ let scoreChart = null;
 /* step19-my-reservations-extracted: drawScoreChart moved. */
 
 </script>
-<script src="./js/admin-settings.js?v=20261027-design-v1"></script>
+<script src="./js/admin-settings.js?v=20261207-member-controls"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
 <script src="./js/booking-push.js?v=20261207-refund-sms"></script>
-<script src="./js/member-manager.js?v=20260922-member-manager-v1"></script>
+<script src="./js/member-manager.js?v=20261207-member-controls"></script>
 <script src="./js/my-reservations.js?v=20261207-cancel-notice"></script>
 <script src="./js/board.js?v=20261207-refund-sms"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
@@ -3867,6 +3868,18 @@ let scoreChart = null;
 <details class="settings-detail"><summary>비밀번호 변경</summary><label for="userSettingsNewPw">새 비밀번호</label><input id="userSettingsNewPw" type="password" autocomplete="new-password" placeholder="변경할 때만 입력하세요"/><p>비밀번호는 6자 이상 입력해 주세요.</p></details>
 <section class="settings-detail citizen-proof-section"><h3>김해시민 인증 사진 첨부·재신청</h3><p id="citizenProofHelp">김해 주소와 이름을 확인할 수 있는 사진을 첨부해 주세요. 주민등록번호 등 민감정보는 가려 주세요. JPG·PNG 권장, 최대 20MB. 사진 선택 후 아래 저장 버튼을 눌러 주세요.</p><label for="userSettingsProof">인증 사진 선택</label><input id="userSettingsProof" type="file" accept="image/*,.heic,.heif" aria-describedby="citizenProofHelp citizenProofUploadStatus" onchange="showCitizenProofSelection(this)"/><p id="citizenProofUploadStatus" role="status" aria-live="polite"></p></section>
 <button type="button" class="account-primary" id="btnSaveUserSettings" onclick="saveUserSettingsInfo()">변경사항 저장</button></section>
+<section class="settings-section" aria-labelledby="loginEmailChangeHeading">
+<h3 id="loginEmailChangeHeading">로그인 이메일</h3><p id="loginEmailCurrent"></p>
+<p id="loginEmailUnavailable" hidden>이메일과 비밀번호로 로그인하는 계정만 여기에서 변경할 수 있어요. 소셜 로그인 주소는 해당 서비스에서 관리해 주세요.</p>
+<details id="loginEmailChangeFields" class="settings-detail" hidden ontoggle="if(!this.open) clearLoginEmailChangeFields()">
+<summary>로그인 이메일 변경</summary>
+<p>현재 비밀번호로 본인을 확인하고 새 이메일의 확인 링크를 눌러야 변경됩니다. 회원정보 이메일은 그대로 유지됩니다.</p>
+<form id="loginEmailChangeForm" onsubmit="event.preventDefault(); requestLoginEmailChange()">
+<label for="loginEmailNew">새 로그인 이메일</label><input id="loginEmailNew" type="email" maxlength="254" required autocomplete="off"/>
+<label for="loginEmailCurrentPassword">현재 비밀번호</label><input id="loginEmailCurrentPassword" type="password" required autocomplete="current-password"/>
+<button type="submit" class="account-secondary" id="btnRequestLoginEmailChange">변경 확인 메일 보내기</button>
+</form></details><p id="loginEmailChangeStatus" role="status" aria-live="polite"></p>
+</section>
 <section class="settings-section" id="appInstallSettings"><h3>홈 화면에서 이용하기</h3><p class="account-description">홈 화면에 아이콘을 추가해 바로 예약하세요.</p><button type="button" class="account-secondary" onclick="requestAppInstall()">홈 화면에 추가</button></section><section class="settings-section"><h3>앱 사용 환경</h3>
 <div class="settings-preference"><div><strong>예약 접수 알림 설정</strong><p>이 기기 알림 켜기·끄기 및 알림함 확인</p></div><button type="button" class="account-secondary" onclick="openBookingPush()">알림 설정</button></div>
 <div class="settings-preference"><div><label for="userNotificationToggle">예약 알림</label><p>내일 이용할 예약을 알려드려요.</p></div><label class="toggle-switch"><input id="userNotificationToggle" type="checkbox" onchange="toggleNotification()"/><span class="slider"></span></label></div>

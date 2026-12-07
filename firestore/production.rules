@@ -44,12 +44,31 @@ service cloud.firestore {
         (!hasEnrollment || policyMatchesMemberEnrollment(d));
     }
 
+    function memberCanCreateProfile() {
+      let next = request.resource.data;
+      return next.get('isAdmin', false) == false && next.get('isCitizen', false) == false &&
+        next.get('verifStatus', 'NONE') in ['NONE', 'PENDING'] &&
+        !next.keys().hasAny(['approvedAt', 'rejectedAt', 'citizenReviewedBy']);
+    }
+
+    function memberCanUpdateProfile() {
+      let next = request.resource.data;
+      let prev = resource.data;
+      let changed = next.diff(prev).affectedKeys();
+      return next.get('isAdmin', false) == prev.get('isAdmin', false) &&
+        !changed.hasAny(['approvedAt', 'rejectedAt', 'citizenReviewedBy']) &&
+        (!changed.hasAny(['isCitizen', 'verifStatus', 'proofUrl']) ||
+          (next.get('isCitizen', false) == false && next.get('verifStatus', '') == 'PENDING' &&
+            next.get('proofUrl', '') is string && next.get('proofUrl', '').size() > 0 &&
+            next.get('proofUrl', '') != prev.get('proofUrl', '')));
+    }
+
     match /users/{userId} {
       allow create: if isAdmin() ||
-        (signedInAs(userId) && request.resource.data.get('isAdmin', false) == false);
+        (signedInAs(userId) && memberCanCreateProfile());
       allow read: if isSignedIn();
       allow update: if isAdmin() ||
-        (signedInAs(userId) && request.resource.data.get('isAdmin', false) == resource.data.get('isAdmin', false));
+        (signedInAs(userId) && memberCanUpdateProfile());
       allow delete: if signedInAs(userId) || isAdmin();
     }
 
