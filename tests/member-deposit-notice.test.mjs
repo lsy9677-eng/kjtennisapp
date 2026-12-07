@@ -81,22 +81,32 @@ test('push preference is honored but administrators retain the receipt in their 
     await assert.rejects(callable({adminIds:[]}).run(payload),e=>e.code==='failed-precondition');
 });
 
-async function memberApp(rows= [row(10),row(11)],reported=[]){
+async function memberApp(rows= [row(10),row(11)],reported=[],options={}){
     const script=fs.readFileSync(new URL('../js/deposit-notice.js',import.meta.url),'utf8');
     const listeners={},elements=new Map(),calls=[];
+    const store=options.store||new Map();
+    const make=()=>({open:false,hidden:false,value:'',style:{},children:[],classList:{contains:()=>true},
+        showModal(){this.open=true;},close(){this.open=false;},addEventListener(){},setAttribute(){},
+        append(child){this.children.push(child);child.parent=this;},querySelector(){return make();}});
     const el=id=>{
-        if(!elements.has(id))elements.set(id,{open:false,hidden:false,value:'',style:{},
-            showModal(){this.open=true;},close(){this.open=false;},addEventListener(){}});
+        if(!elements.has(id))elements.set(id,make());
         return elements.get(id);
     };
+    const body=make();
+    const home=el('view-res'),panel=el('memberDepositBanner');
+    home.append(panel);panel.hidden=true;
+    const timers=new Map();let seq=0;
     const user={uid:'member'};
     const auth={currentUser:user,onAuthStateChanged(){}};
     const docs=list=>({size:list.length,docs:list.map(x=>({id:x.id,data:()=>x.d})),forEach(fn){this.docs.forEach(fn);}});
     let error=false,keys=[...reported];
     const query={where(){return this;},limit(){return this;},get:async()=>docs(rows)};
-    const context={document:{getElementById:el,visibilityState:'visible',addEventListener(){}},crypto:webcrypto,TextEncoder,Intl,
+    const context={document:{getElementById:el,visibilityState:'visible',body,addEventListener(){},
+        createElement:make,querySelector(){return body.children.find(x=>x.open)||el('depositNotice').open||null;},querySelectorAll:()=>[]},
+        setTimeout(fn){timers.set(++seq,fn);return seq;},clearTimeout(id){timers.delete(id);},
+        selected:options.selected||[],crypto:webcrypto,TextEncoder,Intl,
         Date:class extends Date{static now(){return now;}},APP_ENV:{mode:'production'},location:{origin:'https://example.test',hash:''},
-        sessionStorage:{getItem:()=>null},auth,currentUser:user,isAdmin:false,admPh:'0551234567',openMyResList(){},
+        sessionStorage:{getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value)},auth,currentUser:user,isAdmin:false,admPh:'0551234567',openMyResList(){calls.push('open-my-reservations');},
         db:{collection:()=>({...query,doc:id=>({get:async()=>({data:()=>rows.find(x=>x.id===id)?.d})})})},
         formatCourtTimeSummary:slots=>slots.map(x=>x.time).join(', '),navigator:{userAgent:'Android'},window:{
             addEventListener:(n,cb)=>{listeners[n]=cb;},
@@ -105,28 +115,45 @@ async function memberApp(rows= [row(10),row(11)],reported=[]){
         }};
     vm.createContext(context);vm.runInContext(script,context);
     listeners.DOMContentLoaded();await context.window.refreshMemberDepositBanner(user.uid,true);
-    return {el,window:context.window,calls,setError:()=>{error=true;}};
+    const reminder=body.children.find(x=>x.id==='memberDepositReminder');
+    return {el,home,panel,reminder,store,window:context.window,calls,setError:()=>{error=true;},
+        runTimers(){const queued=[...timers.values()];timers.clear();queued.forEach(fn=>fn());}};
 }
-test('home hides only after explicit accepted report; another pending reservation remains visible',async()=>{
+test('pending transfers show a dismissible popup outside the court grid and a group selection never sends a report',async()=>{
     const other=row(12,{requestId:'req_other1'});
     const app=await memberApp([row(10),row(11),other]);
-    assert.equal(app.el('memberDepositBanner').hidden,false);
-    await app.window.openMemberDepositNotice(id(10));
-    assert.equal(app.calls.length,0);
-    await app.el('depositReportSend').onclick();
-    assert.equal(app.calls.length,1);
-    assert.equal(app.el('memberDepositBanner').hidden,false);
-    assert.equal(app.el('memberDepositBannerOpen').textContent,'입금 완료 알리기');
-    assert.equal(app.el('depositReportSend').disabled,true);
-    const reOpened=await memberApp([row(10),row(11)],[key]);
-    assert.equal(reOpened.el('memberDepositBanner').hidden,true);
+    assert.equal(app.panel.parent,app.reminder);
+    assert.equal(app.reminder.open,true);
+    assert.equal(app.el('memberDepositBannerOpen').textContent,'내 예약에서 선택');
+    app.el('memberDepositBannerOpen').onclick();
+    assert.equal(app.reminder.open,false);
+    assert.deepEqual(app.calls,['open-my-reservations']);
+    await app.window.refreshMemberDepositBanner('member',true);
+    assert.equal(app.reminder.open,false);
+    const sameSession=await memberApp([row(10),row(11),other],[],{store:app.store});
+    assert.equal(sameSession.reminder.open,false);
 });
-test('one accepted report immediately hides its home prompt, without changing booking status; error leaves it available',async()=>{
+test('selection is never interrupted; dismissing the later popup keeps the report manual',async()=>{
+    const selected=[{c:1,t:10}];
+    const app=await memberApp(undefined,[],{selected});
+    assert.equal(app.reminder.open,false);
+    selected.length=0;
+    app.runTimers();
+    assert.equal(app.reminder.open,true);
+    app.panel.children.at(-1).onclick();
+    assert.equal(app.reminder.open,false);
+    assert.deepEqual(app.calls,[]);
+});
+test('a previously reported transfer is not prompted; a failed report can be retried',async()=>{
+    const reported=await memberApp(undefined,[key]);
+    assert.equal(reported.reminder.open,false);
     const app=await memberApp();
+    app.el('memberDepositBannerOpen').onclick();
+    assert.equal(app.reminder.open,false);
     await app.window.openMemberDepositNotice(id(10));await app.el('depositReportSend').onclick();
-    assert.equal(app.el('memberDepositBanner').hidden,true);
-    const failed=await memberApp();failed.setError();
+    assert.equal(app.calls.length,1);
+    assert.equal(app.el('depositReportSend').disabled,true);
+    const failed=await memberApp();failed.setError();failed.reminder.close();
     await failed.window.openMemberDepositNotice(id(10));await failed.el('depositReportSend').onclick();
-    assert.equal(failed.el('memberDepositBanner').hidden,false);
     assert.equal(failed.el('depositReportSend').disabled,false);
 });

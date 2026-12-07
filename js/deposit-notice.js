@@ -19,6 +19,7 @@
     const noticeKey='kj-pending-deposit-admin-link-v1';
     let adminLink=null, linkBusy=false, previewEpoch=0, bannerEpoch=0, lastCheck=null, preview=null;
     let receiptUid=null, receiptKeys=new Set(), bannerGroups=new Map();
+    let reminderDialog=null, reminderTimer=null, seenUid=null, seenGroups=new Set();
     const clientReportKey=d=>d.requestId+':'+d.at?.seconds+':'+d.at?.nanoseconds;
     function ownerReceipts(uid){
         if(receiptUid!==uid){receiptUid=uid;receiptKeys=new Set();}
@@ -34,13 +35,75 @@
         return known;
     }
     const reportText='관리자에게 입금 확인을 요청했어요. 아직 승인된 것은 아니에요.';
-    function renderBanner(uid){
-        if(!getMember(uid))return;
+    function stopReminderTimer(){
+        if(reminderTimer!==null)clearTimeout(reminderTimer);
+        reminderTimer=null;
+    }
+    function shownGroups(uid){
+        if(seenUid===uid)return seenGroups;
+        seenUid=uid;seenGroups=new Set();
+        try {
+            const stored=JSON.parse(sessionStorage.getItem('kj-deposit-reminder:'+uid));
+            if(Array.isArray(stored))seenGroups=new Set(stored.filter(key=>typeof key==='string').slice(-80));
+        } catch(_) {}
+        return seenGroups;
+    }
+    function createReminderDialog(){
+        const panel=$('memberDepositBanner');
+        if(!panel)return;
+        const dialog=document.createElement('dialog');
+        if(typeof dialog.showModal!=='function')return;
+        dialog.id='memberDepositReminder';
+        dialog.setAttribute('aria-labelledby','memberDepositReminderTitle');
+        dialog.style.cssText='width:min(400px,calc(100% - 28px));max-height:calc(100dvh - 28px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);';
+        const title=panel.querySelector('strong');
+        title.id='memberDepositReminderTitle';
+        panel.style.margin='0';
+        panel.style.border='0';
+        const later=document.createElement('button');
+        later.type='button';later.className='account-secondary';
+        later.textContent='나중에';later.autofocus=true;
+        later.onclick=()=>dialog.close();
+        panel.append(later);
+        dialog.append(panel);
+        document.body.append(dialog);
+        panel.hidden=false;
+        reminderDialog=dialog;
+    }
+    function canOpenReminder(){
+        return document.visibilityState==='visible'&&$('view-res')?.classList.contains('active')&&
+            (typeof selected==='undefined'||!selected.length)&&
+            !document.querySelector('dialog[open],#bookingResultDialog')&&
+            !Array.from(document.querySelectorAll('.modal-mask')).some(node=>getComputedStyle(node).display!=='none');
+    }
+    function renderBanner(uid,attempt=0){
+        if(!getMember(uid)||!reminderDialog)return;
+        stopReminderTimer();
         const groups=[...bannerGroups].filter(([key])=>!ownerReceipts(uid).has(key));
+        if(!groups.length){
+            if(reminderDialog.open)reminderDialog.close();
+            return;
+        }
         const button=$('memberDepositBannerOpen');
-        button.onclick=groups.length===1?()=>window.openMemberDepositNotice(groups[0][1]):()=>openMyResList();
+        button.onclick=()=>{
+            reminderDialog.close();
+            if(groups.length===1)void window.openMemberDepositNotice(groups[0][1]);
+            else openMyResList();
+        };
         button.textContent=groups.length===1?'입금 완료 알리기':'내 예약에서 선택';
-        $('memberDepositBanner').hidden=!groups.length;
+        const seen=shownGroups(uid);
+        if(reminderDialog.open||groups.every(([key])=>seen.has(key)))return;
+        if(!canOpenReminder()){
+            if(attempt<10&&document.visibilityState==='visible'&&$('view-res')?.classList.contains('active')){
+                reminderTimer=setTimeout(()=>renderBanner(uid,attempt+1),1000);
+            }
+            return;
+        }
+        // No report is sent by opening or closing the reminder. Only the existing
+        // amount confirmation in the report form can send an admin notice.
+        reminderDialog.showModal();
+        for(const [key] of groups)seen.add(key);
+        try{sessionStorage.setItem('kj-deposit-reminder:'+uid,JSON.stringify([...seen].slice(-80)));}catch(_){}
     }
     async function fingerprint(d){
         const original=JSON.stringify(['kj-deposit',d.requestId,d.uid,epoch(d.at),d.date,d.court,d.time]);
@@ -194,9 +257,12 @@
         }catch(e){if(still())$('depositNoticeStatus').textContent=e.message||'예약을 확인하지 못했어요.';}
     };
     window.refreshMemberDepositBanner=async function(uid=activeUser(),force=false){
-        const banner=$('memberDepositBanner');
-        if(!banner)return;
-        if(!getMember(uid)){banner.hidden=true;return;}
+        if(!reminderDialog)return;
+        if(!getMember(uid)){
+            stopReminderTimer();
+            if(reminderDialog.open)reminderDialog.close();
+            return;
+        }
         if(!force&&lastCheck?.uid===uid&&Date.now()-lastCheck.at<8000)return;
         lastCheck={uid,at:Date.now()};
         const seq=++bannerEpoch;
@@ -213,7 +279,7 @@
             if(seq!==bannerEpoch||!getMember(uid))return;
             bannerGroups=groups;
             renderBanner(uid);
-        }catch(_){if(seq===bannerEpoch)banner.hidden=true;}
+        }catch(_){if(seq===bannerEpoch)stopReminderTimer();}
     };
     window.onDepositProfileReady=uid=>{
         if(adminLink)void openAdminLink(uid);
@@ -223,6 +289,7 @@
         if(!$('depositNotice')||APP_ENV.mode==='blocked')return;
         try{adminLink=parseLink(sessionStorage.getItem(noticeKey));}catch(_){}
         captureLink();
+        createReminderDialog();
         $('depositAmount').addEventListener('input',renderPreview);
         $('depositCopyText').onclick=async()=>{
             const copied=await copy($('depositMessageBody').value);
@@ -241,7 +308,7 @@
                 if(!getMember(item.uid))return;
                 ownerReceipts(item.uid).add(item.key);
                 item.reported=true;
-                renderBanner(item.uid); // Remove just this reservation's reminder immediately.
+                renderBanner(item.uid); // Do not offer this reservation again after its report.
                 if(active())$('depositNoticeStatus').textContent=result.push===false?
                     '관리자 알림함에 요청을 남겼어요. 관리자 푸시가 꺼져 있어 필요하면 문자로도 알려 주세요.':reportText;
                 void window.refreshMemberDepositBanner(item.uid,true);
@@ -270,7 +337,8 @@
         auth.onAuthStateChanged(user=>{
             previewEpoch++;preview=null;
             $('depositNotice').close();$('depositLinkStatus').close();
-            bannerEpoch++;lastCheck=null;$('memberDepositBanner').hidden=true;
+            bannerEpoch++;lastCheck=null;stopReminderTimer();
+            if(reminderDialog?.open)reminderDialog.close();
             if(receiptUid!==user?.uid){receiptUid=user?.uid||null;receiptKeys=new Set();bannerGroups=new Map();}
             if(user&&currentUser?.uid===user.uid)window.onDepositProfileReady(user.uid);
             if(!user)fromLink();

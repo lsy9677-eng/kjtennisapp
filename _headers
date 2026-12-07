@@ -28,3 +28,6 @@
 
 /js/booking-push.js
   Cache-Control: no-cache, no-store, must-revalidate
+
+/js/deposit-notice.js
+  Cache-Control: no-cache, no-store, must-revalidate
