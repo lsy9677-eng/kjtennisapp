@@ -35,7 +35,13 @@ function backend(activate=true){
     const context={
         refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount,
         postIdOk:id=>/^[A-Za-z0-9]{20}$/.test(id),refundAccountPointers:collection('pointers'),refundPosts:{...collection('private'),where:checkedHistory},publicPosts:collection('posts'),
-        db:{collection,runTransaction:async fn=>fn(tx)},
+        db:{collection,runTransaction:async fn=>fn(tx),getAll:async(...args)=>{
+            const options=args.pop();
+            const fields=options.fieldMask;
+            queries.push({fields});
+            return args.map(ref=>({id:ref.id,exists:data.has(ref.key),data:()=>
+                Object.fromEntries(fields.map(field=>[field,data.get(ref.key)?.[field]]))}));
+        }},
         normalizeSettings:x=>x,ready:()=>true,settingsRef:'settings',seen:collection('seen'),
         idHash:x=>x,FieldValue:{serverTimestamp:()=>{const ms=++serial;return {toMillis:()=>ms};}},safeLine:x=>x,
         stageNotice:(_,n)=>notices.push(n),adminRole:async uid=>data.get('users/'+uid)?.isAdmin===true,
@@ -162,4 +168,86 @@ test('last account uses an owner-verified pointer; deleting a post or a foreign 
     b.data.set('pointers/stranger',{postId});
     assert.equal((await b.api('stranger',{action:'lastRefundAccount'})).account,null);
     assert.deepEqual(b.queries.map(q=>q.uid),['member','stranger']);
+});
+
+test('only authorized administrators can retrieve page names and refund status without bank or body fields',async()=>{
+    const b=backend();
+    await b.submit();
+    for(const uid of ['member','stranger'])
+        await assert.rejects(b.api(uid,{action:'adminRefundRows',postIds:[postId]}),{code:'permission-denied'});
+    assert.equal(b.queries.length,0);
+    await assert.rejects(b.api('admin',{action:'adminRefundRows',postIds:Array(101).fill(postId)}),{code:'invalid-argument'});
+    const r=await b.api('admin',{action:'adminRefundRows',postIds:[postId,postId,'AbCd1234567890EfGhIk']});
+    assert.deepEqual(JSON.parse(JSON.stringify(r)),{rows:[{id:postId,author:'테스트예약자',completed:false}]});
+    assert.deepEqual(Array.from(b.queries[0].fields),['author','refundCompleted']);
+    assert.equal(b.data.get('posts/'+postId).author,'회원');
+    assert.equal((await b.open('admin')).refundCompleted,false);
+    assert.equal('refundCompleted' in await b.open('member'),false);
+});
+test('administrator can mark and reopen a private refund request without deleting it or sending notices',async()=>{
+    const b=backend();
+    await b.submit();
+    const request=(uid,completed,id=postId)=>b.api(uid,{action:'setRefundCompleted',postId:id,completed});
+    const count=b.notices.length;
+    await assert.rejects(request('member',true),{code:'permission-denied'});
+    await assert.rejects(request('admin','true'),{code:'invalid-argument'});
+    await assert.rejects(request('admin',true,'AbCd1234567890EfGhIk'),{code:'not-found'});
+    assert.equal((await request('admin',true)).completed,true);
+    const at=b.data.get('private/'+postId).refundCompletedAt;
+    assert.equal(b.data.get('private/'+postId).refundCompletedBy,'admin');
+    assert.equal((await b.open('admin')).refundCompleted,true);
+    await request('admin',true);
+    assert.equal(b.data.get('private/'+postId).refundCompletedAt,at);
+    assert.equal((await request('admin',false)).completed,false);
+    assert.equal(b.data.get('private/'+postId).refundReopenedBy,'admin');
+    assert.equal(b.data.get('private/'+postId).refundCompletedAt,at);
+    assert.equal((await b.open('admin')).content,secret);
+    assert.equal('refundCompleted' in b.data.get('posts/'+postId),false);
+    assert.equal(b.notices.length,count);
+});
+
+test('administrator list renders author as plain text and cancels a stale previous-user response',async()=>{
+    const author={textContent:'회원',dataset:{}};
+    const badge={textContent:'',hidden:true};
+    const card={isConnected:true,querySelector:key=>key.includes('author')?author:badge};
+    const list={contains:node=>node===card};
+    let resolve;
+    const context={boardLoadSeq:1,auth:{currentUser:{uid:'admin'}},isAdmin:true,
+        bookingRefundPost:async()=>new Promise(r=>{resolve=r;})};
+    const fill=vm.runInNewContext(slice(board,'const refundStatusSaving','// ===== renderOnePost =====')+'\nfillAdminRefundRows',context);
+    const cards=new Map([[postId,card]]);
+    const stale=fill(list,1,cards);
+    context.auth.currentUser={uid:'member'};
+    resolve({rows:[{id:postId,author:'보이면 안 되는 이름',completed:true}]});
+    await stale;
+    assert.equal(author.textContent,'회원');
+    assert.equal(badge.hidden,true);
+    context.auth.currentUser={uid:'admin'};
+    const current=fill(list,1,cards);
+    resolve({rows:[{id:postId,author:'<이름>',completed:true}]});
+    await current;
+    assert.equal(author.textContent,'<이름>');
+    assert.equal(badge.textContent,'환불 완료');
+});
+test('refund detail shows the admin-only control and updates its label after saving',async()=>{
+    const elements=new Map(['refundAdminControls','refundAdminAction','refundAdminState','refundAdminFeedback'].map(id=>[id,{}]));
+    const post={privateRefund:true,canCopyRefund:true,refundCompleted:false};
+    const api=[];
+    const c={document:{getElementById:id=>elements.get(id)},auth:{currentUser:{uid:'admin'}},isAdmin:true,
+        currPostId:postId,currPost:post,confirm:()=>true,loadPosts:()=>{},
+        bookingRefundPost:async(action,data)=>{api.push([action,data.postId,data.completed]);return {completed:data.completed};}};
+    const render=vm.runInNewContext(slice(board,'const refundStatusSaving','// ===== renderOnePost =====')+'\nrenderRefundAdminControls',c);
+    const button=elements.get('refundAdminAction'), badge=elements.get('refundAdminState');
+    render(postId,post);
+    assert.equal(button.textContent,'환불 완료로 표시');
+    await button.onclick();
+    assert.deepEqual(api,[['setRefundCompleted',postId,true]]);
+    assert.equal(badge.textContent,'환불 완료');
+    assert.equal(button.textContent,'처리 대기로 되돌리기');
+    await button.onclick();
+    assert.equal(badge.textContent,'처리 대기');
+    c.isAdmin=false;
+    render(postId,post);
+    assert.equal(elements.get('refundAdminControls').hidden,true);
+    assert.equal(button.onclick,null);
 });

@@ -449,9 +449,11 @@ function fetchNormalPosts(list, loadSeq, activeFilter, noticeFailed = false) {
         list.setAttribute('aria-busy','false');list.dataset.listState = 'ready';
         if (noticeFailed) renderListState(list, {kind:'error',title:'공지사항을 불러오지 못했어요',detail:'아래 게시글은 확인할 수 있어요. 공지사항은 다시 불러와 주세요.',actionLabel:'다시 불러오기',action:() => loadPosts(true),append:true});
         let renderedCount = 0;
+        const refundCards = new Map();
         snap.forEach(doc => {
             if (fixedNoticeIds.has(doc.id)) return;
-            renderOnePost(doc, list, false);
+            const card=renderOnePost(doc, list, false);
+            if(isAdmin&&doc.data().privateRefund===true&&/^[A-Za-z0-9]{20}$/.test(doc.id))refundCards.set(doc.id,card);
             renderedCount++;
         });
 
@@ -460,6 +462,7 @@ function fetchNormalPosts(list, loadSeq, activeFilter, noticeFailed = false) {
         }
 
         updateBoardPageUI(snap.size);
+        void fillAdminRefundRows(list,loadSeq,refundCards);
 
     }).catch(err => {
         if (loadSeq !== boardLoadSeq) return;
@@ -467,6 +470,116 @@ function fetchNormalPosts(list, loadSeq, activeFilter, noticeFailed = false) {
         updateBoardPageUI(0);
         renderListState(list, {kind:'error',title:'게시글을 불러오지 못했어요',detail:'연결 상태를 확인한 뒤 다시 시도해 주세요.',actionLabel:'다시 불러오기',action:() => loadPosts(true),append:fixedNoticeIds.size > 0});
     });
+}
+
+const refundStatusSaving = new Set();
+
+function refundStatusLabel(completed) {
+    return completed ? '환불 완료' : '처리 대기';
+}
+
+function setRefundStatusBadge(badge, completed) {
+    badge.textContent=refundStatusLabel(completed);
+    badge.className='refund-state '+(completed?'refund-state-done':'refund-state-pending');
+    badge.hidden=false;
+}
+
+async function fillAdminRefundRows(list, loadSeq, cards) {
+    const viewer=auth.currentUser?.uid;
+    if(!isAdmin||!viewer||!cards.size||typeof bookingRefundPost!=='function')return;
+    const current=()=>isAdmin&&auth.currentUser?.uid===viewer&&loadSeq===boardLoadSeq;
+    try{
+        const result=await bookingRefundPost('adminRefundRows',{postIds:[...cards.keys()]});
+        if(!current())return;
+        for(const row of result?.rows||[]){
+            const card=cards.get(row.id);
+            if(!card?.isConnected||!list.contains(card))continue;
+            const author=card.querySelector('[data-board-author]');
+            author.textContent=row.author||'회원';
+            author.dataset.refundAdminAuthor='true';
+            setRefundStatusBadge(card.querySelector('[data-refund-state]'),row.completed===true);
+        }
+    }catch(_){
+        if(current())for(const card of cards.values()){
+            const author=card.querySelector('[data-board-author]');
+            author.dataset.refundAdminAuthor='true';
+            const badge=card.querySelector('[data-refund-state]');
+            badge.textContent='상태 확인 안 됨';
+            badge.hidden=false;
+        }
+    }
+}
+
+function clearAdminRefundRows() {
+    ++boardLoadSeq;
+    for(const marker of document.querySelectorAll('[data-refund-admin-author]')){
+        marker.textContent='회원';
+        delete marker.dataset.refundAdminAuthor;
+        const badge=marker.parentElement.querySelector('[data-refund-state]');
+        badge.hidden=true;
+        badge.textContent='';
+    }
+    const controls=document.getElementById('refundAdminControls');
+    if(controls)controls.hidden=true;
+    if(currPost?.privateRefund&&currPost.canCopyRefund===true){
+        currPost=null;
+        currPostId=null;
+        document.getElementById('vAuthor').textContent='';
+        document.getElementById('vContent').textContent='';
+        const copy=document.getElementById('copyRefundAccount');
+        copy.hidden=true;
+        copy.onclick=null;
+        document.getElementById('copyRefundStatus').textContent='';
+        closeModal('modalView');
+    }
+}
+
+function renderRefundAdminControls(id, post) {
+    const controls=document.getElementById('refundAdminControls');
+    if(!controls)return;
+    const button=document.getElementById('refundAdminAction');
+    const badge=document.getElementById('refundAdminState');
+    const feedback=document.getElementById('refundAdminFeedback');
+    controls.hidden=true;
+    button.onclick=null;
+    button.disabled=false;
+    feedback.textContent='';
+    const viewer=auth.currentUser?.uid;
+    if(!viewer||!isAdmin||!post.privateRefund||post.canCopyRefund!==true||typeof post.refundCompleted!=='boolean')return;
+    const current=()=>isAdmin&&auth.currentUser?.uid===viewer&&currPostId===id&&currPost===post;
+    const refresh=()=>{
+        setRefundStatusBadge(badge,post.refundCompleted);
+        button.textContent=post.refundCompleted?'처리 대기로 되돌리기':'환불 완료로 표시';
+        button.disabled=refundStatusSaving.has(id);
+    };
+    controls.hidden=false;
+    refresh();
+    button.onclick=async()=>{
+        if(!current()||refundStatusSaving.has(id))return;
+        const completed=!post.refundCompleted;
+        if(!confirm(completed?'이미 송금하셨나요? 이 버튼은 글에 환불 완료를 표시할 뿐, 돈을 보내지 않습니다.':'이 글의 표시를 처리 대기로 되돌릴까요? 송금 내역에는 영향이 없습니다.'))return;
+        refundStatusSaving.add(id);
+        refresh();
+        feedback.textContent='저장하는 중…';
+        try{
+            const result=await bookingRefundPost('setRefundCompleted',{postId:id,completed});
+            if(typeof result?.completed!=='boolean')throw new Error('unknown status');
+            if(isAdmin&&auth.currentUser?.uid===viewer)loadPosts(true);
+            if(current()){
+                post.refundCompleted=result.completed;
+                feedback.textContent='저장했어요.';
+            }else if(isAdmin&&auth.currentUser?.uid===viewer&&currPostId===id&&currPost?.privateRefund){
+                currPost.refundCompleted=result.completed;
+            }
+        }catch(_){
+            if(current())feedback.textContent='상태를 저장하지 못했어요. 다시 시도해 주세요.';
+        }finally{
+            refundStatusSaving.delete(id);
+            if(current())refresh();
+            else if(isAdmin&&auth.currentUser?.uid===viewer&&currPostId===id&&currPost?.privateRefund)
+                renderRefundAdminControls(id,currPost);
+        }
+    };
 }
 
 // ===== renderOnePost =====
@@ -532,13 +645,18 @@ function renderOnePost(doc, listElement, isFixedNotice) {
             </span>
         </div>
         <div style="font-size:0.8rem;color:#94a3b8; display:flex; justify-content:space-between;">
-            <span>${p.author.substring(0,1)}**</span> <span>${dateStr}</span>
+            <span class="board-post-byline"><span data-board-author></span><span class="refund-state" data-refund-state hidden></span></span> <span>${dateStr}</span>
         </div>`;
     
+    const author=typeof p.author==='string'?p.author.trim():'';
+    div.querySelector('[data-board-author]').textContent=p.privateRefund===true?'회원':
+        author?author.slice(0,1)+'**':'작성자 미표시';
+
     // [중요] 클릭 시 비밀번호 체크 함수 호출
     div.onclick = () => checkSecretAndShow(p.id, p, isSecret);
     
     listElement.appendChild(div);
+    return div;
 }
 
 // ===== changeBoardPageSize =====
@@ -663,6 +781,7 @@ function showPost(id, d) {
     document.getElementById('vTitle').innerText = d.title;
     document.getElementById('vAuthor').innerText = d.author;
     document.getElementById('vContent').innerText = d.content;
+    renderRefundAdminControls(id,d);
     const copy=document.getElementById('copyRefundAccount');
     const copyStatus=document.getElementById('copyRefundStatus');
     const account=isAdmin&&d.privateRefund&&d.canCopyRefund===true?readRefundAccount(d.content):'';

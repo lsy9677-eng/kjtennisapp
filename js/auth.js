@@ -336,7 +336,10 @@ function initAuthStateListener() {
     /* [수정] 로그인 상태 변경 감지 */
     auth.onAuthStateChanged(user => {
         syncDeveloperSession(user);
-        if (user?.uid !== currentUser?.uid) clearLoginEmailChangeFields(true);
+        if (user?.uid !== currentUser?.uid) {
+            clearLoginEmailChangeFields(true);
+            if (typeof clearAdminRefundRows === 'function') clearAdminRefundRows();
+        }
         const btnSet = document.getElementById('btnSet');
         const btnMyRes = document.getElementById('btnMyRes');
 
@@ -353,8 +356,10 @@ function initAuthStateListener() {
                 const prevCitizen = currentUser ? !!currentUser.isCitizen : false;
                 const prevStatus = currentUser ? (currentUser.verifStatus || '') : '';
 
+                const hadRefundAdminRole = currentUser?.isAdmin === true;
                 currentUser = doc.data() || {};
                 currentUser.uid = user.uid;
+                if (hadRefundAdminRole && currentUser.isAdmin !== true && typeof clearAdminRefundRows === 'function') clearAdminRefundRows();
                 isAdmin = isDeveloperAccount() || !!currentUser.isAdmin || localStorage.getItem('isAdm') === 'true';
                 syncBookingAccessUI();
             
@@ -617,6 +622,7 @@ function sendResetEmail() {
         if(confirm("로그아웃 하시겠습니까?")) {
             localStorage.removeItem('isAdm');
             isAdmin = false;
+            if (typeof clearAdminRefundRows === 'function') clearAdminRefundRows();
             const disconnect = typeof window.disconnectBookingPushBeforeLogout === 'function'
                 ? window.disconnectBookingPushBeforeLogout() : null;
             Promise.resolve(disconnect).then(() => auth.signOut()).then(() => {

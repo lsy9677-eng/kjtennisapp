@@ -111,9 +111,17 @@
 }
 </style>
 <style>
-#memberCancelBar[hidden], #copyRefundAccount[hidden]{display:none!important}
+#memberCancelBar[hidden], #copyRefundAccount[hidden], #refundAdminControls[hidden], .refund-state[hidden]{display:none!important}
 #memberCancelBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;margin:8px 0;border:2px solid #c2410c;border-radius:10px}
 #memberCancelBar .btn-sm{min-height:40px}
+.board-post-byline,.refund-admin-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.refund-state{display:inline-block;padding:2px 7px;border-radius:999px;font-size:.75rem;font-weight:700;white-space:nowrap}
+.refund-state-done{background:#dcfce7;color:#166534}
+.refund-state-pending{background:#ffedd5;color:#9a3412}
+#refundAdminControls{margin:10px 0 16px;border:1px solid #94a3b8;border-radius:10px;padding:12px}
+#refundAdminAction{min-height:40px;margin:8px 0}
+#refundAdminControls small{display:block}
+#refundAdminFeedback{margin:4px 0 0}
 .data-cell.member-cancel-selected{position:relative;outline:3px solid #f59e0b;outline-offset:-3px}
 .data-cell.member-cancel-selected::after{content:"✓";position:absolute;top:1px;right:3px;color:white;background:#92400e;border-radius:6px;padding:0 3px;pointer-events:none}
 </style>
@@ -776,6 +784,12 @@ body.dark-mode .booking-inbox-unread{color:#fca5a5}
 <div id="vContent" style="background:#f8fafc; padding:16px; border-radius:12px; min-height:100px; font-size:0.95rem; line-height:1.6; border:1px solid #f1f5f9;"></div>
 <button type="button" class="btn-sm bg-gray" id="copyRefundAccount" style="margin-top:8px" hidden>환불계좌 복사</button>
 <p id="copyRefundStatus" role="status"></p>
+<div id="refundAdminControls" hidden>
+  <div class="refund-admin-heading"><strong>환불 처리 상태</strong><span id="refundAdminState" class="refund-state"></span></div>
+  <button type="button" id="refundAdminAction" class="btn-sm bg-gray"></button>
+  <small>환불 송금은 직접 진행해 주세요. 이 버튼은 게시글의 상태만 바꿉니다.</small>
+  <p id="refundAdminFeedback" role="status"></p>
+</div>
 <div id="vFileArea" style="display:none; margin-top:15px; background:#f0f9ff; padding:12px; border-radius:8px; border:1px solid #bae6fd;">
 <span style="font-size:0.8rem; color:#64748b; display:block; margin-bottom:4px;">📎 첨부파일</span>
 <a href="#" id="vFileLink" style="text-decoration:none; color:#0284c7; font-weight:bold; display:flex; align-items:center; gap:6px;" target="_blank">
@@ -1162,7 +1176,7 @@ body.dark-mode .booking-inbox-unread{color:#fca5a5}
 <script src="./js/utils.js?v=20260619-step20"></script>
 <script src="./js/policy-settings.js?v=20260716-policy-v1"></script>
 <script src="./js/reservation-data.js?v=20261207-court-refresh"></script>
-<script src="./js/auth.js?v=20261207-deposit-flow"></script>
+<script src="./js/auth.js?v=20261208-refund-session"></script>
 <script src="./js/calendar.js?v=20261207-member-cancel"></script>
 <script src="./js/reservation-ui.js?expiry-guard=1&v=20261207-batch-selection"></script>
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
@@ -3784,7 +3798,7 @@ let scoreChart = null;
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-push"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-push"></script>
-<script src="./js/board.js?v=20261207-refund-details"></script>
+<script src="./js/board.js?v=20261208-refund-status"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
 <div class="modal-win" style="max-width:96vw; width:96vw; padding:14px;">

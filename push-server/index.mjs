@@ -267,13 +267,43 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             return {saved:true,queued:admins.length>0,slots};
         });
     }
+    case 'adminRefundRows': {
+        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+        const ids=data.postIds;
+        if(!Array.isArray(ids)||!ids.length||ids.length>100||!ids.every(postIdOk))
+            throw new HttpsError('invalid-argument','게시판을 새로고침해 주세요.');
+        const docs=await db.getAll(...[...new Set(ids)].map(id=>refundPosts.doc(id)),{fieldMask:['author','refundCompleted']});
+        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+        return {rows:docs.filter(doc=>doc.exists).map(doc=>{
+            const post=doc.data();
+            return {id:doc.id,author:safeLine(post.author,40)||'회원',completed:post.refundCompleted===true};
+        })};
+    }
+    case 'setRefundCompleted': {
+        if(!postIdOk(data.postId)||typeof data.completed!=='boolean')
+            throw new HttpsError('invalid-argument','요청 글과 처리 상태를 확인해 주세요.');
+        const ref=refundPosts.doc(data.postId);
+        return db.runTransaction(async tx=>{
+            const profile=(await tx.get(db.collection('users').doc(uid))).data();
+            if(profile?.isAdmin!==true)throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+            const post=(await tx.get(ref)).data();
+            if(!post)throw new HttpsError('not-found','이미 삭제됐거나 확인할 수 없는 요청 글입니다.');
+            const completed=data.completed;
+            if((post.refundCompleted===true)!==completed){
+                const at=FieldValue.serverTimestamp();
+                tx.update(ref,completed?{refundCompleted:true,refundCompletedAt:at,refundCompletedBy:uid}:
+                    {refundCompleted:false,refundReopenedAt:at,refundReopenedBy:uid});
+            }
+            return {completed};
+        });
+    }
     case 'refundPost': {
         if(!postIdOk(data.postId))throw new HttpsError('invalid-argument','유효하지 않은 게시글입니다.');
         const post=(await refundPosts.doc(data.postId).get()).data();
         const admin=post&&await adminRole(uid);
         if(!post||(post.uid!==uid&&!admin))throw new HttpsError('not-found','이 계정에서 열 수 있는 게시글이 아닙니다.');
         return {title:post.title,content:post.content,author:post.author,category:'취소/환불',privateRefund:true,
-            own:post.uid===uid,canCopyRefund:admin===true};
+            own:post.uid===uid,canCopyRefund:admin===true,...(admin?{refundCompleted:post.refundCompleted===true}:{})};
     }
     case 'deleteRefundPost': {
         if(!postIdOk(data.postId))throw new HttpsError('invalid-argument','유효하지 않은 게시글입니다.');
