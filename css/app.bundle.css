@@ -4185,30 +4185,18 @@ body.admin-mode #view-res.content-area.active > #adminToolbar.admin-toolbar-lega
     margin:0 0 2px 2px;
   }
 
-  body:has(#view-list.content-area.active) #view-list > div:first-child{
-    display:grid !important;
-    grid-template-columns:repeat(4,minmax(0,1fr)) !important;
-    gap:8px !important;
-    padding:0 !important;
-    margin:0 !important;
+  /* The whole panel scrolls; the toolbar must keep every wrapped row visible. */
+  #view-list.content-area.active > #adminResListToolbar{
+    flex:0 0 auto;
+    padding:10px;
+    border:1px solid #e2e8f0;
+    border-radius:14px;
+    background:#f8fafc;
   }
 
-  body:has(#view-list.content-area.active) #view-list > div:first-child .btn-sm{
-    height:42px !important;
-    border-radius:14px !important;
-    font-size:.86rem !important;
-    box-shadow:none !important;
-  }
-
-  body:has(#view-list.content-area.active) #view-list > div:nth-child(2){
-    margin:0 !important;
-    padding:16px !important;
-    border-radius:20px !important;
-    border:1px solid #e2e8f0 !important;
-    background:#f8fafc !important;
-    flex:1 1 auto !important;
-    min-height:0 !important;
-    overflow:auto !important;
+  #adminResListToolbar > .btn-sm{
+    min-height:36px;
+    white-space:nowrap;
   }
 
   body:has(#view-list.content-area.active) #view-list .pagination-bar{
@@ -4357,7 +4345,7 @@ body.admin-mode #view-res.content-area.active > #adminToolbar.admin-toolbar-lega
     color:#f8fafc !important;
   }
 
-  body.dark-mode:has(#view-list.content-area.active) #view-list > div:nth-child(2),
+  body.dark-mode #view-list.content-area.active > #adminResListToolbar,
   body.dark-mode:has(#view-board.content-area.active) #boardPageBar{
     background:#0f172a !important;
     border-color:#334155 !important;

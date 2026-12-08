@@ -16,7 +16,7 @@
 <meta content="yes" name="apple-mobile-web-app-capable"/>
 <meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"/>
 <meta content="#14233d" name="theme-color"/>
-<link href="./css/app.bundle.css?v=20261207-court-refresh-fit" rel="stylesheet"/>
+<link href="./css/app.bundle.css?v=20261208-admin-list-toolbar" rel="stylesheet"/>
 <style>
 #bookingPushDialog .push-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin:0;font-size:.95rem;font-weight:700;color:inherit;cursor:pointer}
 #bookingPushDialog .push-switch-control{display:inline-flex;align-items:center;gap:7px;position:relative;flex:none}
@@ -368,7 +368,7 @@ body.dark-mode .booking-inbox-unread{color:#fca5a5}
 </div>
 <div class="content-area" id="view-list">
 <p class="settings-section" id="bookingAdminNoticeHint" role="status" tabindex="-1" hidden></p>
-<div style="margin: 0 0 10px 0; display:flex; gap:6px; padding:10px; flex-wrap:wrap;">
+<div id="adminResListToolbar" style="margin: 0 0 10px 0; display:flex; gap:6px; padding:10px; flex-wrap:wrap;">
 <button class="btn-sm bg-blue" id="btnListAll" onclick="loadAllRes('all')" style="flex:1; min-width:70px;">전체</button>
 <button class="btn-sm bg-gray" id="btnListGen" onclick="loadAllRes('general')" style="flex:1; min-width:70px;">일반</button>
 <button class="btn-sm bg-gray" id="btnListPend" onclick="loadAllRes('pending')" style="flex:1; min-width:70px;">가승인</button>
