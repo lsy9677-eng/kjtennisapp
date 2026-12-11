@@ -101,3 +101,42 @@ test('board preview author buttons stop title navigation, are admin-only, and co
     assert.equal(ids.boardAuthorSms.href,undefined);
     assert.equal(ids.boardAuthorRows.children.length,0);
 });
+
+test('comment composer shows contact shortcuts only to admin and discards an obsolete post or account response',async()=>{
+    const source=readFileSync(new URL('../js/board.js',import.meta.url),'utf8');
+    const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+    assert.match(page,/<section id="boardCommentContact"[^>]* hidden>/);
+    assert.match(page,/id==='modalView'[^\n]+clearBoardCommentContact\(\)/);
+    const ids=Object.fromEntries(['boardCommentContact','boardCommentContactActions','boardCommentContactStatus',
+        'boardCommentContactRetry','boardCommentSms','boardCommentCall'].map(id=>[id,{hidden:true,removeAttribute(key){delete this[key];}}]));
+    const requests=[];
+    const context=vm.createContext({auth:{currentUser:{uid:'manager'}},isAdmin:false,currPostId:'first',
+        document:{getElementById:id=>ids[id]},
+        canUseBoardAuthorMenu:()=>context.isAdmin,
+        requestBoardAuthor:(action,id)=>new Promise(resolve=>requests.push({action,id,resolve}))
+    });
+    vm.runInContext(source.slice(source.indexOf('let boardCommentContactSeq='),source.indexOf('// ===== showPost =====')),context);
+    await context.showBoardCommentContact('first');
+    assert.equal(ids.boardCommentContact.hidden,true);
+    assert.equal(requests.length,0);
+    context.isAdmin=true;
+    const first=context.showBoardCommentContact('first');
+    context.currPostId='second';
+    const second=context.showBoardCommentContact('second');
+    requests[0].resolve({phone:'01000000000'});
+    await first;
+    assert.equal(ids.boardCommentSms.href,undefined);
+    assert.deepEqual(requests.map(({action,id})=>[action,id]),[['contact','first'],['contact','second']]);
+    requests[1].resolve({phone:'01011111111'});
+    await second;
+    assert.equal(ids.boardCommentContactActions.hidden,false);
+    assert.equal(ids.boardCommentSms.href,'sms:01011111111');
+    assert.equal(ids.boardCommentCall.href,'tel:01011111111');
+    context.isAdmin=false;
+    let blocked=false;
+    ids.boardCommentCall.onclick({preventDefault(){blocked=true;}});
+    assert.equal(blocked,true);
+    context.clearBoardCommentContact();
+    assert.equal(ids.boardCommentContact.hidden,true);
+    assert.equal(ids.boardCommentSms.href,undefined);
+});

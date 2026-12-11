@@ -518,6 +518,7 @@ async function fillAdminRefundRows(list, loadSeq, cards) {
 
 function clearAdminRefundRows() {
     resetBoardAuthorMenu();
+    clearBoardCommentContact();
     const detailAuthor=document.getElementById('vAuthor');
     if(detailAuthor)detailAuthor.textContent=detailAuthor.textContent;
     for(const author of document.querySelectorAll('[data-board-author]'))author.textContent=author.textContent;
@@ -966,6 +967,55 @@ async function openBoardAuthorMenu(id,label){
     }catch(error){if(active())status.textContent=error.message;}
 }
 
+let boardCommentContactSeq=0;
+function clearBoardCommentContact(){
+    ++boardCommentContactSeq;
+    const panel=document.getElementById('boardCommentContact');
+    if(!panel)return;
+    panel.hidden=true;
+    document.getElementById('boardCommentContactActions').hidden=true;
+    document.getElementById('boardCommentContactStatus').textContent='';
+    const retry=document.getElementById('boardCommentContactRetry');
+    retry.hidden=true;
+    retry.onclick=null;
+    for(const id of ['boardCommentSms','boardCommentCall']){
+        const link=document.getElementById(id);
+        link.removeAttribute('href');
+        link.onclick=null;
+    }
+}
+async function showBoardCommentContact(postId){
+    clearBoardCommentContact();
+    if(!postId||!canUseBoardAuthorMenu())return;
+    const viewer=auth.currentUser.uid, seq=boardCommentContactSeq;
+    const panel=document.getElementById('boardCommentContact');
+    if(!panel)return;
+    const status=document.getElementById('boardCommentContactStatus');
+    const retry=document.getElementById('boardCommentContactRetry');
+    const active=()=>!panel.hidden&&seq===boardCommentContactSeq&&currPostId===postId&&
+        canUseBoardAuthorMenu()&&auth.currentUser?.uid===viewer;
+    panel.hidden=false;
+    status.textContent='글 작성자의 등록 연락처 확인 중…';
+    try{
+        const result=await requestBoardAuthor('contact',postId);
+        if(!active())return;
+        if(result.unlinked){status.textContent='작성자 계정이 확인되지 않은 글이에요.';return;}
+        if(!/^0\d{8,10}$/.test(result.phone||'')){status.textContent='글 작성자의 등록 연락처가 없어요.';return;}
+        for(const [id,scheme] of [['boardCommentSms','sms:'],['boardCommentCall','tel:']]){
+            const link=document.getElementById(id);
+            link.href=scheme+result.phone;
+            link.onclick=event=>{if(!active())event.preventDefault();};
+        }
+        status.textContent='';
+        document.getElementById('boardCommentContactActions').hidden=false;
+    }catch(error){
+        if(!active())return;
+        status.textContent=error.message;
+        retry.hidden=false;
+        retry.onclick=()=>{if(active())void showBoardCommentContact(postId);};
+    }
+}
+
 // ===== showPost =====
 function showPost(id, d) {
     currPostId = id; currPost = d;
@@ -1011,6 +1061,7 @@ function showPost(id, d) {
     
     loadComments();
     openModal('modalView');
+    void showBoardCommentContact(id);
 }
 
 // ===== saveComment =====

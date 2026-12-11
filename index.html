@@ -154,6 +154,18 @@
 .board-author-dialog :is(button,a):focus-visible{outline:3px solid #7c9aff;outline-offset:2px}
 body.dark-mode .board-author-dialog{--ba-ink:#e7edff;--ba-panel:#172137;--ba-muted:#bdc9e1;--ba-rule:#33415d;--ba-soft:#212e48;--ba-focus:#b8c9ff}
 @media(max-width:420px){.ba-head,.ba-content,.ba-footer{padding-inline:14px}}
+#boardCommentContact[hidden],#boardCommentContact [hidden]{display:none!important}
+#boardCommentContact{grid-column:1/-1;margin-top:3px;padding:11px;border:1px solid var(--court-line,#dbe6f4);border-radius:12px;background:var(--court-soft,#f4f7fc)}
+#boardCommentContactHeading{margin:0 0 7px;font-size:.82rem;font-weight:750;color:var(--court-ink,#172542)}
+#boardCommentContactStatus{margin:0;color:var(--court-muted,#52627c);font-size:.78rem;line-height:1.45}
+#boardCommentContactStatus:empty{display:none}
+#boardCommentContactActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#boardCommentContactActions a,#boardCommentContactRetry{display:flex;align-items:center;justify-content:center;min-height:40px;padding:7px 5px;border:1px solid transparent;border-radius:8px;text-align:center;text-decoration:none;font:inherit;font-size:.83rem;font-weight:750;cursor:pointer}
+#boardCommentSms{background:#eaf1ff;color:#18429e}
+#boardCommentCall{background:#e5f6ec;color:#136443}
+#boardCommentContactRetry{margin-top:7px;color:#18429e;background:#eaf1ff}
+#boardCommentContact :is(a,button):focus-visible{outline:3px solid #6a91ff;outline-offset:2px}
+body.dark-mode #boardCommentContact{background:#212e48;border-color:#33415d}
 .board-post-meta #vAuthor{color:inherit;font-weight:700}
 .board-post-byline,.refund-admin-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .refund-state{display:inline-block;padding:2px 7px;border-radius:999px;font-size:.75rem;font-weight:700;white-space:nowrap}
@@ -847,6 +859,15 @@ body.dark-mode .booking-inbox-unread{color:#fca5a5}
 <div class="board-comment-field"><label for="cmtPw">댓글 비밀번호</label><input class="cmt-inp" id="cmtPw" placeholder="삭제 시 사용" type="password" autocomplete="new-password"/></div>
 <div class="board-comment-field board-comment-content"><label for="cmtTxt">댓글 내용</label><textarea class="cmt-inp" id="cmtTxt" rows="3" placeholder="댓글을 남겨 주세요"></textarea></div>
 <button type="button" class="board-comment-submit" onclick="saveComment()">댓글 등록</button>
+<section id="boardCommentContact" aria-labelledby="boardCommentContactHeading" hidden>
+  <h4 id="boardCommentContactHeading">글 작성자에게 직접 연락 · 관리자</h4>
+  <p id="boardCommentContactStatus" role="status"></p>
+  <div id="boardCommentContactActions" hidden>
+    <a id="boardCommentSms">문자 보내기</a>
+    <a id="boardCommentCall">전화하기</a>
+  </div>
+  <button type="button" id="boardCommentContactRetry" hidden>연락처 다시 확인</button>
+</section>
 </div>
 <div class="cmt-list" id="commentList" aria-live="polite"></div>
 </section>
@@ -3409,6 +3430,7 @@ async function cancelFromList(id, coll) {
     function closeModal(id) {
         if(id==='modalUserSettings' && typeof clearLoginEmailChangeFields==='function')clearLoginEmailChangeFields(true);
         if(id==='modalWrite' && typeof clearSecureRefundWrite==='function')clearSecureRefundWrite();
+        if(id==='modalView' && typeof clearBoardCommentContact==='function')clearBoardCommentContact();
         if(id==='modalRefund')document.getElementById('refundAccountForm')?.reset();
         document.getElementById(id).style.display = 'none';
     }
@@ -3840,7 +3862,7 @@ let scoreChart = null;
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-push"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-push"></script>
-<script src="./js/board.js?v=20261211-author-reservation-cards"></script>
+<script src="./js/board.js?v=20261211-comment-admin-contact"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
 <div class="modal-win" style="max-width:96vw; width:96vw; padding:14px;">
