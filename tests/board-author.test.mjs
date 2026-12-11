@@ -142,11 +142,15 @@ test('comment composer shows contact shortcuts only to admin and discards an obs
 });
 
 test('manual notification only queues after an admin confirms verified recipient and content',async()=>{
+    const source=readFileSync(new URL('../js/utils.js',import.meta.url),'utf8');
+    const buildSlotLockId=vm.runInNewContext(source.match(/function buildSlotLockId\([^]*?\n\}/)[0]+'\nbuildSlotLockId');
+    const realSlotId=buildSlotLockId('국제','2026-12-11',7,12);
+    assert.equal(realSlotId,'국제_2026-12-11_7_12');
     const data=new Map([
         ['users/admin',doc('admin',{isAdmin:true})],
         ['users/member',doc('member',{name:'가상 회원',phone:'010-0000-0000'})],
         ['users/other',doc('other',{name:'다른 회원'})],
-        ['reservations/demo',doc('demo',{uid:'member',center:'국제',status:'BOOKED'})],
+        ['reservations/'+realSlotId,doc(realSlotId,{uid:'member',center:'국제',status:'PENDING'})],
         ['posts/post1',doc('post1',{privateRefund:true,uid:'other'})],
         ['_privateRefundPosts/post1',doc('post1',{uid:'member'})],
         ['recurring/demo',doc('demo',{center:'국제',name:'가상 회원',phone:'010-0000-0000'})]
@@ -163,7 +167,10 @@ test('manual notification only queues after an admin confirms verified recipient
     })};
     const deps={viewerIdentity:async t=>t,firestoreToken:async()=>'',storeFor:()=>store};
     const req=(u,body)=>handleBoardAuthor(new Request(url,{method:'POST',headers:{Authorization:'Bearer '+u},body:JSON.stringify(body)}),env,deps);
-    const previewIn={action:'manualPreview',scope:'reservations',refId:'demo'};
+    const previewIn={action:'manualPreview',scope:'reservations',refId:realSlotId};
+    for(const refId of ['../users/member','국제%2F다른문서','국제\\다른문서','..']){
+        assert.equal((await req('admin',{...previewIn,refId})).status,400);
+    }
     assert.equal((await req('member',previewIn)).status,403);
     const preview=await (await req('admin',previewIn)).json();
     assert.equal(preview.name,'가상 회원');
@@ -173,9 +180,9 @@ test('manual notification only queues after an admin confirms verified recipient
     assert.equal((await req('member',input)).status,403);
     assert.equal((await req('admin',{...input,message:'  '})).status,400);
     assert.equal((await req('admin',{...input,scope:'post',refId:'post1'})).status,409);
-    data.set('reservations/demo',doc('demo',{uid:'other',center:'국제',status:'BOOKED'}));
+    data.set('reservations/'+realSlotId,doc(realSlotId,{uid:'other',center:'국제',status:'PENDING'}));
     assert.equal((await req('admin',input)).status,409);
-    data.set('reservations/demo',doc('demo',{uid:'member',center:'국제',status:'BOOKED'}));
+    data.set('reservations/'+realSlotId,doc(realSlotId,{uid:'member',center:'국제',status:'PENDING'}));
     assert.deepEqual(await (await req('admin',input)).json(),{saved:true});
     assert.deepEqual(await (await req('admin',input)).json(),{saved:true});
     assert.equal(commits.length,1);

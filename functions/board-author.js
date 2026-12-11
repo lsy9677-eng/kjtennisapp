@@ -11,7 +11,7 @@ const uidOk=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const postOk=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const stringField=(doc,key)=>doc?.fields?.[key]?.stringValue||'';
 const asJson=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{
-    'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'
+    'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-App-Release':'20261211-korean-reservation-ref'
 }});
 let cachedAccess;
 
@@ -113,7 +113,9 @@ function historyRows(groups,uid){
 }
 const manualNoticeTitle='장유 국제테니스장 안내';
 const manualNoticeKind='manager_message';
-const manualIdOk=id=>typeof id==='string'&&/^[A-Za-z0-9_.:-]{1,180}$/.test(id)&&!['.','..'].includes(id);
+// Reservation document IDs begin with the Korean venue name (e.g. 국제_…).
+// Keep this a single safe path segment and encode it before the Firestore fetch.
+const manualIdOk=id=>typeof id==='string'&&/^[\p{L}\p{M}\p{N}_.:-]{1,180}$/u.test(id)&&!['.','..'].includes(id);
 const manualNonceOk=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 const hash=async text=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(text))));
