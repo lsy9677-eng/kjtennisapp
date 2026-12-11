@@ -11,7 +11,7 @@ const uidOk=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const postOk=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const stringField=(doc,key)=>doc?.fields?.[key]?.stringValue||'';
 const asJson=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{
-    'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-App-Release':'20261211-sent-notice-history'
+    'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-App-Release':'20261211-sent-notice-delete'
 }});
 let cachedAccess;
 
@@ -151,6 +151,35 @@ function readSentJournal(doc,now){
         return [{id,at,name:d.name?.stringValue||'회원',body:d.body?.stringValue||'',delivery:d.delivery?.stringValue||'queued'}];
     }).slice(0,sentLimit);
 }
+function recentRemovedSent(doc,now){
+    const values=doc?.fields?.removed?.arrayValue?.values;
+    return (Array.isArray(values)?values:[]).flatMap(row=>{
+        const fields=row?.mapValue?.fields||{};
+        const id=fields.id?.stringValue,at=Number(fields.at?.integerValue??0);
+        return sentIdOk(id)&&Number.isSafeInteger(at)&&at>=now-660000?[{id,at}]:[];
+    }).slice(0,70);
+}
+async function manualDeleteSent(store,sender,ids){
+    if(!Array.isArray(ids)||!ids.length||ids.length>sentLimit||!ids.every(sentIdOk))return asJson({},400);
+    const selected=new Set(ids),now=Date.now();
+    return store.withTransaction(async (db,commit)=>{
+        const user=await db.get('users',sender,['isAdmin']);
+        if(user?.fields?.isAdmin?.booleanValue!==true)return asJson({},403);
+        const journal=await db.get(sentJournal,sender,['entries','removed']);
+        const history=readSentJournal(journal,now);
+        const dropped=history.filter(row=>selected.has(row.id));
+        if(!dropped.length)return asJson({removed:0});
+        const known=recentRemovedSent(journal,now);
+        const tombstones=dropped.filter(row=>row.at>=now-660000).map(({id,at})=>({id,at}));
+        // Only remove my sent-history copy. Never delete a recipient inbox entry
+        // or dispatch job. Short-lived IDs stop a lost-response retry resending.
+        await commit([manualWrite(sentJournal+'/'+sender,{
+            entries:history.filter(row=>!selected.has(row.id)),
+            removed:[...tombstones,...known].slice(0,70)
+        },false)]);
+        return asJson({removed:dropped.length});
+    });
+}
 async function pushServiceReady(token){
     // The existing delivery service owns its runtime switch. Do not change it.
     try{
@@ -225,6 +254,7 @@ async function manualRecipient(store,scope,id,env){
 }
 async function manualNotice(store,sender,input,env,checkReady){
     if(input.action==='manualSent')return manualSentHistory(store,sender);
+    if(input.action==='manualDeleteSent')return manualDeleteSent(store,sender,input.ids);
     const {scope,refId,action}=input;
     if(!['post','reservations','recurring'].includes(scope)||!manualIdOk(refId))return asJson({},400);
     const now=Date.now(), admin=async db=>(await db.get('users',sender,['isAdmin']))?.fields?.isAdmin?.booleanValue===true;
@@ -257,10 +287,11 @@ async function manualNotice(store,sender,input,env,checkReady){
         const noticeOwner='_bookingNoticeUsers/'+target.owner+'/inbox';
         const budgetId=await hash('manual-budget:'+sender);
         const [existing,budget,journal]=await Promise.all([
-            db.get(noticeOwner,id,['kind']),db.get('_bookingNoticeEvents',budgetId,['minute','count']),db.get(sentJournal,sender,['entries'])
+            db.get(noticeOwner,id,['kind']),db.get('_bookingNoticeEvents',budgetId,['minute','count']),db.get(sentJournal,sender,['entries','removed'])
         ]);
         const history=readSentJournal(journal,now), prior=history.find(row=>row.id===id);
-        if(prior||stringField(existing,'kind')===manualNoticeKind)return asJson({saved:true,delivery:prior?.delivery||'unknown'});
+        const removed=recentRemovedSent(journal,now);
+        if(prior||removed.some(row=>row.id===id)||stringField(existing,'kind')===manualNoticeKind)return asJson({saved:true,delivery:prior?.delivery||'unknown'});
         const minute=Math.floor(now/60000);
         const count=Number(budget?.fields?.minute?.integerValue)===minute?Number(budget?.fields?.count?.integerValue)||0:0;
         if(count>=5)return asJson({limited:true},429);
@@ -269,7 +300,7 @@ async function manualNotice(store,sender,input,env,checkReady){
             manualWrite(noticeOwner+'/'+id,{title:manualNoticeTitle,body,bank:'',bookingAt:now,role:'member',kind:manualNoticeKind,
                 delivery:delivery==='queued'?'queued':'inbox_only'}),
             manualWrite('_bookingNoticeEvents/'+budgetId,{minute,count:count+1},false),
-            manualWrite(sentJournal+'/'+sender,{entries:[{id,at:now,name:target.name,body,delivery},...history].slice(0,sentLimit)},false)
+            manualWrite(sentJournal+'/'+sender,{entries:[{id,at:now,name:target.name,body,delivery},...history].slice(0,sentLimit),removed},false)
         ];
         if(delivery==='queued')writes.push(manualWrite('_bookingNoticeOutbox/'+id,{uid:target.owner,role:'member',
             kind:manualNoticeKind,bookingAt:now,state:'queued',title:manualNoticeTitle,
@@ -292,7 +323,7 @@ export async function handleBoardAuthor(request,env,deps={viewerIdentity,firesto
         let input;
         try{input=JSON.parse(body);}catch{return asJson({},400);}
         const {postId,action}=input||{};
-        const isManual=['manualPreview','manualSend','manualSent'].includes(action);
+        const isManual=['manualPreview','manualSend','manualSent','manualDeleteSent'].includes(action);
         if(!isManual&&(!['stamp','contact','history'].includes(action)||(action!=='stamp'&&!postOk(postId))))return asJson({},400);
         if(action==='stamp'){
             if(!env.FIREBASE_PRIVATE_KEY)return asJson({},503);

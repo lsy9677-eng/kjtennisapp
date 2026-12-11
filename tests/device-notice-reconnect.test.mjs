@@ -293,3 +293,24 @@ test('combined inbox sorts sent and received globally, preserves both directions
     assert.deepEqual(Array.from(sent.entries,r=>r.direction),['sent','sent']);
     assert.ok(reads.some(([,page,size])=>page===2&&size===20));
 });
+
+test('checked sent and received rows use distinct delete operations and preserve the recipient warning',async()=>{
+    const source=script.slice(script.indexOf('    function syncInboxDelete'),script.indexOf('    function renderSentInboxRow'));
+    const received='a'.repeat(64),sent='b'.repeat(64),same='c'.repeat(64);
+    const checked=[{value:received,dataset:{direction:'received'}},{value:sent,dataset:{direction:'sent'}},
+        {value:same,dataset:{direction:'received'}},{value:same,dataset:{direction:'sent'}}];
+    const el={bookingPushInbox:{querySelectorAll:()=>checked,querySelector:()=>checked[0]},
+        bookingInboxDelete:{},bookingPushDialog:{open:true},bookingPushInboxPanel:{hidden:false}};
+    const notes=[],calls=[];
+    let loads=0;
+    const vmc=vm.createContext({inboxDeleting:false,$:id=>el[id],auth:{currentUser:{uid:'manager'}},noticeIdOk:id=>/^[a-f0-9]{64}$/.test(id),
+        confirm:note=>{notes.push(note);return true;},status:note=>notes.push(note),loadInbox:async()=>{loads++;},
+        call:async(action,data)=>{calls.push([action,...data.ids]);},
+        manualMemberNoticeRequest:async data=>{calls.push([data.action,...data.ids]);}});
+    vm.runInContext(source,vmc);
+    await vmc.deleteSelectedInboxRows();
+    assert.deepEqual(calls,[['deleteInbox',received,same],['manualDeleteSent',sent,same]]);
+    assert.equal(loads,1);
+    assert.match(notes[0],/내 목록에서만/);
+    assert.match(notes.at(-1),/받는 회원의 알림함은 그대로/);
+});

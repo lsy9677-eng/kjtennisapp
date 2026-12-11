@@ -259,7 +259,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         const marker=item?.querySelector('.booking-inbox-state');
         if(marker&&item.dataset.readState==='unread')setInboxReadStyle(item,marker,'read');
     }
-    let inboxMode='received',inboxOrderMode='newest';
+    let inboxMode='received',inboxOrderMode='newest',inboxDeleting=false;
     const canSeeSent=()=>typeof canUseBoardAuthorMenu==='function'&&canUseBoardAuthorMenu();
     function setInboxMode(mode){
         inboxMode=canSeeSent()&&['all','received','sent'].includes(mode)?mode:'received';
@@ -270,7 +270,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         const filters=$('bookingInboxDirections');
         if(filters)filters.hidden=!canSeeSent();
         $('bookingInboxRetention').hidden=inboxMode==='sent';
-        $('bookingInboxDelete').hidden=inboxMode==='sent';
+        $('bookingInboxDelete').hidden=false;
     }
     async function getInboxPage(page,pageSize,mode,order){
         if(mode==='received'&&order==='newest')return call('inbox',{page,pageSize});
@@ -305,10 +305,49 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         pill.textContent=sent?'보낸 알림':'받은 알림';
         return pill;
     }
+    function syncInboxDelete(){
+        $('bookingInboxDelete').disabled=inboxDeleting||!$('bookingPushInbox').querySelector?.('input:checked');
+    }
+    async function deleteSelectedInboxRows(){
+        if(inboxDeleting)return;
+        const checked=[...$('bookingPushInbox').querySelectorAll('input:checked')];
+        const received=checked.filter(el=>el.dataset.direction!=='sent').map(el=>el.value).filter(noticeIdOk);
+        const sent=checked.filter(el=>el.dataset.direction==='sent').map(el=>el.value).filter(noticeIdOk);
+        const total=received.length+sent.length;
+        if(!total)return;
+        const note=sent.length?'보낸 알림은 내 목록에서만 지워지고 받는 회원의 알림함은 그대로예요.':'예약과 게시글은 지워지지 않아요.';
+        if(!confirm('선택한 알림 '+total+'개를 지울까요?\n'+note))return;
+        const viewer=auth.currentUser?.uid;
+        if(!viewer)return;
+        inboxDeleting=true;
+        $('bookingInboxDelete').disabled=true;
+        status('');
+        const tasks=[];
+        if(received.length)tasks.push(call('deleteInbox',{ids:received}));
+        if(sent.length)tasks.push(manualMemberNoticeRequest({action:'manualDeleteSent',ids:sent}));
+        try{
+            const results=await Promise.allSettled(tasks);
+            if(viewer!==auth.currentUser?.uid||!$('bookingPushDialog')?.open)return;
+            const failures=results.filter(r=>r.status==='rejected');
+            const successes=results.length-failures.length;
+            if(successes&&!$('bookingPushInboxPanel').hidden)await loadInbox();
+            if(viewer!==auth.currentUser?.uid||!$('bookingPushDialog')?.open||$('bookingPushInboxPanel').hidden)return;
+            if(failures.length)status(successes?'일부 알림만 삭제됐어요. 남은 항목을 다시 선택해 주세요.':failures[0].reason?.message||'삭제 여부를 확인하지 못했어요.');
+            else status(sent.length?'내 알림 목록에서 삭제했어요. 받는 회원의 알림함은 그대로예요.':'선택한 알림을 삭제했어요.');
+        }finally{
+            inboxDeleting=false;
+            if(viewer===auth.currentUser?.uid&&$('bookingPushDialog')?.open)syncInboxDelete();
+        }
+    }
     function renderSentInboxRow(row){
         const item=document.createElement('article');item.className='settings-section booking-inbox-item is-sent';
-        const top=document.createElement('div');top.className='booking-inbox-row-head';
+        const top=document.createElement('label');top.className='booking-inbox-select booking-inbox-row-head';
         const name=document.createElement('strong');name.className='booking-inbox-title';name.textContent='받는 회원: '+row.name;
+        if(noticeIdOk(row.id)){
+            const check=document.createElement('input');check.type='checkbox';check.value=row.id;check.dataset.direction='sent';
+            check.setAttribute('aria-label',row.name+'님에게 보낸 알림 삭제 선택');check.onchange=syncInboxDelete;
+            top.append(check);
+        }
         top.append(directionPill(true),name);item.append(top);
         const stamp=document.createElement('small');stamp.textContent=new Date(row.bookingAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'});item.append(stamp);
         const body=document.createElement('p');body.className='booking-inbox-message';body.textContent=row.body;item.append(body);
@@ -353,7 +392,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
                 label.className='booking-inbox-select';
                 check.type='checkbox';check.value=n.id;
                 check.setAttribute('aria-label',n.title+' 알림 삭제 선택');
-                check.onchange=()=>$('bookingInboxDelete').disabled=!list.querySelector('input:checked');
+                check.dataset.direction='received';check.onchange=syncInboxDelete;
                 label.classList?.add('booking-inbox-row-head');
                 label.append(check,directionPill(false),h);
                 const marker=document.createElement('span');marker.className='booking-inbox-state';
@@ -930,13 +969,7 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
         $('bookingInboxOrder').onchange=e=>{inboxOrderMode=e.currentTarget.value==='oldest'?'oldest':'newest';return loadInbox(1);};
         for(const [id,mode] of [['bookingInboxAll','all'],['bookingInboxReceived','received'],['bookingInboxSent','sent']])
             $(id).onclick=()=>{setInboxMode(mode);return loadInbox(1);};
-        $('bookingInboxDelete').onclick=async()=>{
-            const ids=[...$('bookingPushInbox').querySelectorAll('input:checked')].map(el=>el.value);
-            if(!ids.length||!confirm('선택한 알림 '+ids.length+'개를 지울까요? 예약과 게시글은 지워지지 않아요.'))return;
-            $('bookingInboxDelete').disabled=true;
-            try{await call('deleteInbox',{ids});await loadInbox();}
-            catch(e){status(e.message);$('bookingInboxDelete').disabled=false;}
-        };
+        $('bookingInboxDelete').onclick=deleteSelectedInboxRows;
         $('bookingInboxSave').onclick=async()=>{
             const save=$('bookingInboxSave'),uid=auth.currentUser?.uid;
             if(!uid||busy||save.disabled)return;

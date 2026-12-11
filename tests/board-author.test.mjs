@@ -203,6 +203,22 @@ test('manual notification only queues after an admin confirms verified recipient
     data.set('_bookingNoticeOutbox/'+jobId,doc(jobId,{state:'finished',delivery:'accepted'}));
     const history=(await (await req('admin',{action:'manualSent'})).json()).entries;
     assert.deepEqual(history.map(n=>[n.name,n.body,n.delivery]),[['가상 회원',text,'accepted']]);
+    assert.equal((await req('member',{action:'manualDeleteSent',ids:[jobId]})).status,403);
+    assert.equal((await req('admin',{action:'manualDeleteSent',ids:['wrong']})).status,400);
+    assert.deepEqual(await (await req('secondAdmin',{action:'manualDeleteSent',ids:[jobId]})).json(),{removed:0});
+    assert.deepEqual(await (await req('admin',{action:'manualDeleteSent',ids:[jobId,jobId]})).json(),{removed:1});
+    assert.deepEqual(await (await req('admin',{action:'manualSent'})).json(),{entries:[]});
+    assert.equal(commits.at(-1).length,1);
+    assert.match(commits.at(-1)[0].update.name,/\/_bookingManualNoticeAdmins\/admin$/);
+    assert.doesNotMatch(JSON.stringify(commits.at(-1)),/테스트 안내 문구/);
+    assert.equal(data.get('_bookingNoticeUsers/member/inbox/'+jobId).fields.body.stringValue,text);
+    assert.equal(data.get('_bookingNoticeOutbox/'+jobId).fields.delivery.stringValue,'accepted');
+    // Even if the recipient independently deletes their copy, an older request retry does not send again.
+    data.delete('_bookingNoticeUsers/member/inbox/'+jobId);
+    const beforeRetry=commits.length;
+    assert.deepEqual(await (await req('admin',input)).json(),{saved:true,delivery:'unknown'});
+    assert.equal(commits.length,beforeRetry);
+
     const ref={action:'manualPreview',scope:'recurring',refId:'demo'};
     assert.equal((await (await req('admin',ref)).json()).name,'가상 회원');
     matches.push(doc('projects/test/databases/(default)/documents/users/different',{name:'가상 회원',phone:'01000000000'}));
