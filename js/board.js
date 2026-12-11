@@ -816,6 +816,7 @@ function resetBoardAuthorMenu(){
         link.hidden=true;
     }
     document.getElementById('boardAuthorHistory').onclick=null;
+    for(const id of ['Back','Close','Upcoming','Past'])document.getElementById('boardAuthor'+id).onclick=null;
     document.getElementById('boardAuthorRows').replaceChildren();
     document.getElementById('boardAuthorContactStatus').textContent='';
 }
@@ -837,45 +838,119 @@ function setBoardAuthorTrigger(node,id,label){
     };
     node.appendChild(button);
 }
+function boardAuthorFormatTime(raw){
+    const text=String(raw??'');
+    const match=/^(\d{1,2})(?::([0-5]\d))?$/.exec(text);
+    if(!match||Number(match[1])>23)return text||'시간 미표시';
+    const hour=Number(match[1]), minute=match[2]||'00';
+    return String(hour).padStart(2,'0')+':'+minute+'–'+String(hour+1).padStart(2,'0')+':'+minute;
+}
+function boardAuthorDateGroups(rows,mode,today){
+    const selected=(Array.isArray(rows)?rows:[]).filter(row=>row&&/^\d{4}-\d{2}-\d{2}$/.test(row.date)&&
+        (mode==='upcoming'?row.date>=today:row.date<today));
+    selected.sort((a,b)=>(mode==='upcoming'?a.date.localeCompare(b.date):b.date.localeCompare(a.date))||
+        String(a.time).localeCompare(String(b.time),'ko',{numeric:true})||String(a.court).localeCompare(String(b.court),'ko',{numeric:true}));
+    const groups=new Map();
+    for(const row of selected){
+        if(!groups.has(row.date))groups.set(row.date,[]);
+        groups.get(row.date).push(row);
+    }
+    return groups;
+}
+function renderBoardAuthorCards(container,rows,mode,limited,today){
+    container.replaceChildren();
+    const message=(text,className='ba-history-message')=>{
+        const p=document.createElement('p');p.className=className;p.textContent=text;container.appendChild(p);
+    };
+    const groups=boardAuthorDateGroups(rows,mode,today);
+    if(!groups.size)message(mode==='upcoming'?'예정된 예약이 없어요.':'지난 예약 내역이 없어요.');
+    for(const [date,slots] of groups){
+        const section=document.createElement('section');section.className='ba-day';
+        const heading=document.createElement('h3');
+        const dayValue=new Date(date+'T00:00:00Z');
+        const weekday=Number.isFinite(dayValue.getTime())?new Intl.DateTimeFormat('ko-KR',{weekday:'short',timeZone:'UTC'}).format(dayValue):'';
+        heading.textContent=date+(weekday?' ('+weekday+')':'');
+        const count=document.createElement('small');count.textContent=slots.length+'타임';heading.appendChild(count);
+        section.appendChild(heading);
+        for(const slot of slots){
+            const item=document.createElement('div');item.className='ba-slot';
+            const info=document.createElement('span');info.className='ba-slot-info';
+            const court=/^\d+$/.test(slot.court)?slot.court+'코트':(slot.court||'코트 미표시');
+            info.textContent=court+' · '+boardAuthorFormatTime(slot.time);
+            const badge=document.createElement('span');badge.className='ba-slot-status';
+            const states={
+                PENDING:['가예약 · 승인 대기','pending'],
+                BOOKED:mode==='upcoming'?['예약 확정','confirmed']:['이용 완료','past'],
+                FIXED:['정기 대관','confirmed'],CANCELED:['취소','canceled'],CANCELLED:['취소','canceled'],EXPIRED:['만료','canceled']
+            };
+            const [label,kind]=Object.hasOwn(states,slot.status)?states[slot.status]:['상태 미표시','past'];
+            badge.textContent=label;badge.dataset.kind=kind;
+            item.appendChild(info);item.appendChild(badge);section.appendChild(item);
+        }
+        container.appendChild(section);
+    }
+    if(limited)message('예약이 많아 일부 내역만 표시됩니다.','ba-limit');
+}
 async function openBoardAuthorMenu(id,label){
     if(!canUseBoardAuthorMenu())return;
     resetBoardAuthorMenu();
-    const dialog=document.getElementById('boardAuthorMenu');
-    const status=document.getElementById('boardAuthorContactStatus');
-    const history=document.getElementById('boardAuthorHistory');
-    const rows=document.getElementById('boardAuthorRows');
-    const sms=document.getElementById('boardAuthorSms');
-    const call=document.getElementById('boardAuthorCall');
+    const el=id=>document.getElementById('boardAuthor'+id);
+    const dialog=el('Menu'), status=el('ContactStatus'), history=el('History'), rows=el('Rows');
+    const sms=el('Sms'), call=el('Call'), upcoming=el('Upcoming'), past=el('Past');
     const viewer=auth.currentUser.uid, seq=boardAuthorRequest;
     const active=()=>dialog.open&&seq===boardAuthorRequest&&canUseBoardAuthorMenu()&&auth.currentUser?.uid===viewer;
-    document.getElementById('boardAuthorTitle').textContent=label+' 작성자 메뉴';
+    const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'})
+        .formatToParts(new Date()).filter(p=>['year','month','day'].includes(p.type));
+    const parts=Object.fromEntries(today.map(p=>[p.type,p.value]));
+    const day=parts.year+'-'+parts.month+'-'+parts.day;
+    let view='contact', mode='upcoming', data=null, loading=false, errorText='';
+    const showView=next=>{
+        view=next;
+        const reservation=next==='history';
+        el('Contact').hidden=reservation;
+        el('HistoryPanel').hidden=!reservation;
+        el('Back').hidden=!reservation;
+        el('Context').textContent=reservation?'장유 국제테니스장 · 조회 전용':'게시판 · 작성자';
+        el('Title').textContent=reservation?label+'님의 예약 내역':label+' 작성자 메뉴';
+        el('Content').scrollTop=0;
+    };
+    const paint=()=>{
+        if(!active()||view!=='history')return;
+        upcoming.setAttribute('aria-pressed',String(mode==='upcoming'));
+        past.setAttribute('aria-pressed',String(mode==='past'));
+        if(data&&!data.unlinked){renderBoardAuthorCards(rows,data.rows,mode,data.limited,day);return;}
+        rows.replaceChildren();
+        const p=document.createElement('p');p.className='ba-history-message';
+        p.textContent=data?.unlinked?'작성자 계정이 확인되지 않아 예약을 조회할 수 없어요.':errorText||'예약 내역을 불러오고 있어요…';
+        rows.appendChild(p);
+        if(errorText){
+            const retry=document.createElement('button');retry.type='button';retry.className='ba-retry';
+            retry.textContent='다시 불러오기';retry.onclick=()=>void loadHistory();rows.appendChild(retry);
+        }
+    };
+    async function loadHistory(){
+        if(!active()||loading||data)return;
+        loading=true;errorText='';paint();
+        try{const result=await requestBoardAuthor('history',id);if(active())data=result;}
+        catch(error){if(active())errorText=error.message;}
+        finally{loading=false;paint();}
+    }
+    showView('contact');
     status.textContent='연락처 확인 중…';
     history.hidden=false;
     history.disabled=false;
     dialog.onclose=()=>{if(!dialog.open)resetBoardAuthorMenu();};
+    el('Close').onclick=()=>dialog.close();
     dialog.showModal();
-    const renderLine=(container,text)=>{const item=document.createElement('li');item.textContent=text;container.appendChild(item);};
-    const labels={BOOKED:'예약 확정',PENDING:'가예약',CANCELED:'취소',CANCELLED:'취소',FIXED:'정기 대관',EXPIRED:'만료'};
-    history.onclick=async()=>{
+    history.onclick=()=>{
         if(!active())return;
-        history.disabled=true;
-        rows.replaceChildren();
-        renderLine(rows,'예약 내역 확인 중…');
-        try{
-            const data=await requestBoardAuthor('history',id);
-            if(!active())return;
-            rows.replaceChildren();
-            if(data.unlinked)renderLine(rows,'작성자 계정이 확인되지 않아 예약을 조회할 수 없어요.');
-            else if(!data.rows?.length)renderLine(rows,'이 계정에 연결된 국제테니스장 예약 내역이 없어요.');
-            else for(const row of data.rows)renderLine(rows,[row.date,row.court,row.time,labels[row.status]||''].filter(Boolean).join(' · '));
-            if(data.limited)renderLine(rows,'예약이 많아 일부 내역만 표시됩니다.');
-        }catch(error){
-            if(active()){rows.replaceChildren();renderLine(rows,error.message);}
-        }finally{if(active())history.disabled=false;}
+        mode='upcoming';showView('history');paint();upcoming.focus();
+        void loadHistory();
     };
-    for(const link of [sms,call]){
-        link.onclick=event=>{if(!active())event.preventDefault();};
-    }
+    upcoming.onclick=()=>{if(active()){mode='upcoming';paint();el('Content').scrollTop=0;}};
+    past.onclick=()=>{if(active()){mode='past';paint();el('Content').scrollTop=0;}};
+    el('Back').onclick=()=>{if(active()){showView('contact');if(history.hidden)el('Close').focus();else history.focus();}};
+    for(const link of [sms,call])link.onclick=event=>{if(!active())event.preventDefault();};
     try{
         const result=await requestBoardAuthor('contact',id);
         if(!active())return;
@@ -886,7 +961,7 @@ async function openBoardAuthorMenu(id,label){
             sms.href='sms:'+result.phone;
             call.href='tel:'+result.phone;
             sms.hidden=call.hidden=false;
-            status.textContent=(result.name?'등록 회원: '+result.name+' · ':'')+'문자나 전화를 누르면 기기의 앱이 열립니다.';
+            status.textContent=(result.name&&result.name!==label?'등록 회원: '+result.name+' · ':'')+'등록 연락처로 문자나 전화를 열 수 있어요.';
         }else status.textContent='이 회원의 등록 연락처가 없어요.';
     }catch(error){if(active())status.textContent=error.message;}
 }

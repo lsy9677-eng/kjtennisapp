@@ -58,13 +58,14 @@ test('unsigned ordinary and copied proofs cannot disclose a member; signed new p
 test('board preview author buttons stop title navigation, are admin-only, and contact uses explicit native links',async()=>{
     const source=readFileSync(new URL('../js/board.js',import.meta.url),'utf8');
     const section=source.slice(source.indexOf('let boardAuthorRequest='),source.indexOf('// ===== showPost ====='));
-    const node=()=>({textContent:'',children:[],replaceChildren(){this.children=[];},appendChild(el){this.children.push(el);},
-        setAttribute(){},removeAttribute(key){delete this[key];},close(){this.open=false;},showModal(){this.open=true;}});
+    const node=()=>({textContent:'',dataset:{},children:[],replaceChildren(){this.children=[];},appendChild(el){this.children.push(el);},
+        focus(){this.focused=true;},setAttribute(key,value){this[key]=value;},removeAttribute(key){delete this[key];},close(){this.open=false;},showModal(){this.open=true;}});
     const ids=Object.fromEntries(['boardAuthorMenu','boardAuthorSms','boardAuthorCall','boardAuthorHistory','boardAuthorRows',
-        'boardAuthorContactStatus','boardAuthorTitle'].map(id=>[id,node()]));
+        'boardAuthorContactStatus','boardAuthorTitle','boardAuthorClose','boardAuthorBack','boardAuthorContext',
+        'boardAuthorContent','boardAuthorContact','boardAuthorHistoryPanel','boardAuthorUpcoming','boardAuthorPast'].map(id=>[id,node()]));
     const context=vm.createContext({auth:{currentUser:{uid:'manager',getIdToken:async()=>'fake'}},currentUser:{uid:'manager'},isAdmin:false,
         APP_ENV:{isDevelopment:false},AbortSignal,document:{getElementById:id=>ids[id],createElement:node},
-        fetch:async(_url,request)=>({ok:true,json:async()=>JSON.parse(request.body).action==='contact'?{phone:'01000000000'}:{rows:[{date:'2026-12-13',court:'2',time:'10:00',status:'BOOKED'}]}})});
+        fetch:async(_url,request)=>({ok:true,json:async()=>JSON.parse(request.body).action==='contact'?{phone:'01000000000'}:{rows:[{date:'2099-12-13',court:'2',time:'10',status:'BOOKED'},{date:'2099-12-13',court:'4',time:'9',status:'PENDING'},{date:'2020-01-01',court:'3',time:'19',status:'BOOKED'}]}})});
     vm.runInContext(section,context);
     const trigger=node();
     context.setBoardAuthorTrigger(trigger,'post','가상회원');
@@ -78,8 +79,24 @@ test('board preview author buttons stop title navigation, are admin-only, and co
     assert.equal(ids.boardAuthorMenu.open,true);
     assert.equal(ids.boardAuthorSms.href,'sms:01000000000');
     assert.equal(ids.boardAuthorCall.href,'tel:01000000000');
-    await ids.boardAuthorHistory.onclick();
-    assert.match(ids.boardAuthorRows.children[0].textContent,/2026-12-13.*예약 확정/);
+    ids.boardAuthorHistory.onclick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(ids.boardAuthorHistoryPanel.hidden,false);
+    assert.equal(ids.boardAuthorContact.hidden,true);
+    assert.equal(ids.boardAuthorRows.children.length,1);
+    const upcoming=ids.boardAuthorRows.children[0];
+    assert.match(upcoming.children[0].textContent,/2099-12-13/);
+    assert.equal(upcoming.children[1].children[0].textContent,'4코트 · 09:00–10:00');
+    assert.equal(upcoming.children[2].children[1].textContent,'예약 확정');
+    ids.boardAuthorPast.onclick();
+    const past=ids.boardAuthorRows.children[0];
+    assert.match(past.children[0].textContent,/2020-01-01/);
+    assert.equal(past.children[1].children[1].textContent,'이용 완료');
+    ids.boardAuthorBack.onclick();
+    assert.equal(ids.boardAuthorContact.hidden,false);
+    assert.equal(ids.boardAuthorHistoryPanel.hidden,true);
+    ids.boardAuthorClose.onclick();
+    assert.equal(ids.boardAuthorMenu.open,false);
     context.resetBoardAuthorMenu();
     assert.equal(ids.boardAuthorSms.href,undefined);
     assert.equal(ids.boardAuthorRows.children.length,0);

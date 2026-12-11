@@ -115,13 +115,45 @@
 #memberCancelBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;margin:8px 0;border:2px solid #c2410c;border-radius:10px}
 #memberCancelBar .btn-sm{min-height:40px}
 .board-author-trigger{border:0;background:transparent;font:inherit;color:var(--court-blue,#2456ba);font-weight:700;text-decoration:underline;text-underline-offset:3px;padding:4px;cursor:pointer}
-.board-author-dialog{box-sizing:border-box;width:min(460px,calc(100% - 28px));max-height:calc(100dvh - 28px);overflow:auto;border:0;border-radius:16px;padding:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238)}
-.board-author-dialog::backdrop{background:rgba(15,23,42,.52)}
-.board-author-actions{display:flex;flex-wrap:wrap;gap:8px}
-.board-author-actions :is(a,button){flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;padding:10px;min-height:43px;border:1px solid #5671a2;border-radius:9px;background:transparent;color:inherit;text-decoration:none;font:inherit;font-weight:700;cursor:pointer}
-.board-author-actions [hidden]{display:none!important}
-#boardAuthorRows{padding-left:1.2em;line-height:1.65}
-#boardAuthorRows:empty{display:none}
+.board-author-dialog{--ba-ink:#172542;--ba-panel:#fff;--ba-muted:#52627c;--ba-rule:#e2e8f3;--ba-soft:#f4f7fc;--ba-focus:#254ec2;box-sizing:border-box;width:min(510px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:hidden;border:0;border-radius:20px;padding:0;background:var(--ba-panel);color:var(--ba-ink);box-shadow:0 20px 56px #0b1b4363}
+.board-author-dialog[open]{display:flex;flex-direction:column}
+.board-author-dialog[hidden],.board-author-dialog [hidden]{display:none!important}
+.board-author-dialog::backdrop{background:#101b398c}
+.ba-head{display:flex;flex:none;align-items:flex-start;justify-content:space-between;gap:16px;padding:18px 20px;background:linear-gradient(125deg,#172955,#334eb1);color:#fff}
+.ba-eyebrow{margin:0 0 5px;color:#dbe5ff;font-size:.78rem;font-weight:700;letter-spacing:.02em}
+.ba-head h2{margin:0;font-size:1.24rem;line-height:1.35;overflow-wrap:anywhere}
+.ba-x{display:grid;place-items:center;flex:none;width:42px;height:42px;background:#ffffff21;color:#fff;border:1px solid #ffffff50;border-radius:12px;font-size:1.55rem;line-height:1;cursor:pointer}
+.ba-content{min-height:0;overflow:auto;overscroll-behavior:contain;padding:17px 20px}
+.ba-caption{margin:0 0 14px;color:var(--ba-muted);font-size:.88rem;line-height:1.55}
+.board-author-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.board-author-actions :is(a,button),.ba-footer button,.ba-history-tabs button,.ba-retry{display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:8px 10px;border:1px solid transparent;border-radius:11px;font:inherit;font-size:.92rem;font-weight:750;cursor:pointer;text-decoration:none}
+.board-author-actions .ba-sms{background:#eaf1ff;color:#18429e}
+.board-author-actions .ba-call{background:#e5f6ec;color:#136443}
+.board-author-actions .ba-reservations{grid-column:1/-1;background:#284fc4;color:#fff}
+.ba-icon{font-size:1.05rem;line-height:1}
+.ba-footer{display:flex;flex:none;justify-content:flex-end;gap:8px;padding:11px 20px 13px;border-top:1px solid var(--ba-rule);background:var(--ba-panel)}
+.ba-footer form{margin:0}
+.ba-footer button,.ba-retry{background:var(--ba-soft);color:var(--ba-ink);border-color:var(--ba-rule)}
+.ba-footer .ba-close{min-width:88px}
+.ba-history-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--ba-soft);border-radius:12px;margin-bottom:13px}
+.ba-history-tabs button{min-height:38px;background:transparent;color:var(--ba-muted);padding:6px}
+.ba-history-tabs button[aria-pressed="true"]{background:var(--ba-panel);color:var(--ba-focus);box-shadow:0 1px 4px #10244a22}
+.ba-day{margin:0 0 10px;border:1px solid var(--ba-rule);border-radius:13px;overflow:hidden}
+.ba-day h3{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0;padding:10px 12px;background:var(--ba-soft);font-size:.94rem}
+.ba-day h3 small{color:var(--ba-muted);white-space:nowrap;font-weight:600}
+.ba-slot{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:5px 10px;padding:10px 12px;font-size:.87rem}
+.ba-slot+.ba-slot{border-top:1px solid var(--ba-rule)}
+.ba-slot-info{font-weight:700;min-width:0;overflow-wrap:anywhere}
+.ba-slot-status{font-size:.75rem;font-weight:700;border-radius:999px;padding:3px 8px;white-space:nowrap;background:#eef1f6;color:#445671}
+.ba-slot-status[data-kind="confirmed"]{background:#ede7ff;color:#5731a3}
+.ba-slot-status[data-kind="pending"]{background:#e0f5e9;color:#126346}
+.ba-slot-status[data-kind="canceled"]{background:#feecee;color:#9a3047}
+.ba-history-message{margin:0;padding:13px;background:var(--ba-soft);border-radius:10px;color:var(--ba-muted);line-height:1.5;font-size:.88rem}
+.ba-limit{margin:10px 0 0;color:var(--ba-muted);font-size:.8rem}
+.ba-retry{margin-top:10px}
+.board-author-dialog :is(button,a):focus-visible{outline:3px solid #7c9aff;outline-offset:2px}
+body.dark-mode .board-author-dialog{--ba-ink:#e7edff;--ba-panel:#172137;--ba-muted:#bdc9e1;--ba-rule:#33415d;--ba-soft:#212e48;--ba-focus:#b8c9ff}
+@media(max-width:420px){.ba-head,.ba-content,.ba-footer{padding-inline:14px}}
 .board-post-meta #vAuthor{color:inherit;font-weight:700}
 .board-post-byline,.refund-admin-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .refund-state{display:inline-block;padding:2px 7px;border-radius:999px;font-size:.75rem;font-weight:700;white-space:nowrap}
@@ -3808,7 +3840,7 @@ let scoreChart = null;
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-push"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-push"></script>
-<script src="./js/board.js?v=20261211-author-actions"></script>
+<script src="./js/board.js?v=20261211-author-reservation-cards"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
 <div class="modal-win" style="max-width:96vw; width:96vw; padding:14px;">
@@ -4042,17 +4074,31 @@ let scoreChart = null;
 <form method="dialog"><button class="btn-full bg-gray">닫기</button></form>
 </div></dialog>
 <dialog id="boardAuthorMenu" class="board-author-dialog" aria-labelledby="boardAuthorTitle">
-  <div class="modal-body">
-    <h2 class="modal-head" id="boardAuthorTitle">작성자 메뉴</h2>
-    <p id="boardAuthorContactStatus" role="status"></p>
-    <div class="board-author-actions">
-      <a id="boardAuthorSms" hidden>문자 보내기</a>
-      <a id="boardAuthorCall" hidden>전화하기</a>
-      <button type="button" id="boardAuthorHistory">예약 내역 보기</button>
+  <header class="ba-head">
+    <div><p class="ba-eyebrow" id="boardAuthorContext">게시판 · 작성자</p><h2 id="boardAuthorTitle">작성자 메뉴</h2></div>
+    <button type="button" class="ba-x" id="boardAuthorClose" aria-label="작성자 창 닫기" autofocus>×</button>
+  </header>
+  <div class="ba-content" id="boardAuthorContent">
+    <div id="boardAuthorContact">
+      <p class="ba-caption" id="boardAuthorContactStatus" role="status"></p>
+      <div class="board-author-actions">
+        <a id="boardAuthorSms" class="ba-sms" hidden><span class="ba-icon" aria-hidden="true">💬</span> 문자 보내기</a>
+        <a id="boardAuthorCall" class="ba-call" hidden><span class="ba-icon" aria-hidden="true">📞</span> 전화하기</a>
+        <button type="button" id="boardAuthorHistory" class="ba-reservations"><span class="ba-icon" aria-hidden="true">📅</span> 예약 내역 보기</button>
+      </div>
     </div>
-    <ul id="boardAuthorRows" aria-live="polite"></ul>
-    <form method="dialog"><button type="submit" class="btn-cancel">닫기</button></form>
+    <section id="boardAuthorHistoryPanel" aria-label="작성자의 국제테니스장 예약" hidden>
+      <div class="ba-history-tabs" role="group" aria-label="예약 내역 구분">
+        <button type="button" id="boardAuthorUpcoming" aria-pressed="true" aria-controls="boardAuthorRows">이용 예정</button>
+        <button type="button" id="boardAuthorPast" aria-pressed="false" aria-controls="boardAuthorRows">지난 내역</button>
+      </div>
+      <div id="boardAuthorRows" aria-live="polite"></div>
+    </section>
   </div>
+  <footer class="ba-footer">
+    <button type="button" id="boardAuthorBack" hidden>← 작성자 메뉴</button>
+    <form method="dialog"><button type="submit" class="ba-close">닫기</button></form>
+  </footer>
 </dialog>
 <dialog id="bookingNoticeDetail" aria-labelledby="bookingNoticeDetailTitle" style="width:min(440px,calc(100% - 28px));max-height:calc(100dvh - 30px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">
 <div class="modal-win" style="width:100%;max-width:none;box-sizing:border-box;">
