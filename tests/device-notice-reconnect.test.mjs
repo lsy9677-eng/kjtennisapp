@@ -269,6 +269,7 @@ test('combined inbox sorts sent and received globally, preserves both directions
     const history=script.slice(script.indexOf("    let inboxMode='received'"),script.indexOf('    function directionPill'));
     const reads=[];
     const context=vm.createContext({
+        auth:{currentUser:{uid:'preview'}},
         call:async(action,{page,pageSize})=>{
             reads.push([action,page,pageSize]);
             if(pageSize===10)return {entries:[{id:'r1',bookingAt:30}],page,total:21};
@@ -291,7 +292,14 @@ test('combined inbox sorts sent and received globally, preserves both directions
     assert.equal(oldest.entries[1].id,'r21');
     const sent=await context.getInboxPage(1,10,'sent','oldest');
     assert.deepEqual(Array.from(sent.entries,r=>r.direction),['sent','sent']);
+    assert.equal(reads.length,2,'changing direction or sort reuses the received scan');
     assert.ok(reads.some(([,page,size])=>page===2&&size===20));
+    context.auth.currentUser={uid:'another'};
+    await context.getInboxPage(1,10,'all','newest');
+    assert.equal(reads.length,4,'no cached inbox is shared across accounts');
+    context.invalidateNoticeQueries();
+    await context.getInboxPage(1,10,'all','newest');
+    assert.equal(reads.length,6,'explicit invalidation reloads the inbox');
 });
 
 test('checked sent and received rows use distinct delete operations and preserve the recipient warning',async()=>{
@@ -303,7 +311,7 @@ test('checked sent and received rows use distinct delete operations and preserve
         bookingInboxDelete:{},bookingPushDialog:{open:true},bookingPushInboxPanel:{hidden:false}};
     const notes=[],calls=[];
     let loads=0;
-    const vmc=vm.createContext({inboxDeleting:false,$:id=>el[id],auth:{currentUser:{uid:'manager'}},noticeIdOk:id=>/^[a-f0-9]{64}$/.test(id),
+    const vmc=vm.createContext({inboxDeleting:false,invalidateNoticeQueries(){},$:id=>el[id],auth:{currentUser:{uid:'manager'}},noticeIdOk:id=>/^[a-f0-9]{64}$/.test(id),
         confirm:note=>{notes.push(note);return true;},status:note=>notes.push(note),loadInbox:async()=>{loads++;},
         call:async(action,data)=>{calls.push([action,...data.ids]);},
         manualMemberNoticeRequest:async data=>{calls.push([data.action,...data.ids]);}});
@@ -313,4 +321,38 @@ test('checked sent and received rows use distinct delete operations and preserve
     assert.equal(loads,1);
     assert.match(notes[0],/내 목록에서만/);
     assert.match(notes.at(-1),/받는 회원의 알림함은 그대로/);
+});
+
+test('inbox background reads are limited by visibility, device state and active inbox',async()=>{
+    const code=script.slice(script.indexOf('    function unreadPollDelay()'),script.indexOf('    function ensureInboxReadStyles'));
+    const nodes={bookingPushDialog:{open:false},bookingPushInboxPanel:{hidden:false}};
+    let now=600000,reads=0,registered=true;
+    const context=vm.createContext({
+        $:id=>nodes[id],Date:{now:()=>now},auth:{currentUser:{uid:'admin'}},document:{visibilityState:'visible'},
+        registeredHere:()=>registered,inboxMode:'received',unreadTask:null,lastUnreadAt:0,unreadSequence:0,
+        observedUnread:null,lastForegroundAt:0,showUnread(){},call:async()=>{reads++;return {unread:0};}
+    });
+    vm.runInContext(code,context);
+    await context.refreshUnread(false,true);
+    now+=290000;
+    await context.refreshUnread(false,true);
+    assert.equal(reads,1);
+    now+=10000;
+    await context.refreshUnread(false,true);
+    assert.equal(reads,2);
+    registered=false;
+    now+=120000;
+    await context.refreshUnread(false,true);
+    assert.equal(reads,3);
+    nodes.bookingPushDialog.open=true;
+    now+=60000;
+    await context.refreshUnread(false,true);
+    assert.equal(reads,4);
+    context.document.visibilityState='hidden';
+    now+=400000;
+    await context.refreshUnread(false,true);
+    assert.equal(reads,4);
+    context.document.visibilityState='visible';
+    await context.refreshUnread(true,true);
+    assert.equal(reads,5,'confirmed push can trigger an immediate refresh');
 });

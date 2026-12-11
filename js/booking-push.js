@@ -117,13 +117,17 @@
                 if($('bookingPushDialog')?.open)status('이 기기가 테스트 푸시를 실제로 받았어요.');
             }
             showForegroundReceipt('이 기기에 테스트 푸시가 도착했어요.');
-        }else showForegroundReceipt('새 예약 알림이 도착했어요. 상단 알림함을 확인해 주세요.');
+        }else{
+            invalidateNoticeQueries();
+            showForegroundReceipt('새 예약 알림이 도착했어요. 상단 알림함을 확인해 주세요.');
+        }
         if(Notification.permission==='granted'){
             reg.showNotification?.(title,{
                 body:p.notification.body,icon:'/abc-192.png',badge:'/notification-badge.png',tag:p.messageId?'booking-fg-'+p.messageId:undefined,
                 data:{bookingForeground:true,noticeId:noticeIdOk(p.data?.bookingNoticeId)?p.data.bookingNoticeId:null},
             })?.catch(()=>{});
         }
+        if(title==='국제테니스장 테스트 알림')return;
         if($('bookingPushDialog')?.open&&!$('bookingPushInboxPanel')?.hidden&&
             !$('bookingPushInbox').querySelector?.('input:checked'))void loadInbox();
         else void refreshUnread(true);
@@ -203,10 +207,15 @@
         badge.textContent=count>99?'99+':count?String(count):'';
         bell.setAttribute?.('aria-label',count?'예약 알림, 미확인 '+count+'개':'예약 알림');
     }
-    async function refreshUnread(force=false){
+    function unreadPollDelay(){
+        if($('bookingPushDialog')?.open&&!$('bookingPushInboxPanel')?.hidden&&inboxMode!=='sent')return 60000;
+        return registeredHere(auth.currentUser?.uid)?300000:120000;
+    }
+    async function refreshUnread(force=false,periodic=false){
         const uid=auth.currentUser?.uid;
         if(!uid||document.visibilityState==='hidden')return;
-        if(!force&&(unreadTask?.uid===uid||Date.now()-lastUnreadAt<15000))return;
+        if(unreadTask?.uid===uid){if(force)unreadTask.again=true;return;}
+        if(!force&&Date.now()-lastUnreadAt<(periodic?unreadPollDelay():15000))return;
         const seq=++unreadSequence,task={uid};
         unreadTask=task;
         lastUnreadAt=Date.now();
@@ -217,13 +226,14 @@
                 observedUnread=unread;
                 showUnread(unread);
                 if(prior!==null&&unread>prior&&Date.now()-lastForegroundAt>8000){
+                    invalidateNoticeQueries();
                     showForegroundReceipt('앱 알림함에 새 예약 알림이 있어요.');
                     if($('bookingPushDialog')?.open&&!$('bookingPushInboxPanel')?.hidden&&inboxMode!=='sent'&&
                         !$('bookingPushInbox').querySelector?.('input:checked'))void loadInbox();
                 }
             }
         }catch(_){} // No silent reset of an existing badge during a transient network failure.
-        finally{if(unreadTask===task)unreadTask=null;}
+        finally{if(unreadTask===task){unreadTask=null;if(task.again&&auth.currentUser?.uid===uid)void refreshUnread(true);}}
     }
     function ensureInboxReadStyles(){
         if($('bookingInboxReadStyles'))return;
@@ -252,6 +262,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         marker.textContent=inboxReadLabels[state];
     }
     function markInboxItemRead(id){
+        invalidateNoticeQueries();
         if(openedInboxIds.size>=100)openedInboxIds.delete(openedInboxIds.values().next().value);
         openedInboxIds.add(id);
         // Called only for an authenticated, confirmed server read; id has already been validated.
@@ -272,8 +283,28 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         $('bookingInboxRetention').hidden=inboxMode==='sent';
         $('bookingInboxDelete').hidden=false;
     }
+    const noticeQueryCache=new Map();
+    const noticeQueryTtl=60000;
+    function invalidateNoticeQueries(){noticeQueryCache.clear();}
+    async function memoNoticePart(part,loader){
+        const uid=auth.currentUser?.uid;
+        if(!uid)return loader();
+        const key=uid+':'+part,old=noticeQueryCache.get(key);
+        if(old&&(old.pending||old.until>Date.now()))return old.promise;
+        const entry={pending:true,until:0,promise:null};
+        entry.promise=Promise.resolve().then(loader).then(result=>{
+            entry.pending=false;
+            entry.until=Date.now()+noticeQueryTtl;
+            return result;
+        },err=>{
+            if(noticeQueryCache.get(key)===entry)noticeQueryCache.delete(key);
+            throw err;
+        });
+        noticeQueryCache.set(key,entry);
+        return entry.promise;
+    }
     async function getInboxPage(page,pageSize,mode,order){
-        if(mode==='received'&&order==='newest')return call('inbox',{page,pageSize});
+        if(mode==='received'&&order==='newest')return memoNoticePart('received:'+page+':'+pageSize,()=>call('inbox',{page,pageSize}));
         async function getAllReceived(){
             const first=await call('inbox',{page:1,pageSize:20});
             const count=Math.min(5,Number(first.pageCount)||1);
@@ -282,8 +313,8 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
             return {...first,entries:[...unique.values()]};
         }
         const [received,sent]=await Promise.allSettled([
-            mode==='sent'?Promise.resolve({entries:[]}):getAllReceived(),
-            mode==='received'?Promise.resolve({entries:[]}):manualMemberNoticeRequest({action:'manualSent'})
+            mode==='sent'?Promise.resolve({entries:[]}):memoNoticePart('received:all',getAllReceived),
+            mode==='received'?Promise.resolve({entries:[]}):memoNoticePart('sent:all',()=>manualMemberNoticeRequest({action:'manualSent'}))
         ]);
         if((mode==='sent'&&sent.status==='rejected')||(mode==='received'&&received.status==='rejected')||
             (received.status==='rejected'&&sent.status==='rejected'))
@@ -330,7 +361,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
             if(viewer!==auth.currentUser?.uid||!$('bookingPushDialog')?.open)return;
             const failures=results.filter(r=>r.status==='rejected');
             const successes=results.length-failures.length;
-            if(successes&&!$('bookingPushInboxPanel').hidden)await loadInbox();
+            if(successes){invalidateNoticeQueries();if(!$('bookingPushInboxPanel').hidden)await loadInbox();}
             if(viewer!==auth.currentUser?.uid||!$('bookingPushDialog')?.open||$('bookingPushInboxPanel').hidden)return;
             if(failures.length)status(successes?'일부 알림만 삭제됐어요. 남은 항목을 다시 선택해 주세요.':failures[0].reason?.message||'삭제 여부를 확인하지 못했어요.');
             else status(sent.length?'내 알림 목록에서 삭제했어요. 받는 회원의 알림함은 그대로예요.':'선택한 알림을 삭제했어요.');
@@ -620,7 +651,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         $('bookingPushTitle').textContent=history?'예약 알림 내역':'예약 접수 알림 설정';
         $('bookingPushDisplayMode').textContent=history?'알림 설정':'알림 내역';
         $('bookingPushDisplayMode').disabled=busy;
-        if(!dlg.open)dlg.showModal();
+        if(!dlg.open){invalidateNoticeQueries();dlg.showModal();}
         dlg.scrollTop=0;
         clearSaveToast();
         view=null; inboxPage=1;
@@ -648,7 +679,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         }catch(e){if(current())status(e.message);}
     }
     window.openBookingPush=()=>openPushView();
-    window.openBookingNoticeInbox=(mode)=>openPushView(true,mode);
+    window.openBookingNoticeInbox=(mode)=>{invalidateNoticeQueries();return openPushView(true,mode);};
     async function registerDevice(uid,cfg){
         const current=()=>auth.currentUser?.uid===uid&&logoutUid!==uid&&wantsDevice(uid)&&Notification.permission==='granted';
         const saved=local();
@@ -962,7 +993,7 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
                 }
             }finally{busy=false;setButtons();}
         };
-        $('bookingPushReload').onclick=()=>loadInbox();
+        $('bookingPushReload').onclick=()=>{invalidateNoticeQueries();return loadInbox();};
         $('bookingInboxPrevious').onclick=()=>loadInbox(inboxPage-1);
         $('bookingInboxNext').onclick=()=>loadInbox(inboxPage+1);
         $('bookingInboxPageSize').onchange=()=>loadInbox(1);
@@ -984,6 +1015,7 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
                 $('bookingInboxRetention').open=false;
                 status('보관 설정을 저장했어요. 기준을 넘은 알림은 자동으로 정리돼요.');
                 showSaveToast('saved','알림 보관 설정 저장 완료');
+                invalidateNoticeQueries();
                 await loadInbox(1);
             }catch(e){
                 if(auth.currentUser?.uid===uid){status(saveError(e));showSaveToast('error',saveError(e));}
@@ -1082,7 +1114,7 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
             try{return sessionStorage.getItem(welcomeKey)===uid;}catch(_){return false;}
         };
         const resume=event=>{void resumeDevice(event);void refreshUnread();};
-        window.setInterval?.(()=>{void refreshUnread();},20000);
+        window.setInterval?.(()=>{void refreshUnread(false,true);},30000);
         window.addEventListener('focus',resume);
         window.addEventListener('pageshow',resume);
         window.addEventListener('online',resume);
@@ -1118,6 +1150,7 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
             }
             if(account!==user?.uid){
                 unreadSequence++;unreadTask=null;lastUnreadAt=0;openedInboxIds.clear();showUnread(0);
+                invalidateNoticeQueries();
                 observedUnread=null;lastForegroundAt=0;clearTestReceipt();clearForegroundReceipt();
                 lastReconnect=null;logoutUid=null;blockedUid=null;
                 if(retryTimer)clearTimeout(retryTimer);retryTimer=null;
