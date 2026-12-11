@@ -11,7 +11,7 @@ const uidOk=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const postOk=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const stringField=(doc,key)=>doc?.fields?.[key]?.stringValue||'';
 const asJson=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{
-    'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-App-Release':'20261211-korean-reservation-ref'
+    'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-App-Release':'20261211-sent-notice-history'
 }});
 let cachedAccess;
 
@@ -66,6 +66,18 @@ function storeFor(token,transaction){
             }
         },
 
+        async activeMemberDevices(uid,now){
+            // Read only whether the same account has an active subscription. Never load tokens.
+            const rows=await firestoreRequest(token,root+':runQuery',{...(transaction?{transaction}:{}),structuredQuery:{
+                select:{fields:[{fieldPath:'lastSeenMs'}]},from:[{collectionId:'_bookingNoticeDevices'}],
+                where:{fieldFilter:{field:{fieldPath:'uid'},op:'EQUAL',value:{stringValue:uid}}},limit:8
+            }});
+            return rows.some(row=>{
+                const field=row.document?.fields?.lastSeenMs;
+                const last=Number(field?.integerValue??field?.doubleValue??0);
+                return last>0&&now-last<=7_776_000_000;
+            });
+        },
         async memberCandidates(name){
             const rows=await firestoreRequest(token,root+':runQuery',{...(transaction?{transaction}:{}),structuredQuery:{
                 select:{fields:['name','phone'].map(fieldPath=>({fieldPath}))},
@@ -120,8 +132,67 @@ const manualNonceOk=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 const hash=async text=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(text))));
 const ticketText=(sender,target,scope,id,at)=>enc.encode(JSON.stringify(['kjtennis:manual-notice:v1',sender,target.owner,target.name,scope,id,at]));
+const sentJournal='_bookingManualNoticeAdmins';
+const sentLimit=30;
+const sentAge=90*86400000;
+const sentIdOk=id=>typeof id==='string'&&/^[0-9a-f]{64}$/.test(id);
+function firestoreField(value){
+    if(typeof value==='number')return {integerValue:String(value)};
+    if(Array.isArray(value))return {arrayValue:{values:value.map(firestoreField)}};
+    if(value&&typeof value==='object')return {mapValue:{fields:Object.fromEntries(Object.entries(value).map(([k,v])=>[k,firestoreField(v)]))}};
+    return {stringValue:value};
+}
+function readSentJournal(doc,now){
+    const list=doc?.fields?.entries?.arrayValue?.values;
+    return (Array.isArray(list)?list:[]).flatMap(row=>{
+        const d=row?.mapValue?.fields||{};
+        const id=d.id?.stringValue, at=Number(d.at?.integerValue??0);
+        if(!sentIdOk(id)||!Number.isSafeInteger(at)||at<now-sentAge)return [];
+        return [{id,at,name:d.name?.stringValue||'회원',body:d.body?.stringValue||'',delivery:d.delivery?.stringValue||'queued'}];
+    }).slice(0,sentLimit);
+}
+async function pushServiceReady(token){
+    // The existing delivery service owns its runtime switch. Do not change it.
+    try{
+        const response=await fetch('https://asia-northeast3-tenniskj.cloudfunctions.net/bookingPushSettings',{
+            method:'POST',signal:AbortSignal.timeout(3000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+            body:JSON.stringify({data:{action:'view'}})
+        });
+        if(!response.ok)return null;
+        const value=(await response.json()).result?.ready;
+        return typeof value==='boolean'?value:null;
+    }catch{return null;}
+}
+async function manualDeliveryAtSend(db,owner,now,serviceReady){
+    if(serviceReady===false)return 'inbox_service_off';
+    const settings=await db.get('_bookingNoticeControl','settings',['member','memberSince']);
+    if(settings?.fields?.member?.booleanValue!==true||Number(settings?.fields?.memberSince?.integerValue||0)>now)return 'inbox_member_off';
+    // A lookup outage must not silently suppress delivery. The worker will make the final decision.
+    if(typeof db.activeMemberDevices==='function'){
+        try{if(!await db.activeMemberDevices(owner,now))return 'inbox_no_device';}catch{}
+    }
+    return 'queued';
+}
+async function manualSentHistory(store,sender){
+    const admin=async()=> (await store.get('users',sender,['isAdmin']))?.fields?.isAdmin?.booleanValue===true;
+    if(!await admin())return asJson({},403);
+    const entries=readSentJournal(await store.get(sentJournal,sender,['entries']),Date.now());
+    const resolved=[];
+    for(let i=0;i<entries.length;i+=8){
+        resolved.push(...await Promise.all(entries.slice(i,i+8).map(async row=>{
+            if(row.delivery!=='queued')return row;
+            try{
+                const job=await store.get('_bookingNoticeOutbox',row.id,['state','delivery']);
+                const delivery=stringField(job,'delivery'),state=stringField(job,'state');
+                return {...row,delivery:['accepted','partial','failed','inbox_only','quiet_hours','unknown'].includes(delivery)
+                    ?delivery:state==='sending'?'sending':state==='queued'?'queued':'unknown'};
+            }catch{return {...row,delivery:'unknown'};}
+        })));
+    }
+    return await admin()?asJson({entries:resolved}):asJson({},403);
+}
 const manualWrite=(path,fields,create=true)=>({update:{name:root.split('/v1/')[1]+'/'+path,
-    fields:Object.fromEntries(Object.entries(fields).map(([key,val])=>[key,typeof val==='number'?{integerValue:String(val)}:{stringValue:val}]))},
+    fields:Object.fromEntries(Object.entries(fields).map(([key,val])=>[key,firestoreField(val)]))},
     ...(create?{currentDocument:{exists:false}}:{})});
 const shortText=(value,length)=>typeof value==='string'?value.replace(/[\p{Cc}\p{Cf}]+/gu,' ').trim().slice(0,length):'';
 function manualBody(value){
@@ -152,7 +223,8 @@ async function manualRecipient(store,scope,id,env){
     const exact=candidates.filter(doc=>stringField(doc,'name').trim()===name&&phoneDigits(stringField(doc,'phone'))===phone);
     return exact.length===1?exact[0].name.split('/').pop():'';
 }
-async function manualNotice(store,sender,input,env){
+async function manualNotice(store,sender,input,env,checkReady){
+    if(input.action==='manualSent')return manualSentHistory(store,sender);
     const {scope,refId,action}=input;
     if(!['post','reservations','recurring'].includes(scope)||!manualIdOk(refId))return asJson({},400);
     const now=Date.now(), admin=async db=>(await db.get('users',sender,['isAdmin']))?.fields?.isAdmin?.booleanValue===true;
@@ -174,6 +246,8 @@ async function manualNotice(store,sender,input,env){
     const body=manualBody(input.message);
     if(!body||body.length>500||!manualNonceOk(nonce)||!Number.isSafeInteger(at)||at<now-600000||at>now+5000||
         typeof ticket!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(ticket))return asJson({},400);
+    if(!await admin(store))return asJson({},403);
+    const serviceReady=checkReady?await checkReady():null;
     return store.withTransaction(async (db,commit)=>{
         if(!await admin(db))return asJson({},403);
         const target=await resolve(db);
@@ -182,23 +256,29 @@ async function manualNotice(store,sender,input,env){
         const id=await hash('manual:'+sender+':'+target.owner+':'+nonce);
         const noticeOwner='_bookingNoticeUsers/'+target.owner+'/inbox';
         const budgetId=await hash('manual-budget:'+sender);
-        const [existing,budget]=await Promise.all([
-            db.get(noticeOwner,id,['kind']),db.get('_bookingNoticeEvents',budgetId,['minute','count'])
+        const [existing,budget,journal]=await Promise.all([
+            db.get(noticeOwner,id,['kind']),db.get('_bookingNoticeEvents',budgetId,['minute','count']),db.get(sentJournal,sender,['entries'])
         ]);
-        if(stringField(existing,'kind')===manualNoticeKind)return asJson({saved:true});
+        const history=readSentJournal(journal,now), prior=history.find(row=>row.id===id);
+        if(prior||stringField(existing,'kind')===manualNoticeKind)return asJson({saved:true,delivery:prior?.delivery||'unknown'});
         const minute=Math.floor(now/60000);
         const count=Number(budget?.fields?.minute?.integerValue)===minute?Number(budget?.fields?.count?.integerValue)||0:0;
         if(count>=5)return asJson({limited:true},429);
-        await commit([
-            manualWrite(noticeOwner+'/'+id,{title:manualNoticeTitle,body,bank:'',bookingAt:now,role:'member',kind:manualNoticeKind,delivery:'queued'}),
-            manualWrite('_bookingNoticeOutbox/'+id,{uid:target.owner,role:'member',kind:manualNoticeKind,bookingAt:now,state:'queued',
-                title:manualNoticeTitle,lockedScreenBody:'새 안내가 도착했어요. 앱 알림함에서 확인해 주세요.'}),
-            manualWrite('_bookingNoticeEvents/'+budgetId,{minute,count:count+1},false)
-        ]);
-        return asJson({saved:true});
+        const delivery=await manualDeliveryAtSend(db,target.owner,now,serviceReady);
+        const writes=[
+            manualWrite(noticeOwner+'/'+id,{title:manualNoticeTitle,body,bank:'',bookingAt:now,role:'member',kind:manualNoticeKind,
+                delivery:delivery==='queued'?'queued':'inbox_only'}),
+            manualWrite('_bookingNoticeEvents/'+budgetId,{minute,count:count+1},false),
+            manualWrite(sentJournal+'/'+sender,{entries:[{id,at:now,name:target.name,body,delivery},...history].slice(0,sentLimit)},false)
+        ];
+        if(delivery==='queued')writes.push(manualWrite('_bookingNoticeOutbox/'+id,{uid:target.owner,role:'member',
+            kind:manualNoticeKind,bookingAt:now,state:'queued',title:manualNoticeTitle,
+            lockedScreenBody:'새 안내가 도착했어요. 앱 알림함에서 확인해 주세요.'}));
+        await commit(writes);
+        return asJson({saved:true,delivery});
     });
 }
-export async function handleBoardAuthor(request,env,deps={viewerIdentity,firestoreToken,storeFor}){
+export async function handleBoardAuthor(request,env,deps={viewerIdentity,firestoreToken,storeFor,pushServiceReady}){
     const url=new URL(request.url);
     if(url.origin!==origin||(request.headers.has('Origin')&&request.headers.get('Origin')!==origin))return asJson({},403);
     if(request.method!=='POST')return asJson({},405);
@@ -212,7 +292,7 @@ export async function handleBoardAuthor(request,env,deps={viewerIdentity,firesto
         let input;
         try{input=JSON.parse(body);}catch{return asJson({},400);}
         const {postId,action}=input||{};
-        const isManual=['manualPreview','manualSend'].includes(action);
+        const isManual=['manualPreview','manualSend','manualSent'].includes(action);
         if(!isManual&&(!['stamp','contact','history'].includes(action)||(action!=='stamp'&&!postOk(postId))))return asJson({},400);
         if(action==='stamp'){
             if(!env.FIREBASE_PRIVATE_KEY)return asJson({},503);
@@ -220,7 +300,7 @@ export async function handleBoardAuthor(request,env,deps={viewerIdentity,firesto
             return asJson({id,proof:await signedAuthor(id,uid,env)});
         }
         const store=deps.storeFor(await deps.firestoreToken(env));
-        if(isManual)return await manualNotice(store,uid,input,env);
+        if(isManual)return await manualNotice(store,uid,input,env,deps.pushServiceReady?()=>deps.pushServiceReady(token):null);
         const admin=async()=> (await store.get('users',uid,['isAdmin']))?.fields?.isAdmin?.booleanValue===true;
         if(!await admin())return asJson({},403);
         const post=await store.get('posts',postId,['privateRefund','contactProof']);

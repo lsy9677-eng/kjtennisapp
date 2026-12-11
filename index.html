@@ -155,6 +155,7 @@
 body.dark-mode .board-author-dialog{--ba-ink:#e7edff;--ba-panel:#172137;--ba-muted:#bdc9e1;--ba-rule:#33415d;--ba-soft:#212e48;--ba-focus:#b8c9ff}
 @media(max-width:420px){.ba-head,.ba-content,.ba-footer{padding-inline:14px}}
 #manualMemberNoticeMessage{display:block;box-sizing:border-box;width:100%;padding:10px;margin:7px 0 10px;border:1px solid var(--ba-rule);border-radius:10px;background:var(--ba-soft);color:var(--ba-ink);font:inherit;resize:vertical}
+.ba-sent-body{margin:0;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}.ba-sent-state{margin:0;padding:0 12px 12px;color:var(--ba-muted);font-size:.82rem;font-weight:700}
 #manualMemberNoticeStatus{margin:0;color:var(--ba-ink);font-size:.88rem;line-height:1.5}
 #manualMemberNoticeSend{background:#284fc4;color:#fff;border-color:#284fc4}
 #manualMemberNoticeSend:disabled{opacity:.52;cursor:not-allowed}
@@ -445,6 +446,7 @@ body.dark-mode .booking-inbox-unread{color:#fca5a5}
 <button class="btn-sm bg-gray" id="btnListPend" onclick="loadAllRes('pending')" style="flex:1; min-width:70px;">가승인</button>
 <button class="btn-sm bg-gray" type="button" id="btnRefreshAdminList" onclick="loadAllRes(currentResType)">새로고침</button>
 <button class="btn-sm bg-gray" type="button" onclick="openBookingPush()">예약 알림함</button>
+<button class="btn-sm bg-gray" id="openAdminSentNotice" type="button" onclick="openManualSentNotices()" hidden>보낸 알림</button>
 <button class="btn-sm bg-gray" id="expiryAuditOpen" type="button" onclick="openExpiryAudit()" hidden>자동취소 기록</button>
 <button class="btn-sm bg-gray" id="btnListFix" onclick="loadAllRes('recurring')" style="flex:1; min-width:70px;">정기</button>
 </div>
@@ -3160,6 +3162,8 @@ if (item.theme === 'orange') {
 /* ▼▼▼ [수정] 예약 현황 조회 (페이지네이션 적용) ▼▼▼ */
 function loadAllRes(type, isPageMove = false) {
     if(!isAdmin) return;
+    const sentNotice=document.getElementById('openAdminSentNotice');
+    if(sentNotice)sentNotice.hidden=false;
     
     const list = document.getElementById('allResList');
     
@@ -3877,11 +3881,11 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261207-citizen-manual"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
-<script src="./js/booking-push.js?v=20261207-header-inbox"></script>
+<script src="./js/booking-push.js?v=20261211-sent-notice-history"></script>
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-push"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-push"></script>
-<script src="./js/board.js?v=20261211-admin-app-notices"></script>
+<script src="./js/board.js?v=20261211-sent-notice-history"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
 <div class="modal-win" style="max-width:96vw; width:96vw; padding:14px;">
@@ -4057,6 +4061,7 @@ let scoreChart = null;
 <p id="bookingPushStatus" role="status"></p>
 <div id="bookingPushSaveToast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 <button type="button" class="account-secondary" id="bookingPushDisplayMode">알림 설정</button>
+<button type="button" class="account-secondary" id="bookingPushSentNotice" onclick="openManualSentNotices()" hidden>보낸 알림</button>
 <div id="bookingPushSettingsPanel" hidden>
 <section class="settings-section" aria-label="이 기기의 알림">
 <label class="push-switch-row" for="bookingPushDevice"><span>이 기기 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushDevice" aria-describedby="bookingPushDeviceHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
@@ -4154,8 +4159,22 @@ let scoreChart = null;
   </div>
   <footer class="ba-footer">
     <a id="manualMemberNoticeSms" class="ba-sms" hidden>문자 앱 열기</a>
+    <button type="button" onclick="openManualSentNotices()">보낸 알림</button>
     <form method="dialog"><button type="submit" class="ba-close">닫기</button></form>
     <button type="button" id="manualMemberNoticeSend" disabled>알림 보내기</button>
+  </footer>
+</dialog>
+<dialog id="manualSentNoticeDialog" class="board-author-dialog" aria-labelledby="manualSentNoticeTitle">
+  <header class="ba-head"><div><p class="ba-eyebrow">장유 국제테니스장 · 관리자</p><h2 id="manualSentNoticeTitle">보낸 알림</h2></div>
+    <button type="button" class="ba-x" id="manualSentNoticeClose" aria-label="보낸 알림 창 닫기" autofocus>×</button></header>
+  <div class="ba-content">
+    <p class="ba-caption">내가 보낸 최근 30건을 확인할 수 있어요. 이 기능이 추가되기 전에 보낸 알림은 표시되지 않습니다.</p>
+    <p id="manualSentNoticeStatus" class="ba-caption" role="status"></p>
+    <div id="manualSentNoticeRows"></div>
+  </div>
+  <footer class="ba-footer">
+    <button type="button" id="manualSentNoticeReload">상태 새로고침</button>
+    <form method="dialog"><button class="ba-close">닫기</button></form>
   </footer>
 </dialog>
 <dialog id="bookingNoticeDetail" aria-labelledby="bookingNoticeDetailTitle" style="width:min(440px,calc(100% - 28px));max-height:calc(100dvh - 30px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">

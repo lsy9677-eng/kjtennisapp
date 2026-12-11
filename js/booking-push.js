@@ -467,6 +467,8 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         if(!auth.currentUser){alert('로그인 후 이용해 주세요.');return;}
         const uid=auth.currentUser.uid;
         const dlg=$('bookingPushDialog'), seq=++pushViewSequence;
+        const sent=$('bookingPushSentNotice');
+        if(sent)sent.hidden=!(typeof canUseBoardAuthorMenu==='function'&&canUseBoardAuthorMenu());
         const current=()=>uid===auth.currentUser?.uid&&seq===pushViewSequence&&dlg.open;
         inboxSequence++;
         $('bookingPushSettingsPanel').hidden=history;

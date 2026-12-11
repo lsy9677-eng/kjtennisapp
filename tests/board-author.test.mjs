@@ -148,6 +148,8 @@ test('manual notification only queues after an admin confirms verified recipient
     assert.equal(realSlotId,'국제_2026-12-11_7_12');
     const data=new Map([
         ['users/admin',doc('admin',{isAdmin:true})],
+        ['users/secondAdmin',doc('secondAdmin',{isAdmin:true})],
+        ['_bookingNoticeControl/settings',doc('settings',{member:true})],
         ['users/member',doc('member',{name:'가상 회원',phone:'010-0000-0000'})],
         ['users/other',doc('other',{name:'다른 회원'})],
         ['reservations/'+realSlotId,doc(realSlotId,{uid:'member',center:'국제',status:'PENDING'})],
@@ -158,14 +160,15 @@ test('manual notification only queues after an admin confirms verified recipient
     const commits=[];
     let matches=[doc('projects/test/databases/(default)/documents/users/member',{name:'가상 회원',phone:'01000000000'})];
     const get=async(c,id)=>data.get(c+'/'+id);
-    const store={get,memberCandidates:async()=>matches,withTransaction:async apply=>apply(store,async writes=>{
+    let registered=true, serviceReady=true;
+    const store={get,activeMemberDevices:async()=>registered,memberCandidates:async()=>matches,withTransaction:async apply=>apply(store,async writes=>{
         commits.push(writes);
         for(const {update} of writes){
             const path=update.name.split('/documents/')[1];
             data.set(path,{name:update.name,fields:update.fields});
         }
     })};
-    const deps={viewerIdentity:async t=>t,firestoreToken:async()=>'',storeFor:()=>store};
+    const deps={viewerIdentity:async t=>t,firestoreToken:async()=>'',storeFor:()=>store,pushServiceReady:async()=>serviceReady};
     const req=(u,body)=>handleBoardAuthor(new Request(url,{method:'POST',headers:{Authorization:'Bearer '+u},body:JSON.stringify(body)}),env,deps);
     const previewIn={action:'manualPreview',scope:'reservations',refId:realSlotId};
     for(const refId of ['../users/member','국제%2F다른문서','국제\\다른문서','..']){
@@ -183,23 +186,37 @@ test('manual notification only queues after an admin confirms verified recipient
     data.set('reservations/'+realSlotId,doc(realSlotId,{uid:'other',center:'국제',status:'PENDING'}));
     assert.equal((await req('admin',input)).status,409);
     data.set('reservations/'+realSlotId,doc(realSlotId,{uid:'member',center:'국제',status:'PENDING'}));
-    assert.deepEqual(await (await req('admin',input)).json(),{saved:true});
-    assert.deepEqual(await (await req('admin',input)).json(),{saved:true});
+    assert.deepEqual(await (await req('admin',input)).json(),{saved:true,delivery:'queued'});
+    assert.deepEqual(await (await req('admin',input)).json(),{saved:true,delivery:'queued'});
     assert.equal(commits.length,1);
-    const [inbox,outbox,budget]=commits[0];
+    const [inbox,budget,journal,outbox]=commits[0];
+    assert.match(journal.update.name,/\/_bookingManualNoticeAdmins\/admin$/);
     assert.match(inbox.update.name,/\/_bookingNoticeUsers\/member\/inbox\/[a-f0-9]{64}$/);
     assert.equal(inbox.update.fields.body.stringValue,text);
     assert.equal(inbox.update.fields.role.stringValue,'member');
     assert.match(outbox.update.name,/\/_bookingNoticeOutbox\/[a-f0-9]{64}$/);
     assert.doesNotMatch(JSON.stringify(outbox),new RegExp(text));
     assert.equal(budget.update.fields.count.integerValue,'1');
+    assert.equal((await req('member',{action:'manualSent'})).status,403);
+    assert.deepEqual(await (await req('secondAdmin',{action:'manualSent'})).json(),{entries:[]});
+    const jobId=outbox.update.name.split('/').pop();
+    data.set('_bookingNoticeOutbox/'+jobId,doc(jobId,{state:'finished',delivery:'accepted'}));
+    const history=(await (await req('admin',{action:'manualSent'})).json()).entries;
+    assert.deepEqual(history.map(n=>[n.name,n.body,n.delivery]),[['가상 회원',text,'accepted']]);
     const ref={action:'manualPreview',scope:'recurring',refId:'demo'};
     assert.equal((await (await req('admin',ref)).json()).name,'가상 회원');
     matches.push(doc('projects/test/databases/(default)/documents/users/different',{name:'가상 회원',phone:'01000000000'}));
     assert.deepEqual(await (await req('admin',ref)).json(),{unlinked:true});
     const postRef={action:'manualPreview',scope:'post',refId:'post1'};
     assert.equal((await (await req('admin',postRef)).json()).name,'가상 회원');
-    for(let i=1;i<5;i++)assert.equal((await req('admin',{...input,nonce:String(i).repeat(32)})).status,200);
+    registered=false;
+    assert.deepEqual(await (await req('admin',{...input,nonce:'1'.repeat(32)})).json(),{saved:true,delivery:'inbox_no_device'});
+    assert.equal(commits.at(-1).some(w=>w.update.name.includes('_bookingNoticeOutbox')),false);
+    data.set('_bookingNoticeControl/settings',doc('settings',{member:false}));
+    assert.deepEqual(await (await req('admin',{...input,nonce:'2'.repeat(32)})).json(),{saved:true,delivery:'inbox_member_off'});
+    serviceReady=false;
+    assert.deepEqual(await (await req('admin',{...input,nonce:'3'.repeat(32)})).json(),{saved:true,delivery:'inbox_service_off'});
+    assert.equal((await req('admin',{...input,nonce:'4'.repeat(32)})).status,200);
     assert.equal((await req('admin',{...input,nonce:'9'.repeat(32)})).status,429);
 });
 test('composer previews recipient before enabling send; choosing SMS does not queue an app notice',async()=>{
@@ -215,7 +232,7 @@ test('composer previews recipient before enabling send; choosing SMS does not qu
             return {ok:true,json:async()=>data.action==='manualPreview'?{name:'가상 회원',at:42,ticket:'proof'}:{saved:true}};
         }
     });
-    vm.runInContext(source.slice(source.indexOf('let manualMemberNoticeSeq='),source.indexOf('let boardCommentContactSeq=')),context);
+    vm.runInContext(source.slice(source.indexOf('let manualSentSeq='),source.indexOf('let boardCommentContactSeq=')),context);
     await context.openManualMemberNotice('reservations','r1',{smsPhone:'01011111111',smsMessage:'문자 테스트',message:'앱 알림 테스트'});
     assert.deepEqual(requests.map(r=>r.action),['manualPreview']);
     assert.equal(ids.manualMemberNoticeRecipient.textContent,'가상 회원님');
@@ -225,6 +242,8 @@ test('composer previews recipient before enabling send; choosing SMS does not qu
     assert.deepEqual(requests.map(r=>r.action),['manualPreview','manualSend']);
     assert.equal(requests[1].message,'앱 알림 테스트');
     assert.equal(ids.manualMemberNoticeSend.hidden,true);
+    assert.match(ids.manualMemberNoticeStatus.textContent,/회원 알림함에 저장/);
+    assert.match(index,/id="manualSentNoticeDialog"/);
     assert.match(index,/data-res-manual-notice/);
     assert.match(index,/id="boardCommentNotice"/);
     assert.match(index,/id="boardAuthorNotice"/);

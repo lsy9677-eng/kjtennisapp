@@ -519,6 +519,8 @@ async function fillAdminRefundRows(list, loadSeq, cards) {
 function clearAdminRefundRows() {
     resetBoardAuthorMenu();
     closeManualMemberNotice();
+    clearManualSentNotices();
+    for(const id of ['openAdminSentNotice','bookingPushSentNotice']){const el=document.getElementById(id);if(el)el.hidden=true;}
     clearBoardCommentContact();
     const detailAuthor=document.getElementById('vAuthor');
     if(detailAuthor)detailAuthor.textContent=detailAuthor.textContent;
@@ -971,6 +973,58 @@ async function openBoardAuthorMenu(id,label){
     }catch(error){if(active())status.textContent=error.message;}
 }
 
+
+let manualSentSeq=0;
+const manualNoticeDeliveryLabel=Object.freeze({
+    queued:'푸시 처리 대기',sending:'푸시 처리 중',accepted:'푸시 서버 수락 · 기기 도착 미확인',
+    partial:'일부 기기 푸시 실패 · 도착 미확인',failed:'푸시 발송 실패',
+    inbox_only:'푸시 미발송 · 알림함에만 저장',quiet_hours:'방해 금지 · 알림함에만 저장',
+    inbox_member_off:'푸시 미발송 · 예약자 앱 알림 설정 꺼짐',
+    inbox_service_off:'푸시 미발송 · 푸시 서비스 꺼짐',
+    inbox_no_device:'푸시 미발송 · 받는 회원의 알림 허용 기기 없음',
+    unknown:'푸시 상태 확인 불가'
+});
+const manualDeliveryLabel=state=>Object.hasOwn(manualNoticeDeliveryLabel,state)?manualNoticeDeliveryLabel[state]:manualNoticeDeliveryLabel.unknown;
+function clearManualSentNotices(){
+    ++manualSentSeq;
+    const dialog=document.getElementById('manualSentNoticeDialog');
+    if(!dialog)return;
+    if(dialog.open)dialog.close();
+    document.getElementById('manualSentNoticeRows').replaceChildren();
+    document.getElementById('manualSentNoticeStatus').textContent='';
+}
+async function openManualSentNotices(){
+    if(!canUseBoardAuthorMenu())return;
+    const dialog=document.getElementById('manualSentNoticeDialog'), rows=document.getElementById('manualSentNoticeRows');
+    const status=document.getElementById('manualSentNoticeStatus'), reload=document.getElementById('manualSentNoticeReload');
+    if(!dialog)return;
+    const seq=++manualSentSeq,viewer=auth.currentUser.uid;
+    const active=()=>dialog.open&&seq===manualSentSeq&&canUseBoardAuthorMenu()&&auth.currentUser?.uid===viewer;
+    document.getElementById('manualSentNoticeClose').onclick=()=>dialog.close();
+    dialog.onclose=()=>{if(!dialog.open)clearManualSentNotices();};
+    reload.onclick=()=>void openManualSentNotices();
+    reload.disabled=true;
+    rows.replaceChildren();
+    status.textContent='보낸 알림을 불러오는 중…';
+    if(!dialog.open)dialog.showModal();
+    try{
+        const result=await manualMemberNoticeRequest({action:'manualSent'});
+        if(!active())return;
+        const entries=Array.isArray(result.entries)?result.entries:[];
+        status.textContent=entries.length?'내가 보낸 최근 알림 '+entries.length+'건':'아직 표시할 보낸 알림이 없어요.';
+        for(const row of entries){
+            const item=document.createElement('article');item.className='ba-day';
+            const title=document.createElement('h3');title.textContent=row.name+'님';
+            const stamp=document.createElement('small');stamp.textContent=new Date(row.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'});
+            title.appendChild(stamp);item.appendChild(title);
+            const text=document.createElement('p');text.className='ba-sent-body';text.textContent=row.body;item.appendChild(text);
+            const state=document.createElement('p');state.className='ba-sent-state';state.textContent='알림함 저장 · '+manualDeliveryLabel(row.delivery);
+            item.appendChild(state);rows.appendChild(item);
+        }
+    }catch(error){if(active())status.textContent=error.message;}
+    finally{if(active())reload.disabled=false;}
+}
+
 let manualMemberNoticeSeq=0;
 function closeManualMemberNotice(){
     ++manualMemberNoticeSeq;
@@ -1053,7 +1107,10 @@ async function openManualMemberNotice(scope,refId,options={}){
             const result=await manualMemberNoticeRequest({action:'manualSend',scope,refId,nonce,at:target.at,ticket:target.ticket,message:message.value});
             if(!active())return;
             if(!result.saved)throw new Error('저장 여부를 확인하지 못했어요. 같은 창에서 다시 시도해 주세요.');
-            feedback.textContent='회원 알림함에 저장했어요. 기기 푸시는 수신 설정에 따라 표시됩니다.';
+            const state=result.delivery||'unknown';
+            const how=state==='inbox_no_device'?' 받는 회원의 휴대폰에서 알림 설정 → 이 기기 알림을 켜 주세요.':
+                state==='inbox_member_off'?' 관리자 설정의 예약자에게 앱 알림을 확인해 주세요.':'';
+            feedback.textContent='회원 알림함에 저장했어요. '+manualDeliveryLabel(state)+'.'+how;
             send.hidden=true;
         }catch(error){
             if(!active())return;
