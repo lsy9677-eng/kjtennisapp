@@ -86,6 +86,48 @@
         }
         return body.result;
     }
+    let testReceipt=null,foregroundReceiptTimer=null,lastForegroundAt=0,observedUnread=null;
+    function clearTestReceipt(){
+        if(testReceipt?.timer)clearTimeout(testReceipt.timer);
+        testReceipt=null;
+    }
+    function clearForegroundReceipt(){
+        if(foregroundReceiptTimer)clearTimeout(foregroundReceiptTimer);
+        foregroundReceiptTimer=null;
+        const node=$('bookingForegroundReceipt');
+        if(node){node.textContent='';node.hidden=true;}
+    }
+    function showForegroundReceipt(text){
+        if(document.visibilityState==='hidden'||!auth.currentUser?.uid)return;
+        clearForegroundReceipt();
+        const node=$('bookingForegroundReceipt');
+        if(!node)return;
+        node.textContent=text;
+        node.hidden=false;
+        foregroundReceiptTimer=setTimeout(clearForegroundReceipt,6500);
+    }
+    function handleForegroundBookingPush(p,reg){
+        const uid=auth.currentUser?.uid, title=p.notification?.title;
+        if(!uid||local()?.uid!==uid||!title)return;
+        lastForegroundAt=Date.now();
+        if(title==='국제테니스장 테스트 알림'){
+            if(testReceipt?.uid===uid){
+                testReceipt.received=true;
+                if(testReceipt.timer)clearTimeout(testReceipt.timer);
+                if($('bookingPushDialog')?.open)status('이 기기가 테스트 푸시를 실제로 받았어요.');
+            }
+            showForegroundReceipt('이 기기에 테스트 푸시가 도착했어요.');
+        }else showForegroundReceipt('새 예약 알림이 도착했어요. 상단 알림함을 확인해 주세요.');
+        if(Notification.permission==='granted'){
+            reg.showNotification?.(title,{
+                body:p.notification.body,icon:'/abc-192.png',badge:'/notification-badge.png',tag:p.messageId?'booking-fg-'+p.messageId:undefined,
+                data:{bookingForeground:true,noticeId:noticeIdOk(p.data?.bookingNoticeId)?p.data.bookingNoticeId:null},
+            })?.catch(()=>{});
+        }
+        if($('bookingPushDialog')?.open&&!$('bookingPushInboxPanel')?.hidden&&
+            !$('bookingPushInbox').querySelector?.('input:checked'))void loadInbox();
+        else void refreshUnread(true);
+    }
     function sdk() {
         if(!sdkPromise)sdkPromise=(async()=>{
             if(!('Notification' in window)||!('serviceWorker' in navigator)||!('PushManager' in window)) {
@@ -102,16 +144,7 @@
             const messaging=firebase.messaging();
             if(!foreground){
                 foreground=true;
-                messaging.onMessage(p=>{
-                    if(Notification.permission==='granted'&&p.notification?.title&&local()?.uid===auth.currentUser?.uid) {
-                        reg.showNotification(p.notification.title,{
-                            body:p.notification.body,icon:'/abc-192.png',badge:'/notification-badge.png',tag:p.messageId ? 'booking-fg-'+p.messageId : undefined,
-                            data:{bookingForeground:true,noticeId:noticeIdOk(p.data?.bookingNoticeId)?p.data.bookingNoticeId:null},
-                        }).catch(()=>{});
-                    }
-                    if($('bookingPushDialog')?.open&&!$('bookingPushInboxPanel')?.hidden&&!$('bookingPushInbox').querySelector('input:checked'))void loadInbox();
-                    else void refreshUnread(true);
-                });
+                messaging.onMessage(p=>handleForegroundBookingPush(p,reg));
             }
             return {messaging,reg};
         })().catch(e=>{sdkPromise=null;throw e;});
@@ -136,6 +169,8 @@
             :'알림을 받을 휴대폰마다 한 번만 켜 주세요.';
         const test=$('bookingPushTest');
         test.disabled=busy||connecting||!uid||!pushSupported();
+        const retry=$('bookingPushReconnect');
+        if(retry)retry.disabled=busy||connecting||!uid||!wants||permission!=='granted';
         test.textContent=blocked?'알림 허용 방법 보기':registered?'이 기기로 테스트':'알림 연결 후 테스트';
         const lock=busy||!view?.admin;
         $('bookingPushAdminProcessing').disabled=lock||typeof view?.adminProcessingNotices!=='boolean';
@@ -177,7 +212,16 @@
         lastUnreadAt=Date.now();
         try{
             const {unread}=await call('inboxUnread');
-            if(auth.currentUser?.uid===uid&&seq===unreadSequence)showUnread(unread);
+            if(auth.currentUser?.uid===uid&&seq===unreadSequence&&Number.isInteger(unread)){
+                const prior=observedUnread;
+                observedUnread=unread;
+                showUnread(unread);
+                if(prior!==null&&unread>prior&&Date.now()-lastForegroundAt>8000){
+                    showForegroundReceipt('앱 알림함에 새 예약 알림이 있어요.');
+                    if($('bookingPushDialog')?.open&&!$('bookingPushInboxPanel')?.hidden&&inboxMode!=='sent'&&
+                        !$('bookingPushInbox').querySelector?.('input:checked'))void loadInbox();
+                }
+            }
         }catch(_){} // No silent reset of an existing badge during a transient network failure.
         finally{if(unreadTask===task)unreadTask=null;}
     }
@@ -215,6 +259,64 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         const marker=item?.querySelector('.booking-inbox-state');
         if(marker&&item.dataset.readState==='unread')setInboxReadStyle(item,marker,'read');
     }
+    let inboxMode='received',inboxOrderMode='newest';
+    const canSeeSent=()=>typeof canUseBoardAuthorMenu==='function'&&canUseBoardAuthorMenu();
+    function setInboxMode(mode){
+        inboxMode=canSeeSent()&&['all','received','sent'].includes(mode)?mode:'received';
+        for(const [id,key] of [['bookingInboxAll','all'],['bookingInboxReceived','received'],['bookingInboxSent','sent']]){
+            const btn=$(id);
+            if(btn)btn.setAttribute?.('aria-pressed',String(key===inboxMode));
+        }
+        const filters=$('bookingInboxDirections');
+        if(filters)filters.hidden=!canSeeSent();
+        $('bookingInboxRetention').hidden=inboxMode==='sent';
+        $('bookingInboxDelete').hidden=inboxMode==='sent';
+    }
+    async function getInboxPage(page,pageSize,mode,order){
+        if(mode==='received'&&order==='newest')return call('inbox',{page,pageSize});
+        async function getAllReceived(){
+            const first=await call('inbox',{page:1,pageSize:20});
+            const count=Math.min(5,Number(first.pageCount)||1);
+            const siblings=await Promise.all(Array.from({length:count-1},(_,i)=>call('inbox',{page:i+2,pageSize:20})));
+            const unique=new Map([first,...siblings].flatMap(p=>p.entries||[]).map(row=>[row.id,row]));
+            return {...first,entries:[...unique.values()]};
+        }
+        const [received,sent]=await Promise.allSettled([
+            mode==='sent'?Promise.resolve({entries:[]}):getAllReceived(),
+            mode==='received'?Promise.resolve({entries:[]}):manualMemberNoticeRequest({action:'manualSent'})
+        ]);
+        if((mode==='sent'&&sent.status==='rejected')||(mode==='received'&&received.status==='rejected')||
+            (received.status==='rejected'&&sent.status==='rejected'))
+            throw (mode==='sent'?sent.reason:received.reason);
+        const r=received.status==='fulfilled'?received.value:{entries:[]};
+        const s=sent.status==='fulfilled'?sent.value:{entries:[]};
+        const all=[...(r.entries||[]),...(s.entries||[]).map(row=>({...row,bookingAt:row.at,direction:'sent'}))];
+        const direction=order==='oldest'?1:-1;
+        all.sort((a,b)=>direction*((Number(a.bookingAt)||0)-(Number(b.bookingAt)||0))||
+            String(a.id).localeCompare(String(b.id))||String(a.direction||'received').localeCompare(String(b.direction||'received')));
+        const pageCount=Math.max(1,Math.ceil(all.length/pageSize));
+        const current=Math.max(1,Math.min(pageCount,page));
+        const warning=sent.status==='rejected'?'보낸 알림을 불러오지 못했어요.':received.status==='rejected'?'받은 알림을 불러오지 못했어요.':'';
+        return {entries:all.slice((current-1)*pageSize,current*pageSize),page:current,pageCount,total:all.length,policy:r.policy,unread:r.unread,warning};
+    }
+    function directionPill(sent){
+        const pill=document.createElement('span');
+        pill.className='booking-direction '+(sent?'is-sent':'is-received');
+        pill.textContent=sent?'보낸 알림':'받은 알림';
+        return pill;
+    }
+    function renderSentInboxRow(row){
+        const item=document.createElement('article');item.className='settings-section booking-inbox-item is-sent';
+        const top=document.createElement('div');top.className='booking-inbox-row-head';
+        const name=document.createElement('strong');name.className='booking-inbox-title';name.textContent='받는 회원: '+row.name;
+        top.append(directionPill(true),name);item.append(top);
+        const stamp=document.createElement('small');stamp.textContent=new Date(row.bookingAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'});item.append(stamp);
+        const body=document.createElement('p');body.className='booking-inbox-message';body.textContent=row.body;item.append(body);
+        const result=document.createElement('small');result.className='booking-inbox-delivery';
+        const label=typeof manualDeliveryLabel==='function'?manualDeliveryLabel(row.delivery):(message[row.delivery]||'푸시 상태 확인 불가');
+        result.textContent='알림함 저장 · '+label;item.append(result);
+        return item;
+    }
     async function loadInbox(page=inboxPage){
         ensureInboxReadStyles();
         const user=auth.currentUser?.uid, seq=++inboxSequence;
@@ -225,9 +327,10 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         $('bookingInboxNext').disabled=true;
         $('bookingInboxDelete').disabled=true;
         try{
-            const {entries,policy,page:actual,pageCount,total,unread}=await call('inbox',{page,pageSize:Number($('bookingInboxPageSize').value)});
+            const pageSize=Number($('bookingInboxPageSize').value)===20?20:10;
+            const {entries,policy,page:actual,pageCount,total,unread,warning}=await getInboxPage(page,pageSize,inboxMode,inboxOrderMode);
             if(!current())return;
-            if(unreadSeq===unreadSequence)showUnread(unread);
+            if(unreadSeq===unreadSequence&&Number.isInteger(unread)){observedUnread=unread;showUnread(unread);}
             inboxPage=actual||1;
             inboxPages=pageCount||1;
             $('bookingInboxPage').textContent=inboxPage+' / '+inboxPages+' 페이지 · '+(total??entries.length)+'개';
@@ -238,8 +341,10 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
                 $('bookingInboxDays').value=String(policy.days);
             }
             list.replaceChildren();
-            if(!entries.length){list.textContent='저장된 예약 알림이 없어요.';return;}
+            if(warning){const warn=document.createElement('p');warn.className='booking-inbox-warning';warn.textContent=warning;list.append(warn);}
+            if(!entries.length){if(!warning)list.textContent=inboxMode==='sent'?'표시할 보낸 알림이 없어요. 이 기능을 넣기 전에 보낸 알림은 표시되지 않습니다.':'저장된 예약 알림이 없어요.';return;}
             entries.forEach(n=>{
+                if(n.direction==='sent'){list.append(renderSentInboxRow(n));return;}
                 const item=document.createElement('article');
                 item.className='settings-section booking-inbox-item';
                 if(noticeIdOk(n.id))item.dataset.noticeId=n.id;
@@ -249,7 +354,8 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
                 check.type='checkbox';check.value=n.id;
                 check.setAttribute('aria-label',n.title+' 알림 삭제 선택');
                 check.onchange=()=>$('bookingInboxDelete').disabled=!list.querySelector('input:checked');
-                label.append(check,h);
+                label.classList?.add('booking-inbox-row-head');
+                label.append(check,directionPill(false),h);
                 const marker=document.createElement('span');marker.className='booking-inbox-state';
                 const state=Number.isFinite(n.bookingAt)&&n.bookingAt>=inboxReadTrackingSince
                     ? n.unread===true&&!openedInboxIds.has(n.id)?'unread':'read'
@@ -463,12 +569,11 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         try{return (await call('cancelRequest',target)).queued===true;}
         catch(_){return false;} // Existing manual SMS or board remains available.
     };
-    async function openPushView(history=false){
+    async function openPushView(history=false,mode=canSeeSent()?'all':'received'){
         if(!auth.currentUser){alert('로그인 후 이용해 주세요.');return;}
         const uid=auth.currentUser.uid;
         const dlg=$('bookingPushDialog'), seq=++pushViewSequence;
-        const sent=$('bookingPushSentNotice');
-        if(sent)sent.hidden=!(typeof canUseBoardAuthorMenu==='function'&&canUseBoardAuthorMenu());
+        if(history)setInboxMode(mode);
         const current=()=>uid===auth.currentUser?.uid&&seq===pushViewSequence&&dlg.open;
         inboxSequence++;
         $('bookingPushSettingsPanel').hidden=history;
@@ -504,6 +609,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         }catch(e){if(current())status(e.message);}
     }
     window.openBookingPush=()=>openPushView();
+    window.openBookingNoticeInbox=(mode)=>openPushView(true,mode);
     async function registerDevice(uid,cfg){
         const current=()=>auth.currentUser?.uid===uid&&logoutUid!==uid&&wantsDevice(uid)&&Notification.permission==='granted';
         const saved=local();
@@ -693,9 +799,9 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
         mountNoticeDialogHeaders();
         const menu=mountHeaderBell();
         $('bookingPushDisplayMode').onclick=()=>{
-            if(!busy)return openPushView($('bookingPushInboxPanel').hidden);
+            if(!busy)return openPushView($('bookingPushInboxPanel').hidden,inboxMode);
         };
-        dialog.addEventListener?.('close',clearSaveToast);
+        dialog.addEventListener?.('close',()=>{clearSaveToast();clearTestReceipt();});
         $('bookingPushWelcomeOpen').onclick=async()=>{
             const uid=auth.currentUser?.uid;
             if(!uid||busy)return;
@@ -716,14 +822,57 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
             if(Notification.permission==='denied'||blockedUid===uid){
                 status('휴대폰 알림이 차단되어 테스트를 보낼 수 없어요. '+permissionHelp());return;
             }
-            if(!registeredHere(uid)&&!await enable(true))return;
-            const stored=local();
-            if(auth.currentUser?.uid!==uid||stored?.uid!==uid||!registeredHere(uid))return;
+            const previouslyRegistered=registeredHere(uid);
+            if(!previouslyRegistered&&!await enable(true))return;
+            if(auth.currentUser?.uid!==uid||!registeredHere(uid))return;
+            busy=true;setButtons();
+            clearTestReceipt();
+            const receipt={uid,received:false,timer:null};
+            testReceipt=receipt;
+            status('이 기기의 알림 연결을 새로 확인하고 있어요…');
+            try{
+                if(previouslyRegistered){
+                    const cfg=await call('view');
+                    if(auth.currentUser?.uid!==uid)return;
+                    if(!cfg.ready){status('푸시 서비스가 꺼져 있어 이 기기로 테스트할 수 없어요.');return;}
+                    if(!await registerDevice(uid,cfg))throw Error('이 기기와 알림 서버를 연결하지 못했어요. 아래 ‘이 기기 알림 다시 연결’을 눌러 주세요.');
+                }
+                const stored=local();
+                if(auth.currentUser?.uid!==uid||stored?.uid!==uid)return;
+                const result=await call('test',{token:stored.token});
+                if(auth.currentUser?.uid!==uid||testReceipt!==receipt)return;
+                if(!result?.accepted)throw Error('푸시 서버 수락을 확인하지 못했어요.');
+                if(receipt.received)return;
+                status('푸시 서버가 테스트를 수락했어요. 이 화면에서 도착을 확인하는 중이에요…');
+                receipt.timer=setTimeout(()=>{
+                    if(testReceipt!==receipt||receipt.received||auth.currentUser?.uid!==uid||!$('bookingPushDialog')?.open)return;
+                    status('푸시 서버는 수락했지만 이 화면에서는 수신을 확인하지 못했어요. 휴대폰 알림창을 확인하고, 없으면 이 기기 알림을 다시 연결해 주세요.');
+                },15000);
+            }catch(e){if(auth.currentUser?.uid===uid&&testReceipt===receipt&&!receipt.received)status(e.message);}
+            finally{busy=false;setButtons();}
+        };
+        $('bookingPushReconnect').onclick=async()=>{
+            const uid=auth.currentUser?.uid;
+            if(busy||!uid||!pushSupported()||reconnect?.uid===uid)return;
+            if(Notification.permission!=='granted'){status(permissionHelp());return;}
+            if(!wantsDevice(uid)){status('먼저 이 기기 알림을 켜 주세요.');return;}
+            clearTestReceipt();
             busy=true;setButtons();
             try{
-                await call('test',{token:stored.token});
-                if(auth.currentUser?.uid===uid)status('테스트 알림을 요청했어요. 휴대폰에 실제로 뜨는지 확인해 주세요.');
-            }catch(e){if(auth.currentUser?.uid===uid)status(e.message);}
+                const cfg=await call('view');
+                if(!cfg.ready){status('푸시 서비스가 꺼져 있어 이 기기를 연결할 수 없어요.');return;}
+                if(auth.currentUser?.uid!==uid)return;
+                const stored=local(),{messaging}=await sdk();
+                if(auth.currentUser?.uid!==uid)return;
+                await messaging.deleteToken();
+                if(auth.currentUser?.uid!==uid)return;
+                if(stored?.uid===uid){
+                    localStorage.removeItem(key);
+                    await call('unregister',{token:stored.token}).catch(()=>{});
+                }
+                if(!await registerDevice(uid,cfg))throw Error('이 기기를 다시 연결하지 못했어요.');
+                if(auth.currentUser?.uid===uid)status('이 기기 알림을 다시 연결했어요. ‘이 기기로 테스트’를 눌러 수신을 확인해 주세요.');
+            }catch(error){if(auth.currentUser?.uid===uid)status(error.message);}
             finally{busy=false;setButtons();}
         };
         $('bookingPushAdminProcessing').onchange=async(event)=>{
@@ -778,6 +927,9 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
         $('bookingInboxPrevious').onclick=()=>loadInbox(inboxPage-1);
         $('bookingInboxNext').onclick=()=>loadInbox(inboxPage+1);
         $('bookingInboxPageSize').onchange=()=>loadInbox(1);
+        $('bookingInboxOrder').onchange=e=>{inboxOrderMode=e.currentTarget.value==='oldest'?'oldest':'newest';return loadInbox(1);};
+        for(const [id,mode] of [['bookingInboxAll','all'],['bookingInboxReceived','received'],['bookingInboxSent','sent']])
+            $(id).onclick=()=>{setInboxMode(mode);return loadInbox(1);};
         $('bookingInboxDelete').onclick=async()=>{
             const ids=[...$('bookingPushInbox').querySelectorAll('input:checked')].map(el=>el.value);
             if(!ids.length||!confirm('선택한 알림 '+ids.length+'개를 지울까요? 예약과 게시글은 지워지지 않아요.'))return;
@@ -897,7 +1049,7 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
             try{return sessionStorage.getItem(welcomeKey)===uid;}catch(_){return false;}
         };
         const resume=event=>{void resumeDevice(event);void refreshUnread();};
-        window.setInterval?.(()=>{void refreshUnread();},60000);
+        window.setInterval?.(()=>{void refreshUnread();},20000);
         window.addEventListener('focus',resume);
         window.addEventListener('pageshow',resume);
         window.addEventListener('online',resume);
@@ -933,6 +1085,7 @@ body.dark-mode #bookingPushDialog #bookingPushDisplayMode{background:#bfdbfe;col
             }
             if(account!==user?.uid){
                 unreadSequence++;unreadTask=null;lastUnreadAt=0;openedInboxIds.clear();showUnread(0);
+                observedUnread=null;lastForegroundAt=0;clearTestReceipt();clearForegroundReceipt();
                 lastReconnect=null;logoutUid=null;blockedUid=null;
                 if(retryTimer)clearTimeout(retryTimer);retryTimer=null;
             }

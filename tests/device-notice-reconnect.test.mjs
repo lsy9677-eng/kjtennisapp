@@ -19,17 +19,17 @@ async function harness({mobile=true,stored=null,adminView=false}={}){
     const listen=(where)=>(id,cb)=>where.set(id,cb);
     const event=(type)=>({type});
     const user=uid=>({uid,getIdToken:async()=>uid});
-    let failRegister=0,prompts=0,onAuth,sdkError,nextPermission,saveGate,failSave=false;
+    let failRegister=0,prompts=0,onAuth,sdkError,nextPermission,saveGate,failSave=false,onPush,token='opaque-token',deletedTokens=0;
     const interactions=[];
     let unread=0, detailRequests=0;
     const auth={currentUser:null,onAuthStateChanged(cb){onAuth=cb;}};
     const notification={permission:'denied',async requestPermission(){prompts++;interactions.push('permission');if(nextPermission)this.permission=nextPermission;return this.permission;}};
-    const ls=stored||storage();const ms=()=>({getToken:async()=>{if(sdkError){const error=sdkError;sdkError=null;throw error;}return 'opaque-token';},onMessage(){},deleteToken:async()=>{}});
+    const ls=stored||storage();const ms=()=>({getToken:async()=>{if(sdkError){const error=sdkError;sdkError=null;throw error;}return token;},onMessage(cb){onPush=cb;},deleteToken:async()=>{deletedTokens++;token='reconnected-token';}});
     ms.isSupported=async()=>true;
     const document={getElementById:element,visibilityState:'visible',referrer:'',
         addEventListener:listen(dom),head:{append(){throw Error('SDK should be stubbed');}}};
     const window={location:{origin:host},addEventListener:listen(win),Notification:notification,matchMedia:()=>({matches:mobile}),PushManager:{}};
-    const navigator={userAgent:mobile?'Android':'Desktop Chrome',serviceWorker:{ready:Promise.resolve({}),register:async()=>({}),addEventListener(){}},
+    const navigator={userAgent:mobile?'Android':'Desktop Chrome',serviceWorker:{ready:Promise.resolve({}),register:async()=>({showNotification:async()=>{}}),addEventListener(){}},
         permissions:{query:async()=>({addEventListener:listen(perm)})}};
     const c={window,document,navigator,location:{href:host+'/'},history:{replaceState(){}},URL,AbortSignal,
         setTimeout(fn,wait){const t={fn,wait};timers.add(t);return t;},clearTimeout:t=>timers.delete(t),
@@ -40,7 +40,7 @@ async function harness({mobile=true,stored=null,adminView=false}={}){
             const settings={member:false,admin:false,memberNote:'',adminNote:''};
             const quiet={enabled:false,start:'22:00',end:'07:00'};
             const responses={view:{ready:true,publicKey:'key',admin:adminView,settings,adminQuietHours:adminView?quiet:null},
-                inbox:{entries:[],total:0,unread},inboxUnread:{unread},detail:{title:'가예약 안내',body:'입금 안내',kind:'received',role:'member'},config:{...settings,...data},saveAdminQuietHours:{adminQuietHours:{...quiet,...data}},
+                inbox:{entries:[],total:0,unread},inboxUnread:{unread},test:{accepted:true},detail:{title:'가예약 안내',body:'입금 안내',kind:'received',role:'member'},config:{...settings,...data},saveAdminQuietHours:{adminQuietHours:{...quiet,...data}},
                 saveInboxPolicy:{policy:{days:data.days,count:data.count}}};
             if(data.action==='detail'&&data.markRead===true){unread--;detailRequests++;}
             if(data.action==='config'&&saveGate)await saveGate;
@@ -63,6 +63,7 @@ async function harness({mobile=true,stored=null,adminView=false}={}){
         open:window.openBookingPush,
         setSwitch:checked=>element('bookingPushDevice').onchange({currentTarget:Object.assign(element('bookingPushDevice'),{checked})}),
         fire:(type,from='window')=>({window:win,document:dom,permission:perm})[from].get(type)?.(event(type)),
+        pulse:payload=>onPush?.(payload),get deletedTokens(){return deletedTokens;},
         count:action=>requests.filter(r=>r.action===action).length};
 }
 const settle=async()=>{for(let n=0;n<6;n++)await new Promise(setImmediate);};
@@ -182,7 +183,17 @@ test('test action explains a block and sends only after a connected device is co
     assert.ok(h.interactions.lastIndexOf('register')<h.interactions.lastIndexOf('test'));
     assert.equal(h.count('register'),1);
     assert.equal(h.count('test'),1);
-    assert.match(h.element('bookingPushStatus').textContent,/테스트 알림을 요청/);
+    assert.match(h.element('bookingPushStatus').textContent,/푸시 서버가 테스트를 수락/);
+    const timeout=[...h.timers].find(t=>t.wait===15000);
+    timeout.fn();
+    assert.match(h.element('bookingPushStatus').textContent,/수신을 확인하지 못했어요/);
+    h.pulse({notification:{title:'국제테니스장 테스트 알림',body:'가상 테스트'}});
+    assert.match(h.element('bookingPushStatus').textContent,/실제로 받았어요/);
+    assert.match(h.element('bookingForegroundReceipt').textContent,/도착/);
+    await h.element('bookingPushReconnect').onclick();
+    assert.equal(h.deletedTokens,1);
+    assert.equal(JSON.parse(h.ls.getItem(key)).token,'reconnected-token');
+    assert.equal(h.count('test'),1,'reconnecting must not dispatch another test');
 });
 test('common admin settings confirm beside save without claiming the device is connected',async()=>{
     const h=await harness({adminView:true});h.auth('admin');await h.open();
@@ -252,4 +263,33 @@ test('bell opens history directly and existing in-dialog settings remains reacha
     h.auth(null);await settle();
     assert.equal(h.element('bookingHeaderUnread').hidden,true);
     assert.equal(h.element('bookingHeaderNoticeMenu').hidden,true);
+});
+
+test('combined inbox sorts sent and received globally, preserves both directions, and pages the merged result',async()=>{
+    const history=script.slice(script.indexOf("    let inboxMode='received'"),script.indexOf('    function directionPill'));
+    const reads=[];
+    const context=vm.createContext({
+        call:async(action,{page,pageSize})=>{
+            reads.push([action,page,pageSize]);
+            if(pageSize===10)return {entries:[{id:'r1',bookingAt:30}],page,total:21};
+            const rows=Array.from({length:21},(_,i)=>({id:'r'+(i+1),bookingAt:30-i}));
+            return {pageCount:2,entries:rows.slice((page-1)*20,page*20),unread:2,policy:{count:30}};
+        },
+        manualMemberNoticeRequest:async ({action})=>{
+            assert.equal(action,'manualSent');
+            return {entries:[{id:'same-account',at:31},{id:'s2',at:5}]};
+        }
+    });
+    vm.runInContext(history,context);
+    const newest=await context.getInboxPage(1,10,'all','newest');
+    assert.equal(newest.total,23);
+    assert.equal(newest.pageCount,3);
+    assert.equal(newest.entries[0].direction,'sent');
+    assert.equal(newest.entries[1].id,'r1');
+    const oldest=await context.getInboxPage(1,10,'all','oldest');
+    assert.equal(oldest.entries[0].id,'s2');
+    assert.equal(oldest.entries[1].id,'r21');
+    const sent=await context.getInboxPage(1,10,'sent','oldest');
+    assert.deepEqual(Array.from(sent.entries,r=>r.direction),['sent','sent']);
+    assert.ok(reads.some(([,page,size])=>page===2&&size===20));
 });

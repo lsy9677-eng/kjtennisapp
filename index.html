@@ -208,6 +208,26 @@ body.dark-mode #boardCommentContact{background:#212e48;border-color:#33415d}
 body.dark-mode .booking-inbox-unread{color:#fca5a5}
 .booking-inbox-select{display:flex;align-items:center;gap:8px;min-height:38px;cursor:pointer}
 .booking-inbox-select input{width:18px;height:18px}
+#bookingPushDialog .booking-inbox-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+#bookingPushDialog .booking-inbox-toolbar :is(button,select){border:1px solid var(--court-line,#d4deef);border-radius:9px;min-height:36px;padding:5px 9px;background:var(--court-panel,#fff);color:var(--court-ink,#172542);font:inherit;font-size:.83rem}
+#bookingPushDialog .booking-inbox-toolbar button:not(:disabled){cursor:pointer}
+#bookingPushDialog .booking-inbox-toolbar button:disabled{opacity:.5}
+#bookingInboxDirections{display:flex;gap:6px;padding:4px;border-radius:12px;background:#edf2fb;margin:8px 0}
+#bookingInboxDirections[hidden],#bookingInboxDelete[hidden],#bookingInboxRetention[hidden]{display:none!important}
+#bookingInboxDirections button{flex:1;min-height:40px;border:0;border-radius:9px;background:transparent;color:#304971;font:inherit;font-weight:700;white-space:nowrap;cursor:pointer}
+#bookingInboxDirections button[aria-pressed="true"]{background:#224bc1;color:#fff}
+.booking-inbox-row-head{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.booking-direction{display:inline-flex;align-items:center;white-space:nowrap;font-size:.72rem;font-weight:800;padding:3px 7px;border-radius:999px}
+.booking-direction.is-received{background:#dceafe;color:#18449e}
+.booking-direction.is-sent{background:#eee6ff;color:#5831a1}
+#bookingPushInbox .booking-inbox-item.is-sent{border-color:#cdb8f5}
+.booking-inbox-delivery{font-weight:650;color:var(--court-muted,#52627c)}
+.booking-inbox-warning{color:#904000;font-size:.82rem}
+#bookingPushInbox .booking-inbox-item button.account-secondary{border:1px solid #c2d3f3;border-radius:8px;background:#eaf1ff;color:#18429e;font:inherit;font-size:.82rem;font-weight:700;padding:7px 10px;cursor:pointer}
+body.dark-mode #bookingInboxDirections{background:#24314d}
+body.dark-mode #bookingInboxDirections button:not([aria-pressed="true"]){color:#dbe8ff}
+#bookingForegroundReceipt{position:fixed;inset:auto 14px 90px auto;z-index:9998;max-width:min(380px,calc(100vw - 28px));padding:12px 15px;border-radius:12px;background:#174096;color:white;font-weight:700;box-shadow:0 6px 22px #16294655}
+#bookingForegroundReceipt[hidden]{display:none!important}
 #bookingInboxRetention{margin:8px 0} #bookingInboxRetention summary{cursor:pointer;font-weight:700}
 </style>
 <style>
@@ -446,7 +466,7 @@ body.dark-mode .booking-inbox-unread{color:#fca5a5}
 <button class="btn-sm bg-gray" id="btnListPend" onclick="loadAllRes('pending')" style="flex:1; min-width:70px;">가승인</button>
 <button class="btn-sm bg-gray" type="button" id="btnRefreshAdminList" onclick="loadAllRes(currentResType)">새로고침</button>
 <button class="btn-sm bg-gray" type="button" onclick="openBookingPush()">예약 알림함</button>
-<button class="btn-sm bg-gray" id="openAdminSentNotice" type="button" onclick="openManualSentNotices()" hidden>보낸 알림</button>
+<button class="btn-sm bg-gray" id="openAdminSentNotice" type="button" onclick="openBookingNoticeInbox('sent')" hidden>보낸 알림</button>
 <button class="btn-sm bg-gray" id="expiryAuditOpen" type="button" onclick="openExpiryAudit()" hidden>자동취소 기록</button>
 <button class="btn-sm bg-gray" id="btnListFix" onclick="loadAllRes('recurring')" style="flex:1; min-width:70px;">정기</button>
 </div>
@@ -3881,7 +3901,7 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261207-citizen-manual"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261207-2"></script>
-<script src="./js/booking-push.js?v=20261211-sent-notice-history"></script>
+<script src="./js/booking-push.js?v=20261211-unified-inbox-check"></script>
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-push"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-push"></script>
@@ -4055,18 +4075,19 @@ let scoreChart = null;
 <button class="btn-full bg-blue" type="button" id="bookingPushWelcomeOpen">이 기기 알림 허용</button>
 <form method="dialog"><button class="btn-full bg-gray" type="submit" id="bookingPushWelcomeLater">나중에</button></form>
 </div></dialog>
+<div id="bookingForegroundReceipt" role="status" aria-live="polite" hidden></div>
 <dialog id="bookingPushDialog" aria-labelledby="bookingPushTitle" style="width:min(480px, calc(100% - 28px));max-height:calc(100dvh - 30px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">
 <div class="modal-win" style="width:100%;max-width:none;max-height:none;box-sizing:border-box;overflow:visible;">
 <h2 class="modal-head" id="bookingPushTitle">예약 접수 알림 설정</h2>
 <p id="bookingPushStatus" role="status"></p>
 <div id="bookingPushSaveToast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 <button type="button" class="account-secondary" id="bookingPushDisplayMode">알림 설정</button>
-<button type="button" class="account-secondary" id="bookingPushSentNotice" onclick="openManualSentNotices()" hidden>보낸 알림</button>
 <div id="bookingPushSettingsPanel" hidden>
 <section class="settings-section" aria-label="이 기기의 알림">
 <label class="push-switch-row" for="bookingPushDevice"><span>이 기기 알림</span><span class="push-switch-control"><input type="checkbox" role="switch" id="bookingPushDevice" aria-describedby="bookingPushDeviceHelp" disabled><span class="push-switch-track" aria-hidden="true"></span><span class="push-switch-off" aria-hidden="true">꺼짐</span><span class="push-switch-on" aria-hidden="true">켜짐</span></span></label>
 <p id="bookingPushDeviceHelp" class="push-settings-help">알림을 받을 휴대폰마다 켜 주세요.</p>
 <button type="button" class="btn-full bg-gray" id="bookingPushTest" disabled>이 기기로 테스트</button>
+<button type="button" class="account-secondary" id="bookingPushReconnect" disabled>이 기기 알림 다시 연결</button>
 </section>
 <section class="settings-section" id="bookingPushAdminPersonal" aria-label="내 관리자 알림" hidden>
 <h3>내 관리자 알림</h3>
@@ -4097,7 +4118,13 @@ let scoreChart = null;
 </section>
 </div>
 <section id="bookingPushInboxPanel" aria-label="예약 알림 내역">
-<div class="booking-inbox-tools">
+<div id="bookingInboxDirections" role="group" aria-label="알림 구분" hidden>
+<button type="button" id="bookingInboxAll" aria-pressed="false">전체</button>
+<button type="button" id="bookingInboxReceived" aria-pressed="true">받은 알림</button>
+<button type="button" id="bookingInboxSent" aria-pressed="false">보낸 알림</button>
+</div>
+<div class="booking-inbox-tools booking-inbox-toolbar">
+<label for="bookingInboxOrder">정렬 <select id="bookingInboxOrder"><option value="newest">최신순</option><option value="oldest">오래된순</option></select></label>
 <label for="bookingInboxPageSize">한 페이지 <select id="bookingInboxPageSize"><option value="10">10개씩 보기</option><option value="20">20개씩 보기</option></select></label>
 <button type="button" class="account-secondary" id="bookingPushReload">새로고침</button>
 <button type="button" class="account-secondary" id="bookingInboxDelete" disabled>선택 삭제</button>
@@ -4159,7 +4186,7 @@ let scoreChart = null;
   </div>
   <footer class="ba-footer">
     <a id="manualMemberNoticeSms" class="ba-sms" hidden>문자 앱 열기</a>
-    <button type="button" onclick="openManualSentNotices()">보낸 알림</button>
+    <button type="button" onclick="openBookingNoticeInbox('sent')">보낸 알림</button>
     <form method="dialog"><button type="submit" class="ba-close">닫기</button></form>
     <button type="button" id="manualMemberNoticeSend" disabled>알림 보내기</button>
   </footer>
