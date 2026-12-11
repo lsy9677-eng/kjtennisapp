@@ -154,6 +154,16 @@
 .board-author-dialog :is(button,a):focus-visible{outline:3px solid #7c9aff;outline-offset:2px}
 body.dark-mode .board-author-dialog{--ba-ink:#e7edff;--ba-panel:#172137;--ba-muted:#bdc9e1;--ba-rule:#33415d;--ba-soft:#212e48;--ba-focus:#b8c9ff}
 @media(max-width:420px){.ba-head,.ba-content,.ba-footer{padding-inline:14px}}
+#manualMemberNoticeMessage{display:block;box-sizing:border-box;width:100%;padding:10px;margin:7px 0 10px;border:1px solid var(--ba-rule);border-radius:10px;background:var(--ba-soft);color:var(--ba-ink);font:inherit;resize:vertical}
+#manualMemberNoticeStatus{margin:0;color:var(--ba-ink);font-size:.88rem;line-height:1.5}
+#manualMemberNoticeSend{background:#284fc4;color:#fff;border-color:#284fc4}
+#manualMemberNoticeSend:disabled{opacity:.52;cursor:not-allowed}
+#manualMemberNotice .ba-footer{flex-wrap:wrap}
+#manualMemberNoticeSms{min-height:44px;display:flex;align-items:center;padding:0 10px;border-radius:10px;background:#eaf1ff;color:#18429e;font-size:.88rem;font-weight:750;text-decoration:none}
+.board-author-actions .ba-notify,#boardCommentContactActions .ba-notify,.res-contact-notice{background:#f0eaff;color:#5434a1}
+#boardCommentContactActions .ba-notify,.res-contact-notice{border:1px solid #ded3f7;border-radius:8px;padding:5px 7px;font:inherit;font-weight:750;cursor:pointer}
+.board-author-actions,#boardCommentContactActions{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:410px){.board-author-actions,#boardCommentContactActions{grid-template-columns:repeat(2,minmax(0,1fr))}.board-author-actions .ba-notify,#boardCommentContactActions .ba-notify{grid-column:1/-1}}
 #boardCommentContact[hidden],#boardCommentContact [hidden]{display:none!important}
 #boardCommentContact{grid-column:1/-1;margin-top:3px;padding:11px;border:1px solid var(--court-line,#dbe6f4);border-radius:12px;background:var(--court-soft,#f4f7fc)}
 #boardCommentContactHeading{margin:0 0 7px;font-size:.82rem;font-weight:750;color:var(--court-ink,#172542)}
@@ -865,6 +875,7 @@ body.dark-mode .booking-inbox-unread{color:#fca5a5}
   <div id="boardCommentContactActions" hidden>
     <a id="boardCommentSms">문자 보내기</a>
     <a id="boardCommentCall">전화하기</a>
+    <button type="button" class="ba-notify" id="boardCommentNotice" hidden>알림 보내기</button>
   </div>
   <button type="button" id="boardCommentContactRetry" hidden>연락처 다시 확인</button>
 </section>
@@ -1244,7 +1255,7 @@ body.dark-mode .booking-inbox-unread{color:#fca5a5}
 <script src="./js/booking-helpers.js?v=20261027-pricing-ready-v1"></script>
 <script src="./js/booking-core.js?v=20261207-deposit-flow"></script>
 <script src="./js/recovery-center.js?v=20261207-batch-cancel"></script>
-<script src="./js/admin-actions.js?expiry-guard=1&v=20261207-batch-cancel"></script>
+<script src="./js/admin-actions.js?expiry-guard=1&v=20261211-admin-app-notices"></script>
 
 <script>
 /* step20-release-candidate: admin settings, my reservations, booking core separated; release candidate generated. */
@@ -3101,10 +3112,12 @@ if (item.theme === 'orange') {
                 <div style="font-size:0.75rem; font-weight:700; color:${colors.text}; margin-bottom:2px;">${dateDisplay}</div>
                 <div class="res-card-name">
                     <span>${item.name} <span style="font-size:0.8rem; font-weight:normal; opacity:0.7;">(${totalCount}건)</span></span>
-                    ${item.phone ? `
-                    <div style="display:flex; gap:4px;">
+                    ${item.phone || (isAdmin && item.details[0]?.id) ? `
+                    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
+                        ${item.phone ? `
                         <a href="tel:${item.phone}" style="text-decoration:none;"><span class="mini-contact-btn" style="background:#22c55e; color:white; border-radius:4px;">📞</span></a>
-                        <a href="sms:${item.phone}" style="text-decoration:none;"><span class="mini-contact-btn" style="background:#f59e0b; color:white; border-radius:4px;">💬</span></a>
+                        <a href="sms:${item.phone}" aria-label="문자 보내기" style="text-decoration:none;"><span class="mini-contact-btn" style="background:#f59e0b; color:white; border-radius:4px;">💬</span></a>` : ''}
+                        ${isAdmin && item.details[0]?.id ? '<button type="button" class="res-contact-notice" data-res-manual-notice aria-label="예약 회원에게 앱 알림 보내기">🔔 알림</button>' : ''}
                     </div>` : ''}
                 </div>
                 <div class="res-card-detail" style="display:flex; gap:8px; color:var(--text-sub);">
@@ -3122,6 +3135,12 @@ if (item.theme === 'orange') {
                 <button class="btn-sm btn-del" style="background:#fee2e2; border:1px solid #ef4444; color:#dc2626;" onclick="deleteGroupBooking(['${item.ids.join("','")}'], '${item.collection}')">전체삭제</button>
             </div>
         `;
+        const noticeBtn=div.querySelector('[data-res-manual-notice]');
+        if(noticeBtn)noticeBtn.onclick=event=>{
+            event.stopPropagation();
+            if(isAdmin&&typeof openManualMemberNotice==='function')
+                void openManualMemberNotice(item.collection==='recurring'?'recurring':'reservations',item.details[0].id);
+        };
         listElement.appendChild(div);
     });
 }
@@ -3862,7 +3881,7 @@ let scoreChart = null;
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-push"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-push"></script>
-<script src="./js/board.js?v=20261211-comment-admin-contact"></script>
+<script src="./js/board.js?v=20261211-admin-app-notices"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
 <div class="modal-win" style="max-width:96vw; width:96vw; padding:14px;">
@@ -4106,6 +4125,7 @@ let scoreChart = null;
       <div class="board-author-actions">
         <a id="boardAuthorSms" class="ba-sms" hidden><span class="ba-icon" aria-hidden="true">💬</span> 문자 보내기</a>
         <a id="boardAuthorCall" class="ba-call" hidden><span class="ba-icon" aria-hidden="true">📞</span> 전화하기</a>
+        <button type="button" class="ba-notify" id="boardAuthorNotice">알림 보내기</button>
         <button type="button" id="boardAuthorHistory" class="ba-reservations"><span class="ba-icon" aria-hidden="true">📅</span> 예약 내역 보기</button>
       </div>
     </div>
@@ -4120,6 +4140,22 @@ let scoreChart = null;
   <footer class="ba-footer">
     <button type="button" id="boardAuthorBack" hidden>← 작성자 메뉴</button>
     <form method="dialog"><button type="submit" class="ba-close">닫기</button></form>
+  </footer>
+</dialog>
+<dialog id="manualMemberNotice" class="board-author-dialog" aria-labelledby="manualMemberNoticeTitle">
+  <header class="ba-head"><div><p class="ba-eyebrow">장유 국제테니스장 · 관리자</p><h2 id="manualMemberNoticeTitle">앱 알림 보내기</h2></div>
+    <button type="button" class="ba-x" id="manualMemberNoticeClose" aria-label="알림 창 닫기" autofocus>×</button></header>
+  <div class="ba-content">
+    <p class="ba-caption">받는 회원: <strong id="manualMemberNoticeRecipient" role="status"></strong></p>
+    <label for="manualMemberNoticeMessage"><strong>알림 내용</strong></label>
+    <textarea id="manualMemberNoticeMessage" maxlength="500" rows="5" placeholder="회원에게 전달할 내용을 적어 주세요."></textarea>
+    <p class="ba-caption">앱 알림함에 저장됩니다. 잠금 화면에는 알림이 왔다는 안내만 표시돼요.</p>
+    <p id="manualMemberNoticeStatus" role="status"></p>
+  </div>
+  <footer class="ba-footer">
+    <a id="manualMemberNoticeSms" class="ba-sms" hidden>문자 앱 열기</a>
+    <form method="dialog"><button type="submit" class="ba-close">닫기</button></form>
+    <button type="button" id="manualMemberNoticeSend" disabled>알림 보내기</button>
   </footer>
 </dialog>
 <dialog id="bookingNoticeDetail" aria-labelledby="bookingNoticeDetailTitle" style="width:min(440px,calc(100% - 28px));max-height:calc(100dvh - 30px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">

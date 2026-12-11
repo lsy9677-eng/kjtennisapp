@@ -518,6 +518,7 @@ async function fillAdminRefundRows(list, loadSeq, cards) {
 
 function clearAdminRefundRows() {
     resetBoardAuthorMenu();
+    closeManualMemberNotice();
     clearBoardCommentContact();
     const detailAuthor=document.getElementById('vAuthor');
     if(detailAuthor)detailAuthor.textContent=detailAuthor.textContent;
@@ -898,6 +899,7 @@ async function openBoardAuthorMenu(id,label){
     const el=id=>document.getElementById('boardAuthor'+id);
     const dialog=el('Menu'), status=el('ContactStatus'), history=el('History'), rows=el('Rows');
     const sms=el('Sms'), call=el('Call'), upcoming=el('Upcoming'), past=el('Past');
+    const notify=el('Notice');
     const viewer=auth.currentUser.uid, seq=boardAuthorRequest;
     const active=()=>dialog.open&&seq===boardAuthorRequest&&canUseBoardAuthorMenu()&&auth.currentUser?.uid===viewer;
     const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'})
@@ -943,6 +945,7 @@ async function openBoardAuthorMenu(id,label){
     dialog.onclose=()=>{if(!dialog.open)resetBoardAuthorMenu();};
     el('Close').onclick=()=>dialog.close();
     dialog.showModal();
+    if(notify){notify.hidden=false;notify.onclick=()=>{if(active())void openManualMemberNotice('post',id);};}
     history.onclick=()=>{
         if(!active())return;
         mode='upcoming';showView('history');paint();upcoming.focus();
@@ -958,6 +961,7 @@ async function openBoardAuthorMenu(id,label){
         if(result.unlinked){
             status.textContent='작성자 계정이 확인되지 않은 글이에요. 이름만으로 회원을 연결하지 않습니다.';
             history.hidden=true;
+            if(notify)notify.hidden=true;
         }else if(/^0\d{8,10}$/.test(result.phone||'')){
             sms.href='sms:'+result.phone;
             call.href='tel:'+result.phone;
@@ -965,6 +969,101 @@ async function openBoardAuthorMenu(id,label){
             status.textContent=(result.name&&result.name!==label?'등록 회원: '+result.name+' · ':'')+'등록 연락처로 문자나 전화를 열 수 있어요.';
         }else status.textContent='이 회원의 등록 연락처가 없어요.';
     }catch(error){if(active())status.textContent=error.message;}
+}
+
+let manualMemberNoticeSeq=0;
+function closeManualMemberNotice(){
+    ++manualMemberNoticeSeq;
+    const d=document.getElementById('manualMemberNotice');
+    if(!d)return;
+    if(d.open)d.close();
+    document.getElementById('manualMemberNoticeMessage').value='';
+    const sms=document.getElementById('manualMemberNoticeSms');
+    sms.removeAttribute('href');
+    sms.onclick=null;
+    sms.hidden=true;
+}
+async function manualMemberNoticeRequest(payload){
+    const account=auth.currentUser;
+    if(!canUseBoardAuthorMenu()||!account)throw new Error('관리자만 이용할 수 있어요.');
+    if(APP_ENV.isDevelopment)throw new Error('테스트 화면에서는 실제 알림을 보내지 않습니다.');
+    const token=await account.getIdToken();
+    if(auth.currentUser?.uid!==account.uid||!canUseBoardAuthorMenu())throw new Error('로그인 상태가 바뀌었어요.');
+    const response=await fetch('/board-author',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        body:JSON.stringify(payload),cache:'no-store',signal:AbortSignal.timeout(23000)});
+    if(!response.ok){
+        const error=new Error(({400:'내용을 확인하거나 알림 창을 다시 열어 주세요.',401:'관리자 계정으로 다시 로그인해 주세요.',
+            403:'관리자만 이용할 수 있어요.',409:'받는 회원이 바뀌었어요. 창을 다시 열어 확인해 주세요.',
+            429:'잠시 후 다시 시도해 주세요.'})[response.status]||'저장 여부를 확인하지 못했어요. 같은 창에서 다시 시도해 주세요.');
+        error.http=response.status;
+        throw error;
+    }
+    return response.json();
+}
+async function openManualMemberNotice(scope,refId,options={}){
+    if(!canUseBoardAuthorMenu())return;
+    closeManualMemberNotice();
+    const $=suffix=>document.getElementById('manualMemberNotice'+suffix);
+    const dialog=$(''),name=$('Recipient'),message=$('Message'),feedback=$('Status'),send=$('Send'),sms=$('Sms');
+    const sender=auth.currentUser.uid, seq=manualMemberNoticeSeq;
+    const active=()=>dialog.open&&seq===manualMemberNoticeSeq&&auth.currentUser?.uid===sender&&canUseBoardAuthorMenu();
+    const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+    const defaultMessage=typeof options.message==='string'?options.message.slice(0,500):'';
+    name.textContent='받는 회원 확인 중…';
+    feedback.textContent='';
+    message.value=defaultMessage;
+    message.readOnly=false;
+    send.disabled=true;
+    send.hidden=false;
+    send.onclick=null;
+    $('Close').onclick=()=>dialog.close();
+    dialog.onclose=()=>{if(!dialog.open)closeManualMemberNotice();};
+    const phone=String(options.smsPhone||'').trim().replace(/[\s()-]/g,'').replace(/^\+82/,'0');
+    if(/^0\d{8,10}$/.test(phone)){
+        const separator=/iphone|ipad|ipod/i.test(navigator.userAgent)?'&':'?';
+        // Keep the existing SMS alternative separate; opening it never queues an app notice.
+        sms.href='sms:'+phone+separator+'body='+encodeURIComponent(typeof options.smsMessage==='string'?options.smsMessage:defaultMessage);
+        sms.hidden=false;
+        sms.onclick=e=>{if(!active())e.preventDefault();};
+    }
+    dialog.showModal();
+    let target=null,blocked=false;
+    const sync=()=>{send.disabled=!target||blocked||!message.value.trim();};
+    message.oninput=sync;
+    if(!refId){name.textContent='예약에 연결된 회원을 확인할 수 없어요.';return;}
+    try{
+        target=await manualMemberNoticeRequest({action:'manualPreview',scope,refId});
+        if(!active())return;
+        if(target.unlinked||!target.name){
+            name.textContent='이 기록과 연결된 회원 계정을 확인할 수 없어요.';
+            return;
+        }
+        name.textContent=target.name+'님';
+        sync();
+    }catch(error){
+        if(active()){name.textContent='받는 회원을 확인하지 못했어요.';feedback.textContent=error.message;}
+        return;
+    }
+    send.onclick=async()=>{
+        if(!active()||send.disabled)return;
+        blocked=true;sync();
+        message.readOnly=true;
+        feedback.textContent='알림함에 저장 중…';
+        try{
+            const result=await manualMemberNoticeRequest({action:'manualSend',scope,refId,nonce,at:target.at,ticket:target.ticket,message:message.value});
+            if(!active())return;
+            if(!result.saved)throw new Error('저장 여부를 확인하지 못했어요. 같은 창에서 다시 시도해 주세요.');
+            feedback.textContent='회원 알림함에 저장했어요. 기기 푸시는 수신 설정에 따라 표시됩니다.';
+            send.hidden=true;
+        }catch(error){
+            if(!active())return;
+            feedback.textContent=error.message;
+            blocked=[400,401,403,409].includes(error.http);
+            // Keep the same body and idempotency token for a retry after an uncertain response.
+            message.readOnly=blocked||!error.http||error.http>=500;
+            sync();
+        }
+    };
 }
 
 let boardCommentContactSeq=0;
@@ -976,6 +1075,8 @@ function clearBoardCommentContact(){
     document.getElementById('boardCommentContactActions').hidden=true;
     document.getElementById('boardCommentContactStatus').textContent='';
     const retry=document.getElementById('boardCommentContactRetry');
+    const notice=document.getElementById('boardCommentNotice');
+    if(notice){notice.hidden=true;notice.onclick=null;}
     retry.hidden=true;
     retry.onclick=null;
     for(const id of ['boardCommentSms','boardCommentCall']){
@@ -995,15 +1096,22 @@ async function showBoardCommentContact(postId){
     const active=()=>!panel.hidden&&seq===boardCommentContactSeq&&currPostId===postId&&
         canUseBoardAuthorMenu()&&auth.currentUser?.uid===viewer;
     panel.hidden=false;
+    const notice=document.getElementById('boardCommentNotice');
+    if(notice){notice.hidden=false;notice.onclick=()=>{if(active())void openManualMemberNotice('post',postId);};}
+    const actions=document.getElementById('boardCommentContactActions');
+    const sms=document.getElementById('boardCommentSms'),call=document.getElementById('boardCommentCall');
+    sms.hidden=call.hidden=true;
+    if(notice)actions.hidden=false;
     status.textContent='글 작성자의 등록 연락처 확인 중…';
     try{
         const result=await requestBoardAuthor('contact',postId);
         if(!active())return;
-        if(result.unlinked){status.textContent='작성자 계정이 확인되지 않은 글이에요.';return;}
+        if(result.unlinked){actions.hidden=true;status.textContent='작성자 계정이 확인되지 않은 글이에요.';return;}
         if(!/^0\d{8,10}$/.test(result.phone||'')){status.textContent='글 작성자의 등록 연락처가 없어요.';return;}
         for(const [id,scheme] of [['boardCommentSms','sms:'],['boardCommentCall','tel:']]){
             const link=document.getElementById(id);
             link.href=scheme+result.phone;
+            link.hidden=false;
             link.onclick=event=>{if(!active())event.preventDefault();};
         }
         status.textContent='';

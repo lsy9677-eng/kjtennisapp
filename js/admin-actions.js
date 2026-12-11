@@ -181,8 +181,10 @@ async function doGroupApprove() {
     
     if(!confirm(`선택한 ${checked.length}건을 최종 승인하시겠습니까?`)) return;
 
+    const entries=Array.from(checked,el=>({id:el.value,identity:pendingGroupIdentities.get(el.value)}));
+    const approvalContact=currentApproveData;
     try {
-        const items = await approveUnchangedPending(Array.from(checked,el => ({id:el.value, identity:pendingGroupIdentities.get(el.value)})));
+        const items=await approveUnchangedPending(entries);
         const approvedTimes = items.map(d=>d.time);
         const approvedSlots = items.map(d=>({court:d.court,time:d.time}));
         alert("승인 처리되었습니다.");
@@ -192,25 +194,16 @@ async function doGroupApprove() {
         if(document.getElementById('btnListAll').classList.contains('bg-blue')) loadAllRes('all');
         else loadAllRes('general');
 
-        // [문자 발송]
-        if(currentApproveData && confirm("회원에게 '예약 확정' 안내 문자를 보내시겠습니까?")) {
-            const d = currentApproveData;
-            const centerName = CENTERS[d.center].name;
-            
-            // 시간 문자열 예쁘게 만들기 (코트+시간 상세 표시)
-            approvedSlots.sort((a,b) => a.time - b.time || a.court - b.court);
-            let timeStr = formatCourtTimeSummary(approvedSlots);
-            if(!timeStr) {
-                // fallback
-                approvedTimes.sort((a,b)=>a-b);
-                timeStr = approvedTimes.length === 1 ? `${approvedTimes[0]}시` : `${approvedTimes[0]}시 등 총 ${approvedTimes.length}건`;
-            }
-
-            const msg = `[${centerName}]\n${d.name}님, 입금 확인되었습니다.\n예약이 최종 확정되었습니다.\n일시: ${d.date}\n시간: ${timeStr}`;
-            
-            const isIOS = /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
-            const separator = isIOS ? '&' : '?';
-            if (APP_ENV.isDevelopment) devEffect('sms-mock', `sms:${d.phone}${separator}body=${encodeURIComponent(msg)}`); else location.href = `sms:${d.phone}${separator}body=${encodeURIComponent(msg)}`;
+        // Approval already runs its normal automatic notification workflow.
+        // The separate composer lets the operator choose an additional notice or SMS.
+        if(approvalContact){
+            const d=approvalContact;
+            const centerName=CENTERS[d.center].name;
+            approvedSlots.sort((a,b)=>a.time-b.time||a.court-b.court);
+            const timeStr=formatCourtTimeSummary(approvedSlots)||
+                (approvedTimes.length===1?approvedTimes[0]+'시':approvedTimes[0]+'시 등 총 '+approvedTimes.length+'건');
+            const smsMessage=['['+centerName+']',d.name+'님, 입금 확인되었습니다.','예약이 최종 확정되었습니다.','일시: '+d.date,'시간: '+timeStr].join('\n');
+            openBookingApprovalContact(entries[0]?.id,d.phone,smsMessage);
         }
 
     } catch(err) {
@@ -1445,7 +1438,7 @@ async function doApprove(mode) {
             if (!confirm("이 시간의 예약만 입금 확인(승인) 하시겠습니까?")) return;
             await approveUnchangedPending([{id:target.id,identity:target.approvalIdentity}]);
             alert("승인되었습니다.");
-            finishApprove([target]);
+            finishApprove([target],target);
             return;
         }
         if (!confirm(`'${target.name}'님의 ${target.date} 예약을 일괄 승인 하시겠습니까?`)) return;
@@ -1456,30 +1449,34 @@ async function doApprove(mode) {
             throw new Error('선택한 예약이 취소되었거나 변경되었습니다. 새로고침 후 확인하세요.');
         const items = await approveUnchangedPending(entries);
         alert(`총 ${items.length}건이 일괄 승인되었습니다.`);
-        finishApprove(items);
+        finishApprove(items,target);
     } catch (err) {
         alert("승인 실패: "+err.message);
         scheduleLoadDB(0);
     }
 }
 
-function finishApprove(items) {
-    closeModal('modalCancel');
-    
-    if(confirm("회원에게 '입금 확인 및 예약 확정' 안내 문자를 보내시겠습니까?")) {
-        const target = window.cancelTarget;
-        const centerName = CENTERS[currentCenter].name;
-        
-        let timeStr = "";
-        if(items.length === 1) timeStr = `${items[0].time}시`;
-        else timeStr = `${items[0].time}시 등 총 ${items.length}건`;
-
-        const msg = `[${centerName}]\n${target.name}님, 입금 확인되었습니다.\n예약이 최종 확정되었습니다.\n일시: ${target.date} ${timeStr}`;
-        
-        const isIOS = /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
-        const separator = isIOS ? '&' : '?';
-        if (APP_ENV.isDevelopment) devEffect('sms-mock', `sms:${target.phone}${separator}body=${encodeURIComponent(msg)}`); else location.href = `sms:${target.phone}${separator}body=${encodeURIComponent(msg)}`;
+function openBookingApprovalContact(id,phone,smsMessage){
+    if(!isAdmin)return;
+    if(typeof openManualMemberNotice==='function'){
+        void openManualMemberNotice('reservations',id,{smsPhone:phone,smsMessage,
+            message:'입금이 확인되어 예약이 확정되었습니다. 앱의 내 예약에서 코트와 시간을 확인해 주세요.'});
+        return;
     }
+    if(phone&&confirm("회원에게 '입금 확인 및 예약 확정' 안내 문자를 보내시겠습니까?")){
+        const separator=/iphone|ipad|ipod/i.test(navigator.userAgent)?'&':'?';
+        const link='sms:'+phone+separator+'body='+encodeURIComponent(smsMessage);
+        if(APP_ENV.isDevelopment)devEffect('sms-mock',link);else location.href=link;
+    }
+}
+
+function finishApprove(items,target=window.cancelTarget){
+    closeModal('modalCancel');
+    if(!target||!items.length)return;
+    const centerName=CENTERS[target.center||currentCenter].name;
+    const timeStr=items.length===1?items[0].time+'시':items[0].time+'시 등 총 '+items.length+'건';
+    const msg=['['+centerName+']',target.name+'님, 입금 확인되었습니다.','예약이 최종 확정되었습니다.','일시: '+target.date+' '+timeStr].join('\n');
+    openBookingApprovalContact(target.id,target.phone,msg);
 }
 
 async function doEdit() {

@@ -140,3 +140,85 @@ test('comment composer shows contact shortcuts only to admin and discards an obs
     assert.equal(ids.boardCommentContact.hidden,true);
     assert.equal(ids.boardCommentSms.href,undefined);
 });
+
+test('manual notification only queues after an admin confirms verified recipient and content',async()=>{
+    const data=new Map([
+        ['users/admin',doc('admin',{isAdmin:true})],
+        ['users/member',doc('member',{name:'가상 회원',phone:'010-0000-0000'})],
+        ['users/other',doc('other',{name:'다른 회원'})],
+        ['reservations/demo',doc('demo',{uid:'member',center:'국제',status:'BOOKED'})],
+        ['posts/post1',doc('post1',{privateRefund:true,uid:'other'})],
+        ['_privateRefundPosts/post1',doc('post1',{uid:'member'})],
+        ['recurring/demo',doc('demo',{center:'국제',name:'가상 회원',phone:'010-0000-0000'})]
+    ]);
+    const commits=[];
+    let matches=[doc('projects/test/databases/(default)/documents/users/member',{name:'가상 회원',phone:'01000000000'})];
+    const get=async(c,id)=>data.get(c+'/'+id);
+    const store={get,memberCandidates:async()=>matches,withTransaction:async apply=>apply(store,async writes=>{
+        commits.push(writes);
+        for(const {update} of writes){
+            const path=update.name.split('/documents/')[1];
+            data.set(path,{name:update.name,fields:update.fields});
+        }
+    })};
+    const deps={viewerIdentity:async t=>t,firestoreToken:async()=>'',storeFor:()=>store};
+    const req=(u,body)=>handleBoardAuthor(new Request(url,{method:'POST',headers:{Authorization:'Bearer '+u},body:JSON.stringify(body)}),env,deps);
+    const previewIn={action:'manualPreview',scope:'reservations',refId:'demo'};
+    assert.equal((await req('member',previewIn)).status,403);
+    const preview=await (await req('admin',previewIn)).json();
+    assert.equal(preview.name,'가상 회원');
+    assert.equal(commits.length,0);
+    const text='테스트 안내 문구';
+    const input={...previewIn,action:'manualSend',at:preview.at,ticket:preview.ticket,nonce:'a'.repeat(32),message:text};
+    assert.equal((await req('member',input)).status,403);
+    assert.equal((await req('admin',{...input,message:'  '})).status,400);
+    assert.equal((await req('admin',{...input,scope:'post',refId:'post1'})).status,409);
+    data.set('reservations/demo',doc('demo',{uid:'other',center:'국제',status:'BOOKED'}));
+    assert.equal((await req('admin',input)).status,409);
+    data.set('reservations/demo',doc('demo',{uid:'member',center:'국제',status:'BOOKED'}));
+    assert.deepEqual(await (await req('admin',input)).json(),{saved:true});
+    assert.deepEqual(await (await req('admin',input)).json(),{saved:true});
+    assert.equal(commits.length,1);
+    const [inbox,outbox,budget]=commits[0];
+    assert.match(inbox.update.name,/\/_bookingNoticeUsers\/member\/inbox\/[a-f0-9]{64}$/);
+    assert.equal(inbox.update.fields.body.stringValue,text);
+    assert.equal(inbox.update.fields.role.stringValue,'member');
+    assert.match(outbox.update.name,/\/_bookingNoticeOutbox\/[a-f0-9]{64}$/);
+    assert.doesNotMatch(JSON.stringify(outbox),new RegExp(text));
+    assert.equal(budget.update.fields.count.integerValue,'1');
+    const ref={action:'manualPreview',scope:'recurring',refId:'demo'};
+    assert.equal((await (await req('admin',ref)).json()).name,'가상 회원');
+    matches.push(doc('projects/test/databases/(default)/documents/users/different',{name:'가상 회원',phone:'01000000000'}));
+    assert.deepEqual(await (await req('admin',ref)).json(),{unlinked:true});
+    const postRef={action:'manualPreview',scope:'post',refId:'post1'};
+    assert.equal((await (await req('admin',postRef)).json()).name,'가상 회원');
+    for(let i=1;i<5;i++)assert.equal((await req('admin',{...input,nonce:String(i).repeat(32)})).status,200);
+    assert.equal((await req('admin',{...input,nonce:'9'.repeat(32)})).status,429);
+});
+test('composer previews recipient before enabling send; choosing SMS does not queue an app notice',async()=>{
+    const source=readFileSync(new URL('../js/board.js',import.meta.url),'utf8');
+    const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+    const el=()=>({disabled:true,value:'',hidden:true,removeAttribute(k){delete this[k];},showModal(){this.open=true;},close(){this.open=false;}});
+    const ids=Object.fromEntries(['','Recipient','Message','Status','Send','Sms','Close'].map(s=>['manualMemberNotice'+s,el()]));
+    const requests=[];
+    const context=vm.createContext({crypto,AbortSignal,navigator:{userAgent:'Android'},document:{getElementById:id=>ids[id]},
+        auth:{currentUser:{uid:'admin',getIdToken:async()=>'token'}},canUseBoardAuthorMenu:()=>true,APP_ENV:{isDevelopment:false},
+        fetch:async (url,options)=>{
+            const data=JSON.parse(options.body);requests.push(data);
+            return {ok:true,json:async()=>data.action==='manualPreview'?{name:'가상 회원',at:42,ticket:'proof'}:{saved:true}};
+        }
+    });
+    vm.runInContext(source.slice(source.indexOf('let manualMemberNoticeSeq='),source.indexOf('let boardCommentContactSeq=')),context);
+    await context.openManualMemberNotice('reservations','r1',{smsPhone:'01011111111',smsMessage:'문자 테스트',message:'앱 알림 테스트'});
+    assert.deepEqual(requests.map(r=>r.action),['manualPreview']);
+    assert.equal(ids.manualMemberNoticeRecipient.textContent,'가상 회원님');
+    assert.match(ids.manualMemberNoticeSms.href,/^sms:01011111111\?/);
+    assert.equal(ids.manualMemberNoticeSend.disabled,false);
+    await ids.manualMemberNoticeSend.onclick();
+    assert.deepEqual(requests.map(r=>r.action),['manualPreview','manualSend']);
+    assert.equal(requests[1].message,'앱 알림 테스트');
+    assert.equal(ids.manualMemberNoticeSend.hidden,true);
+    assert.match(index,/data-res-manual-notice/);
+    assert.match(index,/id="boardCommentNotice"/);
+    assert.match(index,/id="boardAuthorNotice"/);
+});
