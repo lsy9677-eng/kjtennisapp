@@ -53,7 +53,7 @@ export const reservationExpiryTerms = onCall(callableOpts, async () => {
 });
 
 export const sweepExpiredBankReservations = onSchedule(
-    { ...opts, maxInstances: 1, timeoutSeconds: 120, schedule: 'every 5 minutes', timeZone: 'Asia/Seoul', retryCount: 0 },
+    { ...opts, maxInstances: 1, timeoutSeconds: 120, schedule: '*/30 * * * *', timeZone: 'Asia/Seoul', retryCount: 0 },
     async () => {
         if (!armed.value()) return;
         const now = Date.now();
