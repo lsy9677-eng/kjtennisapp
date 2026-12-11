@@ -57,7 +57,7 @@ test('only allowed retention options are accepted; age and count apply together'
     const v=inbox();
     for(const r of v.rows.slice(6)){
         const old=r.data();
-        r.data=()=>({...old,bookingAt:Date.now()-8*86400000});
+        r.data=()=>({...old,bookingAt:Date.parse('2026-12-07T07:35:00Z')-8*86400000});
     }
     await assert.rejects(v.action('member',{action:'saveInboxPolicy',count:101,days:0}));
     const result=await v.action('member',{action:'saveInboxPolicy',count:20,days:7});

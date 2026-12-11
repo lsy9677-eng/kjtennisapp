@@ -17,7 +17,7 @@ await buildPagesRelease();
 assert.deepEqual(await listFiles(release.output),[...publicAssets,'_worker.js','_routes.json'].sort());
 for(const file of publicAssets)assert.deepEqual(await fs.readFile(path.join(release.output,file)),await fs.readFile(path.join(root,file)),file);
 const routes=JSON.parse(await fs.readFile(path.join(release.output,'_routes.json'),'utf8'));
-assert.deepEqual([...routes.include].sort(),['/kakao-auth','/naver-auth','/verify-recaptcha']);
+assert.deepEqual([...routes.include].sort(),['/board-author','/kakao-auth','/naver-auth','/verify-recaptcha']);
 assert.equal(routes.version,1);
 process.env.PATH=isolatedToolEnvironment().PATH;
 const {Miniflare,convertV4MiniflareOptions}=await import('miniflare');let outbound=0;

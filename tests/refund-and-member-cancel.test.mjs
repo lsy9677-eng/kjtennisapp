@@ -206,13 +206,14 @@ test('administrator can mark and reopen a private refund request without deletin
     assert.equal(b.notices.length,count);
 });
 
-test('administrator list renders author as plain text and cancels a stale previous-user response',async()=>{
+test('administrator list passes the author as plain text to the action button and discards stale responses',async()=>{
     const author={textContent:'회원',dataset:{}};
     const badge={textContent:'',hidden:true};
     const card={isConnected:true,querySelector:key=>key.includes('author')?author:badge};
     const list={contains:node=>node===card};
     let resolve;
     const context={boardLoadSeq:1,auth:{currentUser:{uid:'admin'}},isAdmin:true,
+        setBoardAuthorTrigger:(node,id,label)=>{assert.equal(id,postId);node.textContent=label;},
         bookingRefundPost:async()=>new Promise(r=>{resolve=r;})};
     const fill=vm.runInNewContext(slice(board,'const refundStatusSaving','// ===== renderOnePost =====')+'\nfillAdminRefundRows',context);
     const cards=new Map([[postId,card]]);

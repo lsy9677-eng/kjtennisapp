@@ -272,7 +272,13 @@ async function savePost() {
             alert("수정되었습니다.");
         } else {
             data.at = new Date();
-            await db.collection("posts").add(data);
+            const viewer=auth.currentUser?.uid;
+            const proof=await requestBoardAuthor('stamp').catch(()=>null);
+            if(!viewer||auth.currentUser?.uid!==viewer)throw new Error('로그인 계정이 바뀌었어요. 다시 시도해 주세요.');
+            const ref=proof?.id&&/^[A-Za-z0-9_-]{24}$/.test(proof.id)&&typeof proof.proof==='string'
+                ? db.collection('posts').doc(proof.id):db.collection('posts').doc();
+            if(proof?.id===ref.id)data.contactProof=proof.proof;
+            await ref.set(data);
             alert("등록되었습니다.");
         }
         
@@ -495,7 +501,7 @@ async function fillAdminRefundRows(list, loadSeq, cards) {
             const card=cards.get(row.id);
             if(!card?.isConnected||!list.contains(card))continue;
             const author=card.querySelector('[data-board-author]');
-            author.textContent=row.author||'회원';
+            setBoardAuthorTrigger(author,row.id,row.author||'회원');
             author.dataset.refundAdminAuthor='true';
             setRefundStatusBadge(card.querySelector('[data-refund-state]'),row.completed===true);
         }
@@ -511,6 +517,10 @@ async function fillAdminRefundRows(list, loadSeq, cards) {
 }
 
 function clearAdminRefundRows() {
+    resetBoardAuthorMenu();
+    const detailAuthor=document.getElementById('vAuthor');
+    if(detailAuthor)detailAuthor.textContent=detailAuthor.textContent;
+    for(const author of document.querySelectorAll('[data-board-author]'))author.textContent=author.textContent;
     ++boardLoadSeq;
     for(const marker of document.querySelectorAll('[data-refund-admin-author]')){
         marker.textContent='회원';
@@ -649,8 +659,9 @@ function renderOnePost(doc, listElement, isFixedNotice) {
         </div>`;
     
     const author=typeof p.author==='string'?p.author.trim():'';
-    div.querySelector('[data-board-author]').textContent=p.privateRefund===true?'회원':
-        author?author.slice(0,1)+'**':'작성자 미표시';
+    const authorNode=div.querySelector('[data-board-author]');
+    if(canUseBoardAuthorMenu()&&!p.privateRefund)setBoardAuthorTrigger(authorNode,p.id,author||'작성자 미표시');
+    else authorNode.textContent=p.privateRefund===true?'회원':author?author.slice(0,1)+'**':'작성자 미표시';
 
     // [중요] 클릭 시 비밀번호 체크 함수 호출
     div.onclick = () => checkSecretAndShow(p.id, p, isSecret);
@@ -775,11 +786,116 @@ async function showPrivateRefundPost(id){
     showPost(id,post);
 }
 
+// Contact actions never match a member by the displayed name.
+let boardAuthorRequest=0;
+function canUseBoardAuthorMenu(){
+    const uid=auth.currentUser?.uid;
+    return Boolean(isAdmin&&uid&&currentUser?.uid===uid);
+}
+async function requestBoardAuthor(action,postId){
+    const account=auth.currentUser;
+    if(!account)throw new Error('로그인 후 이용해 주세요.');
+    if(APP_ENV.isDevelopment){
+        if(action==='stamp')return {};
+        throw new Error('로컬 환경에서는 실제 회원 정보를 조회하지 않습니다.');
+    }
+    const token=await account.getIdToken();
+    const response=await fetch('/board-author',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        body:JSON.stringify({action,postId}),cache:'no-store',signal:AbortSignal.timeout(action==='stamp'?4000:12000)});
+    if(!response.ok)throw new Error(response.status===403?'관리자만 이용할 수 있어요.':'작성자 정보를 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+    return response.json();
+}
+function resetBoardAuthorMenu(){
+    ++boardAuthorRequest;
+    const modal=document.getElementById('boardAuthorMenu');
+    if(!modal)return;
+    if(modal.open)modal.close();
+    for(const id of ['boardAuthorSms','boardAuthorCall']){
+        const link=document.getElementById(id);
+        link.removeAttribute('href');
+        link.hidden=true;
+    }
+    document.getElementById('boardAuthorHistory').onclick=null;
+    document.getElementById('boardAuthorRows').replaceChildren();
+    document.getElementById('boardAuthorContactStatus').textContent='';
+}
+function setBoardAuthorTrigger(node,id,label){
+    node.replaceChildren();
+    if(!canUseBoardAuthorMenu()||!id||!label){
+        node.textContent=label;
+        return;
+    }
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='board-author-trigger';
+    button.textContent=label;
+    button.setAttribute('aria-haspopup','dialog');
+    button.setAttribute('aria-label',label+' 작성자 메뉴');
+    button.onclick=event=>{
+        event.stopPropagation();
+        if(canUseBoardAuthorMenu())void openBoardAuthorMenu(id,label);
+    };
+    node.appendChild(button);
+}
+async function openBoardAuthorMenu(id,label){
+    if(!canUseBoardAuthorMenu())return;
+    resetBoardAuthorMenu();
+    const dialog=document.getElementById('boardAuthorMenu');
+    const status=document.getElementById('boardAuthorContactStatus');
+    const history=document.getElementById('boardAuthorHistory');
+    const rows=document.getElementById('boardAuthorRows');
+    const sms=document.getElementById('boardAuthorSms');
+    const call=document.getElementById('boardAuthorCall');
+    const viewer=auth.currentUser.uid, seq=boardAuthorRequest;
+    const active=()=>dialog.open&&seq===boardAuthorRequest&&canUseBoardAuthorMenu()&&auth.currentUser?.uid===viewer;
+    document.getElementById('boardAuthorTitle').textContent=label+' 작성자 메뉴';
+    status.textContent='연락처 확인 중…';
+    history.hidden=false;
+    history.disabled=false;
+    dialog.onclose=()=>{if(!dialog.open)resetBoardAuthorMenu();};
+    dialog.showModal();
+    const renderLine=(container,text)=>{const item=document.createElement('li');item.textContent=text;container.appendChild(item);};
+    const labels={BOOKED:'예약 확정',PENDING:'가예약',CANCELED:'취소',CANCELLED:'취소',FIXED:'정기 대관',EXPIRED:'만료'};
+    history.onclick=async()=>{
+        if(!active())return;
+        history.disabled=true;
+        rows.replaceChildren();
+        renderLine(rows,'예약 내역 확인 중…');
+        try{
+            const data=await requestBoardAuthor('history',id);
+            if(!active())return;
+            rows.replaceChildren();
+            if(data.unlinked)renderLine(rows,'작성자 계정이 확인되지 않아 예약을 조회할 수 없어요.');
+            else if(!data.rows?.length)renderLine(rows,'이 계정에 연결된 국제테니스장 예약 내역이 없어요.');
+            else for(const row of data.rows)renderLine(rows,[row.date,row.court,row.time,labels[row.status]||''].filter(Boolean).join(' · '));
+            if(data.limited)renderLine(rows,'예약이 많아 일부 내역만 표시됩니다.');
+        }catch(error){
+            if(active()){rows.replaceChildren();renderLine(rows,error.message);}
+        }finally{if(active())history.disabled=false;}
+    };
+    for(const link of [sms,call]){
+        link.onclick=event=>{if(!active())event.preventDefault();};
+    }
+    try{
+        const result=await requestBoardAuthor('contact',id);
+        if(!active())return;
+        if(result.unlinked){
+            status.textContent='작성자 계정이 확인되지 않은 글이에요. 이름만으로 회원을 연결하지 않습니다.';
+            history.hidden=true;
+        }else if(/^0\d{8,10}$/.test(result.phone||'')){
+            sms.href='sms:'+result.phone;
+            call.href='tel:'+result.phone;
+            sms.hidden=call.hidden=false;
+            status.textContent=(result.name?'등록 회원: '+result.name+' · ':'')+'문자나 전화를 누르면 기기의 앱이 열립니다.';
+        }else status.textContent='이 회원의 등록 연락처가 없어요.';
+    }catch(error){if(active())status.textContent=error.message;}
+}
+
 // ===== showPost =====
 function showPost(id, d) {
     currPostId = id; currPost = d;
     document.getElementById('vTitle').innerText = d.title;
-    document.getElementById('vAuthor').innerText = d.author;
+    setBoardAuthorTrigger(document.getElementById('vAuthor'),id,d.author||'작성자 미표시');
     document.getElementById('vContent').innerText = d.content;
     renderRefundAdminControls(id,d);
     const copy=document.getElementById('copyRefundAccount');

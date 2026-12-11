@@ -114,6 +114,15 @@
 #memberCancelBar[hidden], #copyRefundAccount[hidden], #refundAdminControls[hidden], .refund-state[hidden]{display:none!important}
 #memberCancelBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;margin:8px 0;border:2px solid #c2410c;border-radius:10px}
 #memberCancelBar .btn-sm{min-height:40px}
+.board-author-trigger{border:0;background:transparent;font:inherit;color:var(--court-blue,#2456ba);font-weight:700;text-decoration:underline;text-underline-offset:3px;padding:4px;cursor:pointer}
+.board-author-dialog{box-sizing:border-box;width:min(460px,calc(100% - 28px));max-height:calc(100dvh - 28px);overflow:auto;border:0;border-radius:16px;padding:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238)}
+.board-author-dialog::backdrop{background:rgba(15,23,42,.52)}
+.board-author-actions{display:flex;flex-wrap:wrap;gap:8px}
+.board-author-actions :is(a,button){flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;padding:10px;min-height:43px;border:1px solid #5671a2;border-radius:9px;background:transparent;color:inherit;text-decoration:none;font:inherit;font-weight:700;cursor:pointer}
+.board-author-actions [hidden]{display:none!important}
+#boardAuthorRows{padding-left:1.2em;line-height:1.65}
+#boardAuthorRows:empty{display:none}
+.board-post-meta #vAuthor{color:inherit;font-weight:700}
 .board-post-byline,.refund-admin-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .refund-state{display:inline-block;padding:2px 7px;border-radius:999px;font-size:.75rem;font-weight:700;white-space:nowrap}
 .refund-state-done{background:#dcfce7;color:#166534}
@@ -780,7 +789,7 @@ body.dark-mode .booking-inbox-unread{color:#fca5a5}
 <div class="modal-win" style="max-height:90vh;">
 <span class="modal-close" onclick="closeModal('modalView')">×</span>
 <div class="modal-head" id="vTitle" style="font-size:1.1rem; border-bottom:1px solid #eee; padding-bottom:15px; margin-bottom:15px;"></div>
-<div class="board-post-meta" style="color:#64748b; font-size:0.85rem; margin-bottom:15px; text-align:right;">작성자: <span id="vAuthor" style="color:#333; font-weight:bold;"></span></div>
+<div class="board-post-meta" style="color:#64748b; font-size:0.85rem; margin-bottom:15px; text-align:right;">작성자: <span id="vAuthor"></span></div>
 <div id="vContent" style="background:#f8fafc; padding:16px; border-radius:12px; min-height:100px; font-size:0.95rem; line-height:1.6; border:1px solid #f1f5f9;"></div>
 <button type="button" class="btn-sm bg-gray" id="copyRefundAccount" style="margin-top:8px" hidden>환불계좌 복사</button>
 <p id="copyRefundStatus" role="status"></p>
@@ -3799,7 +3808,7 @@ let scoreChart = null;
 <script src="./js/member-manager.js?v=20261207-citizen-manual"></script>
 <script src="./js/my-reservations.js?v=20261207-deposit-push"></script>
 <script src="./js/deposit-notice.js?v=20261207-deposit-push"></script>
-<script src="./js/board.js?v=20261208-refund-status"></script>
+<script src="./js/board.js?v=20261211-author-actions"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
 <div class="modal-win" style="max-width:96vw; width:96vw; padding:14px;">
@@ -4032,6 +4041,19 @@ let scoreChart = null;
 </section>
 <form method="dialog"><button class="btn-full bg-gray">닫기</button></form>
 </div></dialog>
+<dialog id="boardAuthorMenu" class="board-author-dialog" aria-labelledby="boardAuthorTitle">
+  <div class="modal-body">
+    <h2 class="modal-head" id="boardAuthorTitle">작성자 메뉴</h2>
+    <p id="boardAuthorContactStatus" role="status"></p>
+    <div class="board-author-actions">
+      <a id="boardAuthorSms" hidden>문자 보내기</a>
+      <a id="boardAuthorCall" hidden>전화하기</a>
+      <button type="button" id="boardAuthorHistory">예약 내역 보기</button>
+    </div>
+    <ul id="boardAuthorRows" aria-live="polite"></ul>
+    <form method="dialog"><button type="submit" class="btn-cancel">닫기</button></form>
+  </div>
+</dialog>
 <dialog id="bookingNoticeDetail" aria-labelledby="bookingNoticeDetailTitle" style="width:min(440px,calc(100% - 28px));max-height:calc(100dvh - 30px);padding:0;border:0;border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);">
 <div class="modal-win" style="width:100%;max-width:none;box-sizing:border-box;">
 <h2 class="modal-head" id="bookingNoticeDetailTitle">예약 알림</h2>
