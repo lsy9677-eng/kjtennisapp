@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assessGroup, cutoffMillis, cancelGroup, policyChange, auditId, POLICY_COLLECTION as PC, AUDIT_COLLECTION as AC } from '../expiry-server/core.mjs';
+import { findExpiryCandidates, assessGroup, cutoffMillis, cancelGroup, policyChange, auditId, POLICY_COLLECTION as PC, AUDIT_COLLECTION as AC } from '../expiry-server/core.mjs';
 
 const minute=60_000;
 const now=Date.parse('2026-12-07T11:00:00+09:00');
@@ -97,4 +97,63 @@ test('selected unapproved mode does not need ledger reconciliation but still hon
     const noNotice=rows();
     noNotice[0].data.expiryPolicySinceMs=null;
     assert.equal(assessGroup(noNotice,active,now),null);
+});
+
+function mockCandidateQuery(rows, { onRead = () => {}, error } = {}) {
+    const filters = [];
+    const pages = [];
+    const docs = rows.map((row,i) => ({id:String(i), data:()=>row}));
+    let limit, sort, projection, scope;
+    const run = cursor => async () => {
+        onRead();
+        if (error) throw error;
+        const matched = docs.filter(doc => filters.every(([field,op,want]) => {
+            const value = doc.data()[field];
+            if (op === '==') return value === want;
+            if (op === '>=') return value?.toMillis() >= want.toMillis();
+            if (op === '<=') return value?.toMillis() <= want.toMillis();
+        })).sort((a,b)=>b.data().at.toMillis()-a.data().at.toMillis() || b.id.localeCompare(a.id));
+        const page = matched.slice(cursor ? matched.findIndex(doc=>doc.id===cursor.id)+1 : 0).slice(0,limit)
+            .map(doc=>({id:doc.id,data:()=>Object.fromEntries(projection.map(k=>[k,doc.data()[k]]))}));
+        pages.push(page.length);
+        return {size:page.length,docs:page};
+    };
+    const query = {
+        where(...filter){filters.push(filter);return query},
+        orderBy(...value){sort=value;return query},
+        select(...value){projection=value;return query},
+        limit(n){limit=n;return query},
+        startAfter(doc){return {get:run(doc)}},
+        get:run(null),
+    };
+    return {filters,pages,config:()=>({sort,projection,scope}),collection(value){scope=value;return query}};
+}
+async function drain(it) {
+    const rows=[];
+    for await (const row of it) rows.push(row);
+    return rows;
+}
+test('scheduled discovery ignores other records, respects due/cohort boundaries and deduplicates across tied pages',async()=>{
+    const sample = rows()[0].data;
+    const relevant = Array.from({length:105},(_,i)=>({...sample,requestId:'req'+i}));
+    const exclusions = [
+        {status:'BOOKED'}, {center:'동부'}, {paymentUid:'CARD'}, {actorRole:'ADMIN'},
+        {source:'import'}, {expiryPolicySinceMs:policy.activeSince.toMillis()-1},
+        {expiryMinutes:60}, {at:ts(at.toMillis()+1)}, {at:ts(policy.activeSince.toMillis()-1)}
+    ].flatMap(change=>Array.from({length:100},()=>({...sample,requestId:'not-a-candidate',...change})));
+    const db=mockCandidateQuery([...relevant,...exclusions,{...relevant[104]},{...sample,requestId:''}]);
+    const results = await drain(findExpiryCandidates(db,policy,at,now,()=>now));
+    assert.deepEqual(results.slice().sort(), relevant.map(x=>x.requestId).sort());
+    assert.deepEqual(db.pages,[100,7]);
+    assert.deepEqual(db.config(),{sort:['at','desc'],projection:['at','requestId'],scope:'reservations'});
+});
+test('missing index stops without broad scan and time limits do not enumerate more candidates',async()=>{
+    const error=Error('FAILED_PRECONDITION: index not ready');
+    let reads=0;
+    const fail=mockCandidateQuery([],{error,onRead:()=>reads++});
+    await assert.rejects(drain(findExpiryCandidates(fail,policy,at,now,()=>now)),error);
+    assert.equal(reads,1);
+    const late=mockCandidateQuery(rows().map(r=>r.data),{onRead:()=>reads++});
+    assert.deepEqual(await drain(findExpiryCandidates(late,policy,at,now,()=>now+95_000)),[]);
+    assert.equal(reads,1);
 });

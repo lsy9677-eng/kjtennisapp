@@ -4,7 +4,7 @@ import { defineBoolean, defineString } from 'firebase-functions/params';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { logger } from 'firebase-functions';
-import { CENTER, POLICY_COLLECTION, AUDIT_COLLECTION, cutoffMillis, policyChange, serializePolicy, cancelGroup } from './core.mjs';
+import { POLICY_COLLECTION, AUDIT_COLLECTION, cutoffMillis, policyChange, serializePolicy, cancelGroup, findExpiryCandidates } from './core.mjs';
 
 initializeApp();
 const db = getFirestore();
@@ -60,28 +60,16 @@ export const sweepExpiredBankReservations = onSchedule(
         const policy = (await policyRef.get()).data();
         const cutoff = policy ? cutoffMillis(policy, now) : null;
         if (cutoff === null) return;
-        // Search by server timestamp with Firestore's single-field index. Re-read
-        // status, policy, full request and locks in the cancellation transaction.
-        const base = db.collection('reservations')
-            .where('at','>=',policy.activeSince).where('at','<=',Timestamp.fromMillis(cutoff))
-            .orderBy('at','desc').limit(100);
-        const checked = new Set();
-        let cursor, canceled = 0, errors = 0;
-        for (let page=0; page<8 && Date.now()-now<95_000; page++) {
-            const result = await (cursor ? base.startAfter(cursor) : base).get();
-            for (const doc of result.docs) {
-                if (Date.now()-now>=95_000) break;
-                const d = doc.data();
-                if (d.center !== CENTER || d.status !== 'PENDING' || d.paymentUid !== 'TRANSFER' ||
-                    typeof d.requestId !== 'string' || !d.requestId || d.requestId.length>200 || checked.has(d.requestId)) continue;
-                checked.add(d.requestId);
-                try { if (await cancelGroup(db,d.requestId,Date.now(),FieldValue)) canceled++; }
-                catch { errors++; }
-            }
-            if (result.size<100) break;
-            cursor = result.docs.at(-1);
+        // The index narrows discovery only. The same cancellation transaction
+        // still re-reads the policy, all request slots, payment state and locks.
+        const candidates = findExpiryCandidates(db, policy, Timestamp.fromMillis(cutoff), now);
+        let checked = 0, canceled = 0, errors = 0;
+        for await (const requestId of candidates) {
+            checked++;
+            try { if (await cancelGroup(db, requestId, Date.now(), FieldValue)) canceled++; }
+            catch { errors++; }
         }
-        logger.info('Reservation expiry job finished', { inspectedRequests: checked.size, canceled, errors });
+        logger.info('Reservation expiry job finished', { inspectedRequests: checked, indexedDiscovery: true, canceled, errors });
         if (errors) throw new Error('Some expiry transactions failed; noncommitted reservations were retained');
     }
 );

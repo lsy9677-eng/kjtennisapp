@@ -104,3 +104,36 @@ export async function cancelGroup(db, requestId, now, clock) {
         return true;
     });
 }
+
+
+// These equalities are all already required by assessGroup. Do not use absence
+// of payment/approval fields as Firestore filters: missing fields are not null.
+export async function* findExpiryCandidates(db, policy, cutoff, startedAt, now = Date.now) {
+    const pageSize = 100, timeLimitMs = 95_000;
+    const base = db.collection('reservations')
+        .where('center', '==', CENTER)
+        .where('status', '==', 'PENDING')
+        .where('paymentUid', '==', 'TRANSFER')
+        .where('actorRole', '==', 'USER')
+        .where('source', '==', 'WEB_APP_V10')
+        .where('expiryPolicySinceMs', '==', millis(policy.activeSince))
+        .where('expiryMinutes', '==', policy.minutes)
+        .where('at', '>=', policy.activeSince)
+        .where('at', '<=', cutoff)
+        .orderBy('at', 'desc').select('at', 'requestId').limit(pageSize);
+    const checked = new Set();
+    let cursor;
+    for (let page = 0; page < 8 && now() - startedAt < timeLimitMs; page++) {
+        // Do not silently fall back to scanning all reservations if the index is missing.
+        const result = await (cursor ? base.startAfter(cursor) : base).get();
+        for (const doc of result.docs) {
+            if (now() - startedAt >= timeLimitMs) return;
+            const { requestId } = doc.data();
+            if (typeof requestId !== 'string' || !requestId || requestId.length > 200 || checked.has(requestId)) continue;
+            checked.add(requestId);
+            yield requestId;
+        }
+        if (result.size < pageSize) return;
+        cursor = result.docs.at(-1);
+    }
+}

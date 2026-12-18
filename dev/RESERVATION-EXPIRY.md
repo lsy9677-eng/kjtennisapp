@@ -22,3 +22,9 @@ npm ci
 npx firebase emulators:exec --only firestore --project demo-kjtennis-expiry-rules --config firebase.expiry-rules.json 'node dev/expiry-rules-test.mjs'
 ```
 운영 규칙은 게시 직전 백업하고 현재 운영 규칙이 바뀌지 않았는지 대조한다. 회원 가입과 본인 정보 수정은 유지하고, 예약의 승인·직접 삭제는 Firestore가 관리자로 확인한 계정에만 허용한다. 앱의 기존 문자/게시판 취소 요청은 유지한다. 현재 자동취소 정책에 등록된 예약의 승인에는 신청 식별자를 함께 확인한다. 자동취소 정책·이력은 서버만 직접 접근한다. 배포는 명시적으로 `tenniskj`의 Firestore 규칙만 적용하며 테스트 규칙은 사용하지 않는다.
+
+### 자동 취소 조회 최적화 (운영 중 업데이트)
+
+- 기존 동작을 바꾸지 않고, 현재 정책에 속하는 국제 계좌이체 가예약만 복합 인덱스로 검색한다. 취소 여부는 기존 트랜잭션에서 정책·신청 전체 슬롯·결제/승인·잠금을 다시 확인한다. 은행 내역과 대조하는 기능은 아니다.
+- `firestore/reservation-expiry.indexes.json`의 인덱스 **하나만** 운영 프로젝트에 먼저 추가한다. 이 파일로 다른 운영 인덱스를 덮어쓰거나 삭제하지 않는다. 인덱스가 **READY**인지 확인하기 전에는 기존 함수 버전을 유지한다.
+- 인덱스 준비 후 `sweepExpiredBankReservations`만 배포한다. 기존 앱 사용 설정, 함수 환경 설정, 실행 주기, 다른 함수, Firestore 규칙은 그대로 유지한다. 첫 정규 실행의 로그에서 `indexedDiscovery: true` 또는 조회 오류를 확인한다. 실패하면 무필터 조회로 자동 대체하지 않는다.
