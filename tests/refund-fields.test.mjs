@@ -13,7 +13,7 @@ function fixture(){
         el.focus=()=>events.push('focus '+id);
         el.setAttribute=(key,value)=>{el[key]=value;};
     }
-    const c={document:{getElementById:id=>els[id]},currentUser:{name:'가상회원',phone:'비공개'},
+    const c={currentCenter:'국제',document:{getElementById:id=>els[id]},currentUser:{name:'가상회원',phone:'비공개'},
         tempCancelTargets:[{date:'2099-01-02',court:1,time:17,refundRate:100,refundAmt:1000}],
         closeModal:id=>events.push('close '+id),openWrite:()=>events.push('review'),toggleFileBox:()=>{},
         confirm:()=>true,alert:()=>{}};
@@ -58,7 +58,7 @@ function savedFixture(){
         reset(){handlers.get('reset')?.();for(const id of ids)elements[id].value='';}
     };
     Object.assign(elements,{refundAccountForm:form,modalRefund:{style:{display:'flex'}},pstContent:{value:''}});
-    const c={document:{getElementById:id=>elements[id]},window:{},
+    const c={currentCenter:'국제',document:{getElementById:id=>elements[id]},window:{},
         currentUser:{uid:'m1',name:'가상회원'},auth:{currentUser:{uid:'m1'},onAuthStateChanged:fn=>callbacks.push(fn)},
         bookingRefundPost:async action=>{calls.push(action);return new Promise(resolve=>{c.reply=resolve;});},
         closeModal:id=>{elements[id].style.display='none';},console};

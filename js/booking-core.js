@@ -44,11 +44,13 @@ function getBookingPriceSelectionKey() {
 }
 
 function getBookingPriceContext() {
-    return JSON.stringify([getBookingPriceSelectionKey(), prices, window.nightStartHour, window.seasonalPricings]);
+    try{ return JSON.stringify([getBookingPriceSelectionKey(),prices,window.nightStartHour,window.seasonalPricings,
+      typeof getVenuePolicy==='function'?getVenuePolicy(currentCenter):null]); }catch(_){return null;}
 }
 
 function isBookingPriceReady() {
-    return bookingPriceState.status === 'ready' && bookingPriceState.context === getBookingPriceContext();
+    const context=getBookingPriceContext();
+    return bookingPriceState.status === 'ready' && context!==null && bookingPriceState.context === context;
 }
 
 async function refreshBookingPrice() {
@@ -62,13 +64,14 @@ async function refreshBookingPrice() {
     updateBookingSubmitAvailability();
     try {
         const config = await loadConfig();
-        const configuredPrices = config && config.exists && config.data().prices;
+        const venuePolicy=typeof getVenuePolicy==='function'?getVenuePolicy(currentCenter):null;
+        const configuredPrices = config && config.exists && (venuePolicy?.mode==='custom'?venuePolicy.prices.flat():config.data().prices);
         if (!Array.isArray(configuredPrices) || configuredPrices.length !== 8 ||
             configuredPrices.some(value => typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
             throw new Error('요금표를 확인할 수 없습니다.');
         }
         syncBookingPaymentAvailability();
-        const seasons = await loadSeasonalPricings();
+        const seasons = venuePolicy?.mode==='custom'?venuePolicy.seasonalPricing:await loadSeasonalPricings();
         if (seasons === null) throw new Error('계절 설정을 불러오지 못했습니다.');
         if (request !== bookingPriceState.request) return false;
         if (selectionKey !== getBookingPriceSelectionKey()) throw new Error('예약 선택이 변경되었습니다.');
@@ -121,7 +124,7 @@ function updateBookingSubmitAvailability() {
 }
 
 function isCardPaymentEnabled() {
-    return typeof useCardPay !== 'undefined' && useCardPay === true;
+    try {return typeof useCardPay !== 'undefined' && useCardPay === true && (typeof getVenuePolicy!=='function'||getVenuePolicy(currentCenter).useCardPay===true);}catch(_){return false;}
 }
 
 function syncBookingPaymentAvailability() {
@@ -202,7 +205,7 @@ function openBook() {
 
     // 결제수단 UI 처리
     const btnCard = document.getElementById('mthPay');
-    if (typeof useCardPay !== 'undefined' && useCardPay) {
+    if (isCardPaymentEnabled()) {
         btnCard.style.display = 'block'; setPayMethod('PAY'); 
     } else {
         btnCard.style.display = 'none'; setPayMethod('TRANSFER');
@@ -409,6 +412,9 @@ function openBook() {
         // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
         const amt = parseInt(document.getElementById('txtPrice').innerText.replace(/,/g,''));
+        const initialContext=getBookingPriceContext();
+        const initialCenter=currentCenter;
+        const unchanged=()=>currentCenter===initialCenter&&getBookingPriceContext()===initialContext&&isBookingPriceReady();
         
         // ▼▼▼ [개선] 예약 내역 요약 생성 ▼▼▼
         const date = document.getElementById('hiddenDate').value;
@@ -426,9 +432,11 @@ function openBook() {
         // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
         
         if(currentPayMethod === 'TRANSFER') {
-            const expiryTerms = await loadTransferExpiryTerms();
+            const expiryTerms = await loadTransferExpiryTerms({center:initialCenter});
+            if(!unchanged())return alert('예약 구장 또는 이용료가 변경되었습니다. 다시 확인해 주세요.');
             const expiryNotice = expiryTerms ? formatTransferExpiryNotice(expiryTerms.minutes) : expiryTerms === undefined ? '\n\n승인 기한을 확인하지 못했습니다. 기한을 확인하려면 취소 후 다시 시도해 주세요. 지금 신청하면 이 가예약에는 자동취소가 적용되지 않습니다.' : '';
-            const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원${expiryNotice}\n\n${bankName} ${bankAccount}\n가예약을 신청하시겠습니까?`;
+            const venuePolicy=typeof getVenuePolicy==='function'?getVenuePolicy(currentCenter):{bankName,bankAccount};
+            const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원${expiryNotice}\n\n${venuePolicy.bankName} ${venuePolicy.bankAccount}\n가예약을 신청하시겠습니까?`;
             if(!confirm(confirmMsg)) return;
 
             // ▼▼▼ [매크로 방지] 서버 측 reCAPTCHA 검증 ▼▼▼
@@ -454,6 +462,7 @@ function openBook() {
             }
             // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
+            if(!unchanged())return alert("예약 구장 또는 이용료가 변경되었습니다. 다시 확인해 주세요.");
             await saveBook("TRANSFER", expiryTerms, expiryTerms === undefined);
             return;
         }
@@ -484,6 +493,7 @@ function openBook() {
         const buyerName = currentUser ? currentUser.name : "관리자";
         const buyerTel = currentUser ? currentUser.phone : admPh;
 
+        if(!unchanged()||!isCardPaymentEnabled())return alert('예약 구장 또는 이용료가 변경되었습니다. 다시 확인해 주세요.');
         IMP.request_pay({
             pg: "kakaopay", 
             merchant_uid: "res_"+new Date().getTime(),
@@ -492,7 +502,10 @@ function openBook() {
             buyer_name: buyerName, 
             buyer_tel: buyerTel
         }, function(rsp) {
-            if(rsp.success) saveBook(rsp.imp_uid);
+            if(rsp.success) {
+                if(!unchanged())return alert('결제는 완료되었으나 예약 정보가 변경되었습니다. 추가 결제하지 말고 관리자에게 문의해 주세요.');
+                saveBook(rsp.imp_uid);
+            }
             else alert("결제 실패: " + rsp.error_msg);
         });
     }
@@ -500,11 +513,15 @@ function openBook() {
 
 
 /* STEP 17 - reservation save moved from dev/index.dev.html */
+function bookingVenueCourts(center) {
+    const counts={'국제':8,'능동':8,'동부':7,'원도심':4};
+    return Object.prototype.hasOwnProperty.call(counts,center)?counts[center]:0;
+}
 /* [수정] 예약 저장 함수 (화면 입력값 우선 사용) */
 // Only reservations whose applicants saw the current deadline can be expired.
-async function loadTransferExpiryTerms({forMyReservations=false}={}) {
+async function loadTransferExpiryTerms({forMyReservations=false,center=(typeof currentCenter!=='undefined'?currentCenter:'국제')}={}) {
     if (typeof APP_ENV === 'undefined' || APP_ENV.mode !== 'production' || isAdmin ||
-        (!forMyReservations && (window.currentCenter || '국제') !== '국제')) return null;
+        !bookingVenueCourts(center)) return null;
     // Only a successful explicit null response means no policy is in effect.
     // Older WebViews lack AbortSignal.timeout(), and cold starts can exceed 1.8s.
     for (const timeoutMs of [3000, 6000]) {
@@ -513,7 +530,7 @@ async function loadTransferExpiryTerms({forMyReservations=false}={}) {
         try {
             const request = (async () => {
                 const response = await fetch('https://asia-northeast3-tenniskj.cloudfunctions.net/reservationExpiryTerms', {
-                    method:'POST', headers:{'Content-Type':'application/json'}, body:'{"data":{}}',
+                    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({data:{center}}),
                     ...(controller ? {signal:controller.signal} : {}), cache:'no-store'
                 });
                 if (!response.ok) throw new Error('Approval deadline request failed');
@@ -550,7 +567,7 @@ function formatTransferExpiryNotice(minutes) {
 }
 
 function bookingResultExpiryMinutes({ isAdmin, uid, center, expiryTerms }) {
-    return !isAdmin && uid === 'TRANSFER' && center === '국제' ? expiryTerms?.minutes ?? null : null;
+    return !isAdmin && uid === 'TRANSFER' && bookingVenueCourts(center) ? expiryTerms?.minutes ?? null : null;
 }
 
 function showExpiryLookupWarningInReceipt() {
@@ -575,6 +592,10 @@ async function saveBook(uid, expiryTerms = null, expiryLookupUnavailable = false
 
 async function performBookingSave(uid, expiryTerms, expiryLookupUnavailable) {
     const bookingCenter = currentCenter;
+    if(isAdmin&&typeof canManageVenue==='function'&&!canManageVenue(bookingCenter))return alert('담당 구장만 관리할 수 있습니다.');
+    if (!bookingVenueCourts(bookingCenter) || (!isAdmin && typeof isPublicCenter==='function' && !isPublicCenter(bookingCenter))) {
+        alert('현재 예약할 수 없는 구장입니다. 구장 공개 상태를 다시 확인해 주세요.'); return;
+    }
     const date = document.getElementById('hiddenDate').value;
     const rawAdminName = isAdmin ? (document.getElementById("bkName").value || "").trim() : "";
     const bkName = isAdmin ? (rawAdminName || adminDefaultName || "관리자") : (currentUser ? currentUser.name : "회원");
@@ -590,9 +611,14 @@ async function performBookingSave(uid, expiryTerms, expiryLookupUnavailable) {
     const initialStatus = isAdmin ? 'BOOKED' : 'PENDING';
     const payMethod = (uid === 'TRANSFER') ? '계좌이체' : (uid === 'ADMIN' ? '관리자등록' : '카드결제');
     const amt = document.getElementById('txtPrice').innerText;
-    const stagedTransfer = !isAdmin && uid === 'TRANSFER' && bookingCenter === '국제';
+    const stagedTransfer = !isAdmin && uid === 'TRANSFER' && bookingVenueCourts(bookingCenter)>0;
     const quoteWon = Number(String(amt).replace(/[,\s]/g,''));
     const slots = [...selected].map(s => ({ ...s })).sort((a,b) => (a.c - b.c) || (a.t - b.t));
+    if (!slots.length || slots.some(s=>!Number.isInteger(s.c)||s.c<1||s.c>bookingVenueCourts(bookingCenter)||!Number.isInteger(s.t)||s.t<0||s.t>23)) {
+        alert('코트 및 시간을 다시 선택해 주세요.'); return;
+    }
+    const paidAsCitizen=!!document.getElementById('isLocal')?.checked;
+    const unitQuotes=typeof getMatrixPriceBySlot==='function'?slots.map(s=>getMatrixPriceBySlot(date,s.t,paidAsCitizen,bookingCenter)):[];
     let timeStr = slots.map(s => `${s.t}시`).join(', ');
     let courtTimeStr = formatCourtTimeSummary(slots);
     const actorUid = (auth.currentUser && auth.currentUser.uid) ? auth.currentUser.uid : (currentUser && currentUser.uid ? currentUser.uid : 'guest');
@@ -725,8 +751,9 @@ async function performBookingSave(uid, expiryTerms, expiryLookupUnavailable) {
                     status: initialStatus,
                     uid: actorUid,
                     paymentUid: uid,
+                    ...(Number.isSafeInteger(unitQuotes[slots.indexOf(slot)])?{unitQuoteWon:unitQuotes[slots.indexOf(slot)]}:{}),
                     ...(stagedTransfer?{transferQuoteWon:Number.isSafeInteger(quoteWon)&&quoteWon>0&&quoteWon<=100000000?quoteWon:null}:{}),
-                    ...(uid === "TRANSFER" && !isAdmin && bookingCenter === "국제" && expiryTerms
+                    ...(uid === "TRANSFER" && !isAdmin && bookingVenueCourts(bookingCenter)>0 && expiryTerms
                         ? { expiryPolicySinceMs: expiryTerms.sinceMs, expiryMinutes: expiryTerms.minutes, expiryConsentRequestId: requestId } : {}),
                     requestId,
                     requestSlotCount: slots.length,
@@ -751,7 +778,7 @@ async function performBookingSave(uid, expiryTerms, expiryLookupUnavailable) {
         if (document.getElementById('macroMonitorBox') && document.getElementById('macroMonitorBox').style.display !== 'none') loadMacroMonitor();
         const expiryMinutes = bookingResultExpiryMinutes({isAdmin, uid, center:bookingCenter, expiryTerms});
         showSuccessAnimation(expiryMinutes, stagedTransfer);
-        if (expiryLookupUnavailable && !isAdmin && uid === "TRANSFER" && bookingCenter === "국제") {
+        if (expiryLookupUnavailable && !isAdmin && uid === "TRANSFER" && bookingVenueCourts(bookingCenter)>0) {
             showExpiryLookupWarningInReceipt();
         }
         if (expiryMinutes === null && !stagedTransfer) {

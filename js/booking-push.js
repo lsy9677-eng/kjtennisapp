@@ -506,21 +506,23 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
     async function resolveOriginalBooking(notice, uid){
         if(notice.role!=='admin'||notice.kind!=='received'||!isAdmin||
            currentUser?.uid!==uid||!noticeIdOk(notice.id)||!window.crypto?.subtle)return null;
+        const center=notice.center||'국제', courts={'국제':8,'능동':8,'동부':7,'원도심':4};
+        if(!Object.hasOwn(courts,center)||(typeof canManageVenue==='function'&&!canManageVenue(center)))return null;
         const line=typeof notice.body==='string'?notice.body.split('\n',1)[0]:'';
         const [date,...groups]=line.split(' · ');
         if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!groups.length||groups.length>8)return null;
         const slots=[];
         for(const group of groups){
             const match=/^([1-8])코트 ((?:(?:[0-9]|1[0-9]|2[0-3])시)(?:, (?:[0-9]|1[0-9]|2[0-3])시)*)$/.exec(group);
-            if(!match)continue;
+            if(!match||Number(match[1])>courts[center])continue;
             for(const hour of match[2].split(', '))slots.push({court:Number(match[1]),time:Number(hour.slice(0,-1))});
         }
         if(!slots.length||slots.length>24)return null;
         const results=await Promise.all(slots.map(async ({court,time})=>{
-            const id=['국제',date,court,time].join('_');
+            const id=[center,date,court,time].join('_');
             const snap=await db.collection('reservations').doc(id).get({source:'server'});
             const data=snap.data();
-            if(!data||data.date!==date||data.center!=='국제'||data.court!==court||data.time!==time||
+            if(!data||data.date!==date||data.center!==center||data.court!==court||data.time!==time||
                !['PENDING','BOOKED'].includes(data.status)||!/^[A-Za-z0-9_.:-]{1,200}$/.test(data.requestId??''))return null;
             const digest=await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode('booking-received:'+data.requestId+':'+uid));
             const fingerprint=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
@@ -528,7 +530,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
             return {name:typeof data.name==='string'?data.name.slice(0,40):'',court,time,status:data.status};
         }));
         const found=results.filter(Boolean).sort((a,b)=>a.court-b.court||a.time-b.time);
-        return found.length?{name:found[0].name,date,slots:found}:null;
+        return found.length?{name:found[0].name,date,center,slots:found}:null;
     }
     async function openNotice(id){
         const uid=auth.currentUser?.uid;
@@ -576,7 +578,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
                         const status={PENDING:'가예약',BOOKED:'예약 확정'};
                         const hours=booking.slots.map(s=>s.court+'코트 · '+String(s.time).padStart(2,'0')+':00~'+String(s.time+1).padStart(2,'0')+':00 · '+status[s.status]);
                         showNoticeDetail('해당 예약 상세',[
-                            booking.date+' · 국제테니스장',
+                            booking.date+' · '+booking.center+'테니스장',
                             booking.name?'예약자: '+booking.name:'',
                             ...hours,
                         ].filter(Boolean).join('\n'));
@@ -612,7 +614,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
                     goTab('list');
                     if(requested&&notice.pendingCancel)openPendingCancellationNotice(notice.pendingCancel);
                     else if(received&&notice.approval)openGroupApprove(encodeURIComponent(JSON.stringify(notice.approval)));
-                    else if(canceled&&notice.expiry&&typeof window.openExpiryAudit==='function')window.openExpiryAudit();
+                    else if(canceled&&notice.expiry&&typeof window.openExpiryAudit==='function')window.openExpiryAudit(notice.center||'국제');
                     else if(hint){
                         hint.textContent=canceled?'취소 처리됨 · '+notice.body:
                             '이미 처리되었거나 현재 취소할 수 있는 가예약이 없어요.';

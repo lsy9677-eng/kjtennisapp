@@ -661,16 +661,18 @@ function isWeekendOrHoliday(dateStr) {
     return dt.getDay() === 0 || dt.getDay() === 6 || !!HOLIDAYS[dateStr];
 }
 
-function getSeasonalPricingMatch(dateStr) {
-    if (!Array.isArray(window.seasonalPricings) || window.seasonalPricings.length === 0) return null;
-    return window.seasonalPricings.find(item => dateStr >= item.start && dateStr <= item.end) || null;
+function getSeasonalPricingMatch(dateStr, center) {
+    const list = typeof getVenuePolicy === 'function' ? getVenuePolicy(center).seasonalPricing : window.seasonalPricings;
+    if (!Array.isArray(list) || !list.length) return null;
+    return list.find(item => dateStr >= item.start && dateStr <= item.end) || null;
 }
 
-function getConfiguredPriceInfo(dateStr, time) {
-    const seasonal = getSeasonalPricingMatch(dateStr);
-    const defaultNightStart = Number.isFinite(Number(window.nightStartHour)) ? Number(window.nightStartHour) : 19;
-    const defaultDayPrice = Number.isFinite(Number(window.dayPrice)) ? Number(window.dayPrice) : 5000;
-    const defaultNightPrice = Number.isFinite(Number(window.nightPrice)) ? Number(window.nightPrice) : 10000;
+function getConfiguredPriceInfo(dateStr, time, center) {
+    const policy = typeof getVenuePolicy === 'function' ? getVenuePolicy(center) : window;
+    const seasonal = getSeasonalPricingMatch(dateStr, center);
+    const defaultNightStart = Number.isFinite(Number(policy.nightStartHour)) ? Number(policy.nightStartHour) : 19;
+    const defaultDayPrice = Number.isFinite(Number(policy.dayPrice)) ? Number(policy.dayPrice) : 5000;
+    const defaultNightPrice = Number.isFinite(Number(policy.nightPrice)) ? Number(policy.nightPrice) : 10000;
 
     const nightStart = seasonal && Number.isFinite(Number(seasonal.nightStart)) ? Number(seasonal.nightStart) : defaultNightStart;
     const dayPrice = seasonal && Number.isFinite(Number(seasonal.dayPrice)) ? Number(seasonal.dayPrice) : defaultDayPrice;
@@ -680,27 +682,30 @@ function getConfiguredPriceInfo(dateStr, time) {
     return { nightStart, dayPrice, nightPrice, isNight, seasonal };
 }
 
-function getMatrixPriceBySlot(dateStr, time, isCitizen) {
+function getMatrixPriceBySlot(dateStr, time, isCitizen, center) {
     const isWeekend = isWeekendOrHoliday(dateStr);
-    const pricingInfo = getConfiguredPriceInfo(dateStr, time);
+    const pricingInfo = getConfiguredPriceInfo(dateStr, time, center);
     const idx = isWeekend ? (pricingInfo.isNight ? 3 : 2) : (pricingInfo.isNight ? 1 : 0);
-    return (prices && prices[idx]) ? prices[idx][isCitizen ? 0 : 1] : 0;
+    const matrix = typeof getVenuePolicy === 'function' ? getVenuePolicy(center).prices : prices;
+    return (matrix && matrix[idx]) ? matrix[idx][isCitizen ? 0 : 1] : 0;
 }
 
-async function getPriceForDate(dateStr, time) {
-    if (!window.seasonalPricings || window.seasonalPricings.length === 0) {
+async function getPriceForDate(dateStr, time, center) {
+    if ((typeof getVenuePolicy !== 'function' || getVenuePolicy(center).mode === 'shared') && (!window.seasonalPricings || window.seasonalPricings.length === 0)) {
         const doc = await db.collection('settings').doc('seasonalPricing').get();
         window.seasonalPricings = doc.exists ? (doc.data().list || []) : [];
     }
 
-    const pricingInfo = getConfiguredPriceInfo(dateStr, time);
+    const pricingInfo = getConfiguredPriceInfo(dateStr, time, center);
     return {
-        price: pricingInfo.isNight ? pricingInfo.nightPrice : pricingInfo.dayPrice,
+        price: typeof getVenuePolicy === 'function' && getVenuePolicy(center).mode === 'custom'
+            ? getMatrixPriceBySlot(dateStr, time, true, center)
+            : pricingInfo.isNight ? pricingInfo.nightPrice : pricingInfo.dayPrice,
         isNight: pricingInfo.isNight,
         nightStart: pricingInfo.nightStart
     };
 }
 
-function calcPrice(dateStr, time, isCitizen) {
-    return getMatrixPriceBySlot(dateStr, time, !!isCitizen);
+function calcPrice(dateStr, time, isCitizen, center) {
+    return getMatrixPriceBySlot(dateStr, time, !!isCitizen, center);
 }

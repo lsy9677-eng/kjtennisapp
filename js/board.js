@@ -50,8 +50,8 @@ function parseRefundBookingSlots(content) {
     const result=[];
     for(const line of lines.slice(start,end)){
         if(!line.trim())continue;
-        const m=line.match(/^\s*-\s+(\d{4}-\d{2}-\d{2})\s+([1-8])코트\s+([01]?\d|2[0-3]):00(?:\s+\(환불예정:\s*[0-9,]+원\))?\s*$/);
-        if(m) result.push({date:m[1],court:Number(m[2]),time:Number(m[3])});
+        const m=line.match(/^\s*-\s+(?:(국제|능동|동부|원도심)\s+)?(\d{4}-\d{2}-\d{2})\s+([1-8])코트\s+([01]?\d|2[0-3]):00(?:\s+\(환불예정:\s*[0-9,]+원\))?\s*$/);
+        if(m) result.push({...(m[1]?{center:m[1]}:{}),date:m[2],court:Number(m[3]),time:Number(m[4])});
     }
     return result.slice(0,100);
 }
@@ -110,7 +110,7 @@ function openRefundRequestSmsPreview(message, adminPhone, uid) {
 }
 
 
-function refundRequestSms(postId, name, slots=[]) {
+function refundRequestSms(postId, name, slots=[],center='국제') {
     if(!/^[A-Za-z0-9]{20}$/.test(postId||''))throw Error('비공개 요청글 주소를 만들지 못했어요.');
     const link='https://tenniskj-app.pages.dev/#refund-post='+postId;
     const booker=String(name||'').replace(/[\s\u0000-\u001f\u007f]+/g,' ').trim().slice(0,40)||'회원';
@@ -130,7 +130,7 @@ function refundRequestSms(postId, name, slots=[]) {
     }
     const hm=h=>String(h).padStart(2,'0')+':00';
     const maxLines=10;
-    return ['[장유국제테니스장 예약 취소 요청]','예약자: '+booker,
+    return ['['+(center==='국제'?'장유국제테니스장':center+'테니스장')+' 예약 취소 요청]','예약자: '+booker,
         ...(ranges.length?ranges.slice(0,maxLines).map(r=>r.date+' '+r.court+'코트 '+hm(r.time)+'~'+hm(r.end)):
             ['취소 요청이 등록됐어요. 자세한 내용은 아래 글에서 확인해 주세요.']),
         ...(ranges.length>maxLines?['외 '+(ranges.length-maxLines)+'개 시간대 (전체 내역은 아래 글)']:[]),
@@ -199,7 +199,9 @@ async function savePost() {
 
     try {
         if(privateRefundEdit||privateRefundNew){
-            const international=currentCenter==='국제';
+            const draftCenter=privateRefundSmsDraft?.center;
+            const center=['국제','능동','동부','원도심'].includes(draftCenter)?draftCenter:currentCenter;
+            const international=center==='국제';
             if(!editTargetId&&!privateRefundDraftId)privateRefundDraftId=db.collection('posts').doc().id;
             const postId=editTargetId||privateRefundDraftId;
             const uid=auth.currentUser?.uid;
@@ -212,7 +214,7 @@ async function savePost() {
             const refundAccount=draft?.account;
             const retainAccount=privateRefundNew&&refundAccount&&readRefundAccount(content)===refundAccount.text;
             const result=await bookingRefundPost('saveRefundPost',{postId,
-                edit:privateRefundEdit,title,content,international,...(retainAccount?{refundAccount:refundAccount.fields}:{})});
+                edit:privateRefundEdit,title,content,international,center,...(retainAccount?{refundAccount:refundAccount.fields}:{})});
             if(auth.currentUser?.uid!==uid||(privateRefundNew&&privateRefundDraftId!==postId))return;
             if(result?.saved!==true)throw Error('게시글 저장을 확인하지 못했어요. 다시 시도해 주세요.');
             privateRefundDraftId=null;
@@ -223,15 +225,15 @@ async function savePost() {
             }
             closeModal('modalWrite');
             loadPosts();
-            if(privateRefundNew&&international){
+            if(privateRefundNew){
                 try{
-                    const adminPhone=String(await getAdminPhoneNumber()).replace(/[ -]/g,'');
+                    const adminPhone=String(await getAdminPhoneNumber(center)).replace(/[ -]/g,'');
                     if(auth.currentUser?.uid!==uid)return;
                     if(!/^01[016789][0-9]{7,8}$/.test(adminPhone)||adminPhone==='01000000000'){
                         alert('게시글은 등록됐지만 관리자 문자 번호가 설정되지 않았어요.');
                     }else{
                         const slots=Array.isArray(result?.slots)&&result.slots.length?result.slots:fallbackSlots;
-                        openRefundRequestSmsPreview(refundRequestSms(postId,name,slots),adminPhone,uid);
+                        openRefundRequestSmsPreview(refundRequestSms(postId,name,slots,center),adminPhone,uid);
                     }
                 }catch(_){alert('게시글은 등록됐지만 문자 미리보기를 열지 못했어요.');}
             }else alert(privateRefundEdit?'수정되었습니다.':'등록되었습니다.');
@@ -1464,7 +1466,7 @@ function moveToCancelBoard() {
     // 취소 대상 내역 텍스트 생성
     let detailsTxt = "";
     tempCancelTargets.forEach(t => {
-        detailsTxt += `- ${t.date} ${t.court ? t.court + '코트 ' : ''}${t.time}:00 (환불예정: ${t.refundAmt.toLocaleString()}원)\n`;
+        detailsTxt += `- ${t.center&&t.center!=='국제'?t.center+' ':''}${t.date} ${t.court ? t.court + '코트 ' : ''}${t.time}:00 (환불예정: ${t.refundAmt.toLocaleString()}원)\n`;
     });
 
     const content = `[예약 취소 요청]
@@ -1483,7 +1485,7 @@ ${detailsTxt}
     closeModal('modalRefund');
     openWrite(); // 글쓰기 창 열기 (초기화됨)
     privateRefundSmsDraft={
-        uid:currentUser?.uid,
+        uid:currentUser?.uid,center:tempCancelTargets[0]?.center||currentCenter,
         slots:tempCancelTargets.map(t=>({date:String(t.date||''),court:Number(t.court),time:Number(t.time)})),
         account,
     };

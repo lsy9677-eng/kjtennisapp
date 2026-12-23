@@ -84,9 +84,9 @@ function reservationApprovalIdentity(d) {
 async function writeCancellationGroup(writer,docs){
     const rows=docs.flatMap(doc=>{
         const d=doc.data();
-        return d?.center==='국제'&&['BOOKED','PENDING'].includes(d.status)&&
+        return d&&['국제','능동','동부','원도심'].includes(d.center)&&['BOOKED','PENDING'].includes(d.status)&&
             typeof d.uid==='string'&&d.uid&&d.uid!=='guest'&&
-            doc.id===['국제',d.date,d.court,d.time].join('_')?[{id:doc.id,d}]:[];
+            doc.id===[d.center,d.date,d.court,d.time].join('_')?[{id:doc.id,d}]:[];
     });
     if(rows.length<2)return;
     const store=db.collection('recovery_points'), group=store.doc();
@@ -99,8 +99,9 @@ async function writeCancellationGroup(writer,docs){
         return {key,id,center:d.center,uid:d.uid,name:typeof d.name==='string'?d.name.slice(0,60):'',date:d.date,
             court:d.court,time:d.time,status:d.status};
     }));
-    writer.set(group,{noticeMarkerAt,slots});
-    for(const {key} of slots)writer.set(store.doc('notice_cancel_'+key),{noticeMarkerAt,group:group.id});
+    const actorUid=auth.currentUser.uid;
+    writer.set(group,{noticeMarkerAt,slots,actorUid});
+    for(const {key} of slots)writer.set(store.doc('notice_cancel_'+key),{noticeMarkerAt,group:group.id,actorUid});
 }
 let pendingGroupIdentities = new Map();
 async function approveUnchangedPending(entries) {
@@ -132,7 +133,7 @@ function openGroupApprove(jsonStr) {
         name: data.name,
         phone: data.phone,
         date: data.date,
-        center: data.center==='국제'?'국제':currentCenter
+        center: ['국제','능동','동부','원도심'].includes(data.center)?data.center:currentCenter
     };
 
     const listContainer = document.getElementById('groupDetailList');
@@ -140,8 +141,8 @@ function openGroupApprove(jsonStr) {
     
     // 모달 제목 설정 (초록색)
     const modalTitle = document.querySelector('#modalGroupDetail .modal-head');
-    modalTitle.innerText = data.center==='국제'&&data.name
-        ? "✅ 가승인 건 승인 처리 · "+data.name+" · "+data.date
+    modalTitle.innerText = data.name
+        ? "✅ 가승인 건 승인 처리 · "+(data.center||currentCenter)+" · "+data.name+" · "+data.date
         : "✅ 가승인 건 승인 처리";
     modalTitle.style.color = "#059669";
 
@@ -1372,7 +1373,7 @@ function openPendingCancellationNotice(target) {
                 const docs=await Promise.all(entries.map(e=>tx.get(db.collection('reservations').doc(e.id))));
                 for(const [i,doc] of docs.entries()){
                     const d=doc.data();
-                    if(d?.status!=='PENDING'||d.center!=='국제'||reservationApprovalIdentity(d)!==entries[i].identity||
+                    if(d?.status!=='PENDING'||d.center!==(entries[i].center||target.center||'국제')||reservationApprovalIdentity(d)!==entries[i].identity||
                         Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')<=Date.now())
                         throw Error('예약 상태가 바뀌었어요. 알림을 다시 열어 최신 상태를 확인해 주세요.');
                 }
@@ -1383,7 +1384,7 @@ function openPendingCancellationNotice(target) {
                     if(slotLocksEnabled)tx.delete(db.collection('slot_locks').doc(buildSlotLockId(d.center,d.date,d.court,d.time)));
                 }
             });
-            for(const entry of entries)refreshAfterCourtMutation('국제',entry.date);
+            for(const entry of entries)refreshAfterCourtMutation(entry.center||target.center||'국제',entry.date);
             if(backup&&typeof confirmBookingCancellationNotice==='function')void confirmBookingCancellationNotice(backup);
             closeModal('modalGroupDetail');
             goTab('list');
@@ -1935,7 +1936,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
     dlg.style.cssText='width:min(560px,calc(100% - 28px));max-height:84dvh;padding:16px;border:1px solid var(--court-line,#d7e1f0);border-radius:16px;background:var(--court-panel,#fff);color:var(--court-ink,#172238);overflow:auto;box-sizing:border-box';
     const title=document.createElement('h2');
     title.id='adminDepositReviewTitle';
-    title.textContent='국제테니스장 입금 확인 요청';
+    title.textContent='담당 구장 입금 확인 요청';
     title.style.cssText='margin:0 0 7px;font-size:18px';
     const intro=document.createElement('p');
     intro.textContent='회원이 입금 완료를 알린 가예약이에요. 실제 계좌 내역을 확인한 뒤 승인하세요.';

@@ -6,7 +6,7 @@ import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,depositReportKey,depositReportGroup,planDepositNotices,depositReportApproval,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval,activeDepositReports,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
+import {knownVenue,venueName,validVenueSlotId,venueForSlotId,managedVenueIds,effectiveExpiryPolicy,idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,depositReportKey,depositReportGroup,planDepositNotices,depositReportApproval,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval,activeDepositReports,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -30,7 +30,7 @@ const dayMs=86400000;
 // Existing retained history stays available without being retroactively marked unread.
 const inboxUnreadSince=Date.parse('2026-12-07T07:22:00Z');
 const unreadNotice=item=>Number.isFinite(item.bookingAt)&&item.bookingAt>=inboxUnreadSince&&!item.readAt;
-const canShowNotice=(item,admin,cutoff)=>(admin||item.role!=='admin')&&(item.bookingAt||0)>=cutoff;
+const canShowNotice=(item,admin,cutoff,scope=['국제'])=>(item.role!=='admin'||(admin&&withinScope(scope,noticeCenters(item))))&&(item.bookingAt||0)>=cutoff;
 const inboxOrder=uid=>inboxFor(uid).orderBy('bookingAt','desc');
 async function trimInbox(uid,known){
     const policy=known||inboxPolicy((await noticeUsers.doc(uid).get()).data());
@@ -80,6 +80,29 @@ const invalidToken=e=>['messaging/registration-token-not-registered','messaging/
 async function adminRole(uid) {
     return (await db.collection('users').doc(uid).get()).data()?.isAdmin===true;
 }
+let developerRecord={uid:'',until:0};
+async function developerUid(){
+    if(developerRecord.until>Date.now())return developerRecord.uid;
+    try{
+        const user=await getAuth().getUserByEmail('canyone2@korea.com');
+        developerRecord={uid:user.uid,until:Date.now()+300000};
+    }catch(_){developerRecord={uid:'',until:Date.now()+30000};}
+    return developerRecord.uid;
+}
+async function adminScope(uid){
+    const p=(await db.collection('users').doc(uid).get()).data();
+    return managedVenueIds(p,uid===await developerUid());
+}
+const noticeCenters=item=>Array.isArray(item?.centers)&&item.centers.length?item.centers:[item?.center||'국제'];
+const withinScope=(scope,centers)=>centers.every(center=>scope.includes(center));
+async function scopedAdminDocs(docs,centers){
+    const owner=await developerUid();
+    return docs.filter(d=>withinScope(managedVenueIds(d.data(),d.id===owner),centers));
+}
+function bankForVenue(global,center){
+    const p=global?.venuePolicies?.[center];
+    return p?.mode==='custom'?{bankName:p.bankName,bankAccount:p.bankAccount}:global;
+}
 
 export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async req=>{
     const uid=req.auth?.uid, data=req.data??{};
@@ -113,7 +136,10 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         });
     }
     case 'config': {
-        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 저장할 수 있습니다.');
+        const profile=(await db.collection('users').doc(uid).get()).data();
+        const global=(await db.collection('settings').doc('global').get()).data()||{};
+        const extraOpen=['능동','동부','원도심'].some(c=>global.centerVisibility?.[c]===true&&global.centerPublicationApprovals?.[c]===true);
+        if(!profile?.isAdmin || (uid!==await developerUid() && (extraOpen||Object.hasOwn(profile,'managedCenters'))))throw new HttpsError('permission-denied','관리자만 저장할 수 있습니다.');
         if((data.member===true||data.admin===true)&&!ready())throw new HttpsError('failed-precondition','푸시 서버 준비 후 켤 수 있습니다.');
         return db.runTransaction(async tx=>{
             const snap=await tx.get(settingsRef);
@@ -230,12 +256,15 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             if(existing||(await tx.get(pub)).exists)throw new HttpsError('already-exists','글쓰기 창을 다시 열어 주세요.');
             const owner=(await tx.get(db.collection('users').doc(uid))).data();
             if(!owner)throw new HttpsError('permission-denied','가입한 계정으로 로그인해 주세요.');
-            const intl=data.international===true;
+            const slotCenters=[...new Set(slots.map(s=>s.center).filter(Boolean))];
+            const center=slotCenters[0]||data.center||'국제';
+            if(!knownVenue(center)||slotCenters.length>1||(data.center&&data.center!==center))throw new HttpsError('invalid-argument','구장별로 나누어 환불 요청을 작성해 주세요.');
+            const intl=center==='국제';
             const now=Date.now();
-            const cfg=ready()&&intl?normalizeSettings((await tx.get(settingsRef)).data()):null;
+            const cfg=ready()?normalizeSettings((await tx.get(settingsRef)).data()):null;
             const memberOn=cfg?.member&&cfg.memberSince<=now;
             const adminOn=cfg?.admin&&cfg.adminSince<=now;
-            const admins=adminOn?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs:[];
+            const admins=adminOn?await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs,[center]):[];
             const budget=seen.doc(idHash(uid+':cancel-request-rate:'+Math.floor(now/60000)));
             const count=(await tx.get(budget)).data()?.count??0;
             if(count>=4)throw new HttpsError('resource-exhausted','잠시 뒤 취소 요청을 다시 등록해 주세요.');
@@ -244,23 +273,23 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             tx.set(budget,{bookingAt:now,count:count+1});
             tx.create(pub,{category:'취소/환불',title:'취소/환불 요청',author:'회원',content:'작성자와 관리자만 확인할 수 있는 글입니다.',
                 isNotice:false,noticeOrder:999,privateRefund:true,at});
-            tx.create(priv,{title,content,author,uid,international:intl,at,queued:admins.length>0,...(refundAccount?{refundAccount}:{})});
+            tx.create(priv,{title,content,author,uid,center,international:intl,at,queued:admins.length>0,...(refundAccount?{refundAccount}:{})});
             // Keep only a pointer. Reading the exact post checks the owner again, so
             // deleting the post removes this shortcut without retaining bank data.
             if(refundAccount||(!data.refundAccount&&readPriorRefundAccount(content)))
                 tx.set(refundAccountPointers.doc(uid),{postId});
-            const noticeTitle='국제테니스장 예약 취소 요청';
+            const noticeTitle=venueName(center)+' 예약 취소 요청';
             const schedule=refundBookingSummary(slots);
             const locked=refundBookingSummary(slots,3)||'취소/환불 요청이 등록됐어요. 앱에서 확인해 주세요.';
             const noticeName=/^[\p{L}\p{M} .·-]+$/u.test(author)?author:'회원';
             const adminBody=['예약자: '+noticeName,schedule||'예약 내역은 비공개 요청글을 확인해 주세요.'].join('\n');
             for(const admin of admins)stageNotice(tx,{uid:admin.id,id:idHash('private-refund:'+postId+':admin:'+admin.id),
-                role:'admin',kind:'refund_requested',bookingAt:now,title:noticeTitle,body:adminBody,bank:'',lockedScreenBody:locked,postId});
+                role:'admin',kind:'refund_requested',center,bookingAt:now,title:noticeTitle,body:adminBody,bank:'',lockedScreenBody:locked,postId});
             if(memberOn){
                 const receipt='요청이 접수됐어요. 아직 취소 또는 환불이 완료된 것은 아니에요.';
                 const shortSchedule=refundBookingSummary(slots,3);
                 stageNotice(tx,{uid,id:idHash('private-refund:'+postId+':member:'+uid),
-                    role:'member',kind:'cancel_requested',bookingAt:now,title:noticeTitle+' 접수',bank:'',
+                    role:'member',kind:'cancel_requested',center,bookingAt:now,title:noticeTitle+' 접수',bank:'',
                     body:[schedule,receipt].filter(Boolean).join('\n'),
                     lockedScreenBody:[shortSchedule,receipt].filter(Boolean).join('\n')});
             }
@@ -272,9 +301,10 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         const ids=data.postIds;
         if(!Array.isArray(ids)||!ids.length||ids.length>100||!ids.every(postIdOk))
             throw new HttpsError('invalid-argument','게시판을 새로고침해 주세요.');
-        const docs=await db.getAll(...[...new Set(ids)].map(id=>refundPosts.doc(id)),{fieldMask:['author','refundCompleted']});
+        const docs=await db.getAll(...[...new Set(ids)].map(id=>refundPosts.doc(id)),{fieldMask:['author','refundCompleted','center']});
         if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
-        return {rows:docs.filter(doc=>doc.exists).map(doc=>{
+        const scope=await adminScope(uid);
+        return {rows:docs.filter(doc=>doc.exists&&scope.includes(doc.data().center||'국제')).map(doc=>{
             const post=doc.data();
             return {id:doc.id,author:safeLine(post.author,40)||'회원',completed:post.refundCompleted===true};
         })};
@@ -287,7 +317,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             const profile=(await tx.get(db.collection('users').doc(uid))).data();
             if(profile?.isAdmin!==true)throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
             const post=(await tx.get(ref)).data();
-            if(!post)throw new HttpsError('not-found','이미 삭제됐거나 확인할 수 없는 요청 글입니다.');
+            if(!post||!managedVenueIds(profile,uid===await developerUid()).includes(post.center||'국제'))throw new HttpsError('not-found','담당 구장의 요청 글을 확인할 수 없습니다.');
             const completed=data.completed;
             if((post.refundCompleted===true)!==completed){
                 const at=FieldValue.serverTimestamp();
@@ -300,18 +330,18 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
     case 'refundPost': {
         if(!postIdOk(data.postId))throw new HttpsError('invalid-argument','유효하지 않은 게시글입니다.');
         const post=(await refundPosts.doc(data.postId).get()).data();
-        const admin=post&&await adminRole(uid);
+        const admin=post&&withinScope(await adminScope(uid),[post.center||'국제']);
         if(!post||(post.uid!==uid&&!admin))throw new HttpsError('not-found','이 계정에서 열 수 있는 게시글이 아닙니다.');
         return {title:post.title,content:post.content,author:post.author,category:'취소/환불',privateRefund:true,
             own:post.uid===uid,canCopyRefund:admin===true,...(admin?{refundCompleted:post.refundCompleted===true}:{})};
     }
     case 'deleteRefundPost': {
         if(!postIdOk(data.postId))throw new HttpsError('invalid-argument','유효하지 않은 게시글입니다.');
-        const admin=await adminRole(uid);
+        const scope=await adminScope(uid);
         const priv=refundPosts.doc(data.postId);
         return db.runTransaction(async tx=>{
             const post=(await tx.get(priv)).data();
-            if(!post||(post.uid!==uid&&!admin))throw new HttpsError('not-found','이 계정에서 삭제할 수 있는 게시글이 아닙니다.');
+            if(!post||(post.uid!==uid&&!scope.includes(post.center||'국제')))throw new HttpsError('not-found','이 계정에서 삭제할 수 있는 게시글이 아닙니다.');
             tx.delete(priv);
             tx.delete(publicPosts.doc(data.postId));
             return {deleted:true};
@@ -322,7 +352,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         const now=Date.now();
         const postId=typeof data.postId==='string'&&/^[A-Za-z0-9]{20}$/.test(data.postId)?data.postId:null;
         const ids=Array.isArray(data.ids)?[...new Set(data.ids)]:[];
-        if(!postId&&(!ids.length||ids.length>60||!ids.every(id=>typeof id==='string'&&/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(id))))throw new HttpsError('invalid-argument','알림을 보낼 예약을 확인해 주세요.');
+        if(!postId&&(!ids.length||ids.length>60||!ids.every(id=>validVenueSlotId(id))))throw new HttpsError('invalid-argument','알림을 보낼 예약을 확인해 주세요.');
         return db.runTransaction(async tx=>{
             const cfg=normalizeSettings((await tx.get(settingsRef)).data());
             const memberOn=cfg.member&&cfg.memberSince<=now;
@@ -330,24 +360,27 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             if(!memberOn&&!adminOn)return {queued:false};
             const owner=(await tx.get(db.collection('users').doc(uid))).data();
             if(!owner)return {queued:false};
-            let key,details,title,pendingSlots;
+            let key,details,title,pendingSlots,center='국제';
             if(postId){
                 const post=(await tx.get(db.collection('posts').doc(postId))).data();
                 const at=post?.at?.toMillis?.()??0;
-                if(post?.uid!==uid||post.category!=='취소/환불'||post.cancelCenter!=='국제'||post.isNotice===true||
+                if(post?.uid!==uid||post.category!=='취소/환불'||!knownVenue(post.cancelCenter||'국제')||post.isNotice===true||
                    !at||at>now+60000||now-at>900000)return {queued:false};
+                center=post.cancelCenter||'국제';
                 key='post:'+postId;
                 details='게시판의 취소/환불 요청을 확인해 주세요.';
-                title='국제테니스장 예약 취소 요청';
+                title=venueName(center)+' 예약 취소 요청';
             }else{
                 const docs=await tx.getAll(...ids.map(id=>db.collection('reservations').doc(id)));
                 const active=docs.map(doc=>({id:doc.id,d:doc.data()})).filter(({id,d})=>d?.uid===uid&&d.status==='PENDING'&&cancellationSlot(d,id,now));
                 if(active.length!==ids.length)throw new HttpsError('failed-precondition','가예약의 상태가 바뀌었어요. 예약 내역을 다시 확인해 주세요.');
+                center=active[0]?.d?.center;
+                if(!knownVenue(center)||active.some(({d})=>d.center!==center))throw new HttpsError('invalid-argument','구장별로 나누어 취소를 요청해 주세요.');
                 pendingSlots=active.map(({id,d})=>({id,key:removalKey(id,d)}));
                 const slots=active.map(({d})=>d.date+' '+d.court+'코트 '+d.time+'시').sort();
                 key='pending:'+idHash(active.map(({id,d})=>id+':'+(d.requestId||d.at?.toMillis?.()||'')).sort().join('|'));
                 details=slots.length>3?slots.slice(0,3).join(' · ')+' 외 '+(slots.length-3)+'칸':slots.join(' · ');
-                title='국제테니스장 가예약 취소 요청';
+                title=venueName(center)+' 가예약 취소 요청';
             }
             const event=seen.doc(idHash(uid+':cancel-request:'+key));
             const previous=(await tx.get(event)).data();
@@ -355,19 +388,19 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             const budget=seen.doc(idHash(uid+':cancel-request-rate:'+Math.floor(now/60000)));
             const count=(await tx.get(budget)).data()?.count??0;
             if(count>=4)return {queued:false};
-            const admins=adminOn?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs.filter(d=>d.id!==uid):[];
+            const admins=adminOn?(await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs,[center])).filter(d=>d.id!==uid):[];
             if(!admins.length&&!memberOn)return {queued:false};
             const name=safeLine(owner.name,40);
             const body=[name?'예약자: '+name:'',details,'요청 접수 상태이며 아직 취소 또는 환불이 완료되지 않았습니다.'].filter(Boolean).join('\n');
             tx.create(event,{bookingAt:now,total:admins.length+Number(memberOn),adminQueued:admins.length>0});
             tx.set(budget,{bookingAt:now,count:count+1});
             for(const admin of admins)stageNotice(tx,{uid:admin.id,id:idHash(event.id+':'+admin.id),role:'admin',
-                kind:'cancel_requested',bookingAt:now,title,body,bank:'',
+                kind:'cancel_requested',center,bookingAt:now,title,body,bank:'',
                 ...(pendingSlots?{pendingOwner:uid,pendingSlots}:{}),
                 lockedScreenBody:[name?'예약자: '+name:'',details].filter(Boolean).join(' · ').slice(0,160)});
             if(memberOn){
                 const memberDetails=postId?'취소/환불 게시판에 요청이 등록되었습니다.':details;
-                stageNotice(tx,{uid,id:idHash(event.id+':'+uid),role:'member',kind:'cancel_requested',bookingAt:now,title:title+' 접수',
+                stageNotice(tx,{uid,id:idHash(event.id+':'+uid),role:'member',kind:'cancel_requested',center,bookingAt:now,title:title+' 접수',
                     bank:'',body:[memberDetails,'아직 취소 또는 환불이 완료된 것은 아닙니다.'].join('\n'),
                     lockedScreenBody:'요청이 접수됐어요. 아직 취소 또는 환불이 완료된 것은 아니에요.'});
             }
@@ -380,7 +413,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
     }
     case 'reportDeposit': {
         const key=depositReportKey(data.requestId,data.seconds,data.nanos);
-        if(!key||typeof data.anchor!=='string'||!/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(data.anchor)||
+        if(!key||!validVenueSlotId(data.anchor)||
            !Number.isSafeInteger(data.amount)||data.amount<1||data.amount>100000000)
             throw new HttpsError('invalid-argument','가예약과 실제 이체한 금액을 다시 확인해 주세요.');
         const now=Date.now(), receipt=depositReports.doc(idHash(uid));
@@ -395,7 +428,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             if(recent.length>=150||recent.filter(r=>r.at>=now-60000).length>=8)
                 throw new HttpsError('resource-exhausted','요청이 많아요. 잠시 뒤 다시 시도해 주세요.');
             const cfg=normalizeSettings((await tx.get(settingsRef)).data());
-            const admins=(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs.map(d=>d.id);
+            const admins=(await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs,[group.center])).map(d=>d.id);
             const plan=planDepositNotices(group,data.amount,now,admins);
             if(!plan.length)throw new HttpsError('failed-precondition','관리자에게 앱으로 전달할 수 없어요. 문자로 알려 주세요.');
             const push=ready()&&cfg.admin&&cfg.adminSince<=now;
@@ -406,11 +439,13 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
     }
     case 'depositReviewQueue': {
         if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
+        const scope=await adminScope(uid);
+        if(!scope.length)return {entries:[],truncated:false};
         const now=Date.now(), limit=400;
         const today=new Date(now+9*3600000).toISOString().slice(0,10);
         // Reuse the deployed admin pending reservations index. Do not scan member receipts.
         const [snap,policy]=await Promise.all([
-            db.collection('reservations').where('center','==','국제').where('status','==','PENDING')
+            db.collection('reservations').where('center','in',scope).where('status','==','PENDING')
                 .where('date','>=',today).orderBy('date','asc').limit(limit+1).get(),
             db.doc('_reservationExpiryControl/policy').get(),
         ]);
@@ -423,23 +458,28 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             docs.forEach((doc,j)=>receipts.set(ids[j],doc.data()));
         }
         const reportedGroups=groups.filter(g=>activeDepositReports(receipts.get(g.first.d.uid),now).some(r=>r.key===g.key));
-        const policyData=policy.data();
-        const dueSlots=reportedGroups.filter(g=>depositReviewDeadline(g,policyData)!==null)
+        const shared=policy.data();
+        const locals=scope.filter(c=>c!=='국제');
+        const localDocs=locals.length?await db.getAll(...locals.map(c=>db.doc('_reservationExpiryControl/venue_'+c))):[];
+        const policyFor=center=>effectiveExpiryPolicy(shared,localDocs.find(d=>d.id==='venue_'+center)?.data());
+        const dueSlots=reportedGroups.filter(g=>depositReviewDeadline(g,policyFor(g.first.d.center))!==null)
             .flatMap(g=>g.rows.map(r=>r.id));
         const locked=new Set();
         for(let i=0;i<dueSlots.length;i+=80){
             const docs=await db.getAll(...dueSlots.slice(i,i+80).map(id=>db.collection('slot_locks').doc(id)));
             for(const doc of docs)if(doc.exists)locked.add(doc.id);
         }
-        if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
-        const sorted=depositReviewRows(reportedGroups,receipts,policyData,locked,now);
+        if(!withinScope(await adminScope(uid),scope))throw new HttpsError('permission-denied','관리 권한이 변경되었습니다.');
+        const sorted=depositReviewRows(reportedGroups,receipts,policyFor,locked,now);
         return {entries:sorted.slice(0,80),truncated:snap.size>limit||sorted.length>80};
     }
     case 'depositReviewApproval': {
         if(!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 이용할 수 있어요.');
         const key=depositReportKey(data.requestId,data.seconds,data.nanos);
-        if(!key||typeof data.anchor!=='string'||!/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(data.anchor))
+        if(!key||!validVenueSlotId(data.anchor))
             throw new HttpsError('invalid-argument','가예약을 다시 선택해 주세요.');
+        const scope=await adminScope(uid);
+        if(!scope.includes(venueForSlotId(data.anchor)))throw new HttpsError('permission-denied','담당 구장만 승인할 수 있어요.');
         const now=Date.now();
         const snap=await db.collection('reservations').where('requestId','==',data.requestId).limit(25).get();
         const rows=snap.docs.map(doc=>({id:doc.id,d:doc.data()}));
@@ -451,6 +491,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
     }
     case 'confirmCancellation': {
         if(!ready()||!await adminRole(uid))throw new HttpsError('permission-denied','관리자만 처리할 수 있습니다.');
+        const scope=await adminScope(uid);
         const id=data.recoveryId;
         if(typeof id!=='string'||!/^\d{8}_\d{6}_[a-z0-9]{1,5}$/.test(id))throw new HttpsError('invalid-argument','취소 기록이 올바르지 않습니다.');
         const meta=(await db.collection('recovery_points').doc('recovery_meta_'+id).get()).data();
@@ -466,13 +507,13 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
                 if(item.collection!=='reservations'||item.exists!==true)continue;
                 const previous=item.data, slotId=item.docId;
                 const record=cancellationSlot(previous,slotId,at);
-                if(!record)continue;
+                if(!record||!scope.includes(record.center))continue;
                 const current=(await db.collection('reservations').doc(slotId).get()).data();
                 if(current&&current.status!=='CANCELED'&&removalKey(slotId,current)===removalKey(slotId,previous))continue;
                 if(previous.status==='PENDING'&&typeof previous.requestId==='string'){
                     const audit=(await db.collection('_reservationExpiryAudit').doc(idHash(previous.requestId)).get()).data();
                     const expired=expiryCancellation(audit);
-                    if(expired&&expired.uid===record.uid&&Math.abs(expired.at-at)<300000&&
+                    if(expired&&expired.uid===record.uid&&expired.center===record.center&&Math.abs(expired.at-at)<300000&&
                        expired.slots.some(slot=>slot.court===previous.court&&slot.time===previous.time))continue;
                 }
                 await enqueueRemoval(record,removalKey(slotId,previous));
@@ -497,7 +538,8 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             }
             return detail;
         };
-        const detail={id:data.id,title:item.title,body:item.body,bank:item.bank,kind:item.kind||null,role:item.role};
+        if(item.role==='admin'&&!withinScope(await adminScope(uid),noticeCenters(item)))throw new HttpsError('permission-denied','담당 구장 알림만 확인할 수 있어요.');
+        const detail={id:data.id,title:item.title,body:item.body,bank:item.bank,kind:item.kind||null,role:item.role,center:item.center||'국제'};
         if(item.role==='admin'&&item.kind==='canceled')return finish({...detail,expiry:item.expiry===true||item.title==='국제테니스장 가예약 자동취소'});
         if(item.role==='admin'&&item.kind==='refund_requested'&&postIdOk(item.postId))return finish({...detail,postId:item.postId});
         if(item.role==='admin'&&item.kind==='cancel_requested'&&Array.isArray(item.pendingSlots))
@@ -516,12 +558,13 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         const [admin,profile]=await Promise.all([adminRole(uid),noticeUsers.doc(uid).get()]);
         const policy=inboxPolicy(profile.data());
         const cutoff=Math.max(inboxUnreadSince,policy.days?Date.now()-policy.days*dayMs:0);
+        const scope=admin?await adminScope(uid):[];
         // Use only the existing bookingAt index. Return no details and never mutate the inbox.
         const {docs}=await inboxOrder(uid).where('bookingAt','>=',cutoff).limit(policy.count)
-            .select('role','bookingAt','readAt').get();
+            .select('role','center','centers','bookingAt','readAt').get();
         return {unread:docs.reduce((count,snapshot)=>{
             const item=snapshot.data();
-            return count+Number(canShowNotice(item,admin,cutoff)&&unreadNotice(item));
+            return count+Number(canShowNotice(item,admin,cutoff,scope)&&unreadNotice(item));
         },0)};
     }
     case 'inbox': {
@@ -534,7 +577,8 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         if(docs.size>policy.count||docs.docs.some(d=>cutoff&&(d.data().bookingAt||0)<cutoff)){
             if(!profile.data()?.cleanupAt)await user.set({cleanupAt:Date.now()},{merge:true});
         }
-        const allowed=docs.docs.slice(0,policy.count).filter(d=>canShowNotice(d.data(),admin,cutoff));
+        const scope=admin?await adminScope(uid):[];
+        const allowed=docs.docs.slice(0,policy.count).filter(d=>canShowNotice(d.data(),admin,cutoff,scope));
         const pageCount=Math.max(1,Math.ceil(allowed.length/pageSize));
         const page=Number.isInteger(data.page)?Math.min(pageCount,Math.max(1,data.page)):1;
         // Clients from before paging still receive the entries array.
@@ -567,7 +611,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
 
 async function resolvePendingCancellation(item,now){
     if(!item.pendingSlots.length||item.pendingSlots.length>60||typeof item.pendingOwner!=='string')return null;
-    const refs=item.pendingSlots.filter(e=>typeof e?.id==='string'&&/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(e.id));
+    const refs=item.pendingSlots.filter(e=>validVenueSlotId(e?.id));
     if(refs.length!==item.pendingSlots.length)return null;
     const docs=await db.getAll(...refs.map(e=>db.collection('reservations').doc(e.id)));
     const details=[];
@@ -580,12 +624,13 @@ async function resolvePendingCancellation(item,now){
         const stamp=Number.isInteger(at?.seconds)?at.seconds*1000+(at.nanoseconds||0)/1000000:(at?.toMillis?.()||null);
         const identity=JSON.stringify([d.requestId||null,d.uid||null,stamp,d.name||'',d.phone||'',d.center||'',d.date||'',d.court,d.time]);
         name||=safeLine(d.name,40);
-        details.push({id:doc.id,date:d.date,court:d.court,time:d.time,identity});
+        if(d.center!==(item.center||'국제'))return;
+        details.push({id:doc.id,date:d.date,center:d.center,court:d.court,time:d.time,identity});
     });
-    return details.length?{name,details}:null;
+    return details.length?{name,center:item.center||'국제',details}:null;
 }
 async function enqueue(base) {
-    if(!ready()||base?.center!=='국제'||base?.status!=='PENDING'||base?.paymentUid!=='TRANSFER'||
+    if(!ready()||!knownVenue(base?.center)||base?.status!=='PENDING'||base?.paymentUid!=='TRANSFER'||
         typeof base?.requestId!=='string'||base.requestId.length>200)return;
     const event=seen.doc(idHash(base.requestId));
     await db.runTransaction(async tx=>{
@@ -597,10 +642,12 @@ async function enqueue(base) {
         if(!group)return;
         const member=await tx.get(db.collection('users').doc(group.uid));
         if(!member.exists)return;
-        const admins=prefs.admin ? (await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs.map(d=>d.id):[];
+        const admins=prefs.admin ? (await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs,[group.center])).map(d=>d.id):[];
         const bank=(await tx.get(db.doc('settings/global'))).data();
-        const expiry=(await tx.get(db.doc('_reservationExpiryControl/policy'))).data();
-        const plan=planNotices(group,prefs,admins,bank,expiry);
+        const shared=(await tx.get(db.doc('_reservationExpiryControl/policy'))).data();
+        const local=group.center==='국제'?null:(await tx.get(db.doc('_reservationExpiryControl/venue_'+group.center))).data();
+        const expiry=effectiveExpiryPolicy(shared,local);
+        const plan=planNotices(group,prefs,admins,bankForVenue(bank,group.center),expiry);
         if(!plan.length)return;
         tx.create(event,{bookingAt:group.at,total:plan.length});
         for(const entry of plan)stageNotice(tx,entry);
@@ -614,7 +661,7 @@ function removalKey(id,data){
 function stageNotice(tx,entry,push=true){
     const {uid,id,role,kind,bookingAt,body,lockedScreenBody,bank,title,...target}=entry;
     tx.create(inboxFor(uid).doc(id),{title,body,bank,bookingAt,role,kind,delivery:push?'queued':'inbox_only',...target});
-    if(push)tx.create(jobs.doc(id),{uid,role,kind,bookingAt,state:'queued',title,lockedScreenBody});
+    if(push)tx.create(jobs.doc(id),{uid,role,kind,bookingAt,state:'queued',title,lockedScreenBody,center:target.center||'국제',...(target.centers?{centers:target.centers}:{})});
 }
 async function enqueueCancellation(record,key){
     if(!ready()||!record||record.at>Date.now()+15000||Date.now()-record.at>DEFAULT_TTL)return;
@@ -627,8 +674,9 @@ async function enqueueCancellation(record,key){
         if(!owner.exists)return;
         // Booking/withdrawal *requests* have their own queue and are not filtered here.
         const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs
-            .map(d=>d.id).filter(uid=>uid!==record.uid):[];
-        const profiles=admins.length?await tx.getAll(...admins.map(uid=>noticeUsers.doc(uid))):[];
+            .filter(d=>d.id!==record.uid):[];
+        const scoped=await scopedAdminDocs(admins,[record.center||'국제']);
+        const profiles=scoped.length?await tx.getAll(...scoped.map(doc=>noticeUsers.doc(doc.id))):[];
         const plan=planCancellation(record,key,prefs,profiles.filter(d=>adminProcessingEnabled(d.data())).map(d=>d.id));
         if(!plan.length)return;
         tx.create(ref,{bookingAt:record.at,total:plan.length});
@@ -673,8 +721,10 @@ async function enqueueRemoval(record,key){
         const allowed=new Set(owners.filter(d=>d.exists).map(d=>d.id));
         const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs:[];
         const profiles=admins.length?await tx.getAll(...admins.map(d=>noticeUsers.doc(d.id))):[];
+        const owner=await developerUid();
+        const scopes=new Map(admins.map(d=>[d.id,managedVenueIds(d.data(),d.id===owner)]));
         const plan=planGroupedCancellation(removed.filter(e=>allowed.has(e.uid)),marker.group,at,prefs,
-            profiles.filter(d=>adminProcessingEnabled(d.data())).map(d=>d.id));
+            profiles.filter(d=>adminProcessingEnabled(d.data())).map(d=>d.id),(id,center)=>scopes.get(id)?.includes(center));
         if(!plan.length)return;
         tx.create(ref,{bookingAt:at,total:plan.length});
         for(const entry of plan)stageNotice(tx,entry);
@@ -707,7 +757,7 @@ async function enqueueApproval(oldRecord,after,id){
         const slots=[];
         for(const doc of results){
             const data=doc.data();
-            if(data?.status!=='BOOKED'||data.uid!==sample.uid||data.date!==sample.date||data.center!=='국제'||
+            if(data?.status!=='BOOKED'||data.uid!==sample.uid||data.date!==sample.date||data.center!==sample.center||
                data.requestId!==after.requestId||approvalStamp(data)!==sample.stamp||
                (data.at?.toMillis?.()||0)!==sample.sourceAt)continue;
             const current=cancellationSlot(data,doc.id,sample.at);
@@ -734,7 +784,7 @@ export const enqueueBookingPush=onDocumentWritten({...opt,document:'reservations
             const audit=(await db.collection('_reservationExpiryAudit').doc(idHash(before.requestId)).get()).data();
             const expired=expiryCancellation(audit);
             // Expiry emits one grouped notice from its atomic audit instead.
-            if(expired&&expired.uid===record.uid&&Math.abs(expired.at-at)<60000&&
+            if(expired&&expired.uid===record.uid&&expired.center===record.center&&Math.abs(expired.at-at)<60000&&
                expired.slots.some(slot=>slot.court===before.court&&slot.time===before.time))return;
         }
         if(Date.now()-record.at<=DEFAULT_TTL)await enqueueRemoval(record,removalKey(slotId,before));
@@ -776,7 +826,7 @@ async function deliver(jobRef) {
     if(!claim)return;
     let accepted=0, failed=0, delivery='inbox_only';
     try {
-        const allowed=claim.role!=='admin'||await adminRole(claim.uid);
+        const allowed=claim.role!=='admin'||withinScope(await adminScope(claim.uid),noticeCenters(claim));
         if(allowed&&claim.role==='admin'&&isQuietAt((await noticeUsers.doc(claim.uid).get()).data(),Date.now())){
             delivery='quiet_hours';
         }else if(allowed){
@@ -844,7 +894,7 @@ export const recoverBookingPush=onSchedule({...opt,schedule:'every 5 minutes',ti
     for(const doc of recent.docs){
         if(Date.now()-sweepStart>45_000)break;
         const d=doc.data();
-        if(d.center!=='국제'||d.status!=='PENDING'||d.paymentUid!=='TRANSFER'||!d.requestId||checked.has(d.requestId))continue;
+        if(!knownVenue(d.center)||d.status!=='PENDING'||d.paymentUid!=='TRANSFER'||!d.requestId||checked.has(d.requestId))continue;
         checked.add(d.requestId);
         await enqueue(d);
     }

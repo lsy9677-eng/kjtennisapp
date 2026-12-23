@@ -83,6 +83,7 @@
 /* step8: renderPostItem moved to ./js/board.js */
 
 async function saveSet() {
+    if(typeof canManageSharedAdministration==='function'&&!canManageSharedAdministration())return alert('공통 운영 설정 권한이 필요합니다.');
     const nextCenterVisibility = readCenterVisibilitySettings();
     if (!confirmCenterPublication(nextCenterVisibility)) return;
     const btn = document.getElementById('btnSaveSet');
@@ -140,6 +141,8 @@ async function saveSet() {
 }
 
 async function loadMonthlyStats() {
+    const venue=currentCenter;
+    if(typeof canManageVenue==='function'&&!canManageVenue(venue))return;
     const box = document.getElementById('adminStatsBox');
     if(!box) return;
     
@@ -172,9 +175,10 @@ async function loadMonthlyStats() {
 
     try {
         const [resSnap, recSnap] = await Promise.all([
-            db.collection("reservations").where("date", ">=", startStr).where("date", "<=", endStr).get(),
-            db.collection("recurring").where("center", "==", currentCenter).get()
+            db.collection("reservations").where("center","==",venue).where("date", ">=", startStr).where("date", "<=", endStr).get(),
+            db.collection("recurring").where("center", "==", venue).get()
         ]);
+        if(currentCenter!==venue||(typeof canManageVenue==='function'&&!canManageVenue(venue)))return;
 
         monthlyStatsData = { general: [], bulk: [], activeRules: [] };
         
@@ -188,7 +192,7 @@ async function loadMonthlyStats() {
         resSnap.forEach(doc => {
             const d = doc.data();
             if (d.status === 'BOOKED' || d.uid === 'ADMIN' || d.uid === 'ADMIN_BULK') {
-                let price = (d.customPrice !== undefined) ? d.customPrice : calcPrice(d.date, d.time, false);
+                let price = (d.customPrice !== undefined) ? d.customPrice : Number.isSafeInteger(d.unitQuoteWon)?d.unitQuoteWon:getMatrixPriceBySlot(d.date,d.time,false,venue);
                 const item = { id: doc.id, ...d, price: price }; 
                 
                 // 일별 합산
@@ -261,7 +265,7 @@ async function loadMonthlyStats() {
                     }
                 } else {
                     // monthlyFee가 없으면 자동 계산
-                    const unitP = calcPrice(startStr, r.time, false);
+                    const unitP = getMatrixPriceBySlot(startStr,r.time,false,venue);
                     totalRecurPrice = unitP * tempCount;
                     unitPriceForChart = unitP;
                     
@@ -617,6 +621,8 @@ function openConf() {
     document.getElementById('setAcc').value = bankAccount || ""; 
     document.getElementById('setPw').value = ""; 
     loadSeasonalPricings();
+    if(typeof renderVenuePolicySettings==='function')renderVenuePolicySettings();
+    for(const id of ['btnMemMgr','btnCitizenMgr','btnCitizenCleanup']){const b=document.getElementById(id);if(b&&typeof canManageSharedMembers==='function')b.hidden=!canManageSharedMembers();}
 
     // ▼▼▼ [수정] 월간 통계 대시보드 - 버튼으로 토글 ▼▼▼
     let statsBtn = document.getElementById('btnToggleStats');

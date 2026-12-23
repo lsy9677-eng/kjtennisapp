@@ -25,3 +25,21 @@ test('a saved closed map can override the old all-open flag and does not mutate 
 test('venue diagrams keep unconfirmed court numbers unset and use separate assets',()=>{
  const c=context();assert.equal(c.CENTERS['국제'].img,'court_map.jpg');assert.equal(Object.keys(c.CENTERS['능동'].pos).length,8);for(const id of ['동부','원도심'])assert.equal(Object.keys(c.CENTERS[id].pos).length,0);for(const id of ['능동','동부','원도심']){assert.notEqual(c.CENTERS[id].img,'court_map.jpg');assert.ok(fs.existsSync(new URL('../'+c.CENTERS[id].img,import.meta.url)));}
 });
+
+test('venue scopes support legacy, explicit multi-selection, empty, and developer',()=>{
+ const c=context();
+ c.centerVisibility=c.normalizeCenterVisibility({'능동':true,'동부':true});
+ c.centerPublicationApprovals={'능동':true,'동부':true};
+ assert.deepEqual(Array.from(c.getManagedVenueIds({isAdmin:true},false)),['국제']);
+ assert.deepEqual(Array.from(c.getManagedVenueIds({isAdmin:true,managedCenters:['동부','능동','bad']},false)),['능동','동부']);
+ assert.equal(c.canManageVenue('국제',{isAdmin:true,managedCenters:['능동']},false),false);
+ assert.equal(c.canManageVenue('동부',{isAdmin:true,managedCenters:['동부']},false),true);
+ assert.equal(c.canManageVenue('국제',{isAdmin:true,managedCenters:[]},false),false);
+ assert.equal(c.canManageVenue('국제',{isAdmin:false},true),false);
+ assert.equal(c.getManagedVenueIds({isAdmin:true},true).length,4);
+ assert.equal(c.canManageSharedAdministration({isAdmin:true},false),false);
+ assert.equal(c.canManageSharedAdministration({isAdmin:true},true),true);
+ c.currentUser={isAdmin:true,managedCenters:['능동','동부']};
+ assert.equal(c.canSelectCenter('능동',true),true);
+ assert.equal(c.canSelectCenter('국제',true),false);
+});

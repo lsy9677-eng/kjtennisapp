@@ -36,7 +36,7 @@ test('browser atomically stages an operation marker with exactly the same slot k
     const fn=script.slice(script.indexOf('async function writeCancellationGroup'),script.indexOf('let pendingGroupIdentities'));
     const stamp={seconds:42,nanoseconds:1},markerDate=Symbol('server timestamp');
     const groupId='ABCDEFGHIJKLMNOPQRST';
-    const ctx=vm.createContext({crypto:webcrypto,TextEncoder,
+    const ctx=vm.createContext({crypto:webcrypto,TextEncoder,auth:{currentUser:{uid:'synthetic-admin'}},
         db:{collection:path=>{assert.equal(path,'recovery_points');return {doc:(id=groupId)=>({id})};}},
         firebase:{firestore:{FieldValue:{serverTimestamp:()=>markerDate}}}});
     vm.runInContext(fn,ctx);

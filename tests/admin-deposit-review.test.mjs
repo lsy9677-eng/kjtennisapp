@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {idHash,depositReportKey,activeDepositReports,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval} from '../push-server/core.mjs';
+import {effectiveExpiryPolicy} from '../expiry-server/core.mjs';
+import {validVenueSlotId,venueForSlotId,idHash,depositReportKey,activeDepositReports,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval} from '../push-server/core.mjs';
 
 const now=Date.parse('2026-12-07T08:00:00Z');
 const date='2026-12-08',since=now-86400000;
@@ -34,7 +35,7 @@ function callable({admin=true,isSignedIn=true}={}){
         if(name==='slot_locks')return {doc:id=>({id,exists:id===locked.id})};
         throw Error('unexpected collection '+name);
     },doc(path){reads.push(path);return {get:async()=>({data:()=>policy})};},getAll:async(...refs)=>refs};
-    const context={db,adminRole:async()=>admin,depositReports:{doc:id=>({get:async()=>({data:()=>receipts.get(id)}),data:()=>receipts.get(id)})},
+    const context={db,adminRole:async()=>admin,adminScope:async()=>admin?['국제']:[],withinScope:(scope,centers)=>centers.every(c=>scope.includes(c)),effectiveExpiryPolicy,validVenueSlotId,venueForSlotId,depositReports:{doc:id=>({get:async()=>({data:()=>receipts.get(id)}),data:()=>receipts.get(id)})},
         HttpsError:class extends Error{constructor(code,text){super(text);this.code=code;}},
         Date:class extends Date{static now(){return now;}},
         idHash,depositReportKey,activeDepositReports,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval};

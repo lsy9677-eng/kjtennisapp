@@ -90,7 +90,7 @@ function switchMyResTab(type) {
 }
 
 /* [수정] 환불 금액 계산 로직 (전일 취소 90% 환불 적용) */
-function calcRefund(resDateStr, resTime) {
+function calcRefund(resDateStr, resTime, center=typeof currentCenter!=='undefined'?currentCenter:'국제', stored) {
     // 1. 날짜 차이 계산
     const today = new Date();
     today.setHours(0,0,0,0);
@@ -103,9 +103,9 @@ function calcRefund(resDateStr, resTime) {
     
     // 2. 이용 요금 가져오기
     const isCitizen = currentUser ? currentUser.isCitizen : false;
-    const pricingInfo = getConfiguredPriceInfo(resDateStr, resTime);
+    const pricingInfo = getConfiguredPriceInfo(resDateStr, resTime, center);
     const isNight = pricingInfo.isNight;
-    const originalPrice = getMatrixPriceBySlot(resDateStr, resTime, isCitizen);
+    const originalPrice = Number.isSafeInteger(stored)&&stored>=0?stored:getMatrixPriceBySlot(resDateStr, resTime, isCitizen, center);
     
     // 3. 환불율 결정 [수정됨]
     let rate = 0;
@@ -245,7 +245,7 @@ async function loadMyResData(isUpcoming) {
             // [핵심] 캘린더 저장 버튼 생성 (예정된 예약 중 확정된 건만)
             let calBtn = "";
             if (isUpcoming && d.status === 'BOOKED') {
-                calBtn = `<button onclick="event.stopPropagation(); downloadCalendarFile('테니스 예약', '${d.date}', ${d.time}, ${d.court})" 
+                calBtn = `<button onclick="event.stopPropagation(); downloadCalendarFile('테니스 예약', '${d.date}', ${d.time}, ${d.court}, '${['국제','능동','동부','원도심'].includes(d.center)?d.center:'국제'}')"
                           style="border:1px solid #8b5cf6; background:white; color:#8b5cf6; border-radius:4px; padding:4px 8px; font-size:0.75rem; cursor:pointer; display:flex; align-items:center; gap:4px; font-weight:bold;">
                           📅 달력 저장
                           </button>`;
@@ -264,7 +264,7 @@ async function loadMyResData(isUpcoming) {
                 <div style="font-size:0.9rem; color:#475569; margin-bottom:5px; padding-left:${isUpcoming?'30px':'0'}; display:flex; align-items:center; justify-content:space-between;">
                     <div style="display:flex; align-items:center;">
                         <span>📍 <b>[${d.center || '국제'}]</b> ${d.court}코트</span>
-                        <button onclick="event.stopPropagation(); showMap(${d.court})" style="margin-left:8px; border:1px solid #cbd5e1; background:white; color:#64748b; border-radius:4px; padding:2px 6px; font-size:0.75rem; cursor:pointer;">
+                        <button onclick="event.stopPropagation(); showMap(${d.court}, '${['국제','능동','동부','원도심'].includes(d.center)?d.center:'국제'}')" style="margin-left:8px; border:1px solid #cbd5e1; background:white; color:#64748b; border-radius:4px; padding:2px 6px; font-size:0.75rem; cursor:pointer;">
                             🗺️ 위치
                         </button>
                     </div>
@@ -357,8 +357,9 @@ function initMyReservationDepositProgress(cards,docs,uid,loadSeq){
     for(const doc of docs){
         const d=doc.data();
         if(d.uid!==uid||typeof d.requestId!=='string')continue;
-        if(!requests.has(d.requestId))requests.set(d.requestId,[]);
-        requests.get(d.requestId).push({d,id:doc.id});
+        const key=(d.center||'국제')+'|'+d.requestId;
+        if(!requests.has(key))requests.set(key,[]);
+        requests.get(key).push({d,id:doc.id});
     }
     let fetched=null,checking=true;
     const current=()=>window.__myReservationListSeq===loadSeq&&currentUser?.uid===uid&&auth.currentUser?.uid===uid;
@@ -389,11 +390,14 @@ function initMyReservationDepositProgress(cards,docs,uid,loadSeq){
     if(!cards.some(({d})=>d.expiryConsentRequestId===d.requestId))return;
     void (async()=>{
         try{
-            const terms=await loadTransferExpiryTerms({forMyReservations:true});
-            if(!terms||!current())return;
+            const venues=[...new Set(cards.map(({d})=>d.center||'국제'))];
+            const termsByVenue=new Map(await Promise.all(venues.map(async center=>[center,await loadTransferExpiryTerms({forMyReservations:true,center}).catch(()=>null)])));
+            if(!current())return;
             for(const {d,deadline} of cards){
                 if(!deadline)continue;
-                const due=myResApprovalDeadline(requests.get(d.requestId)||[],terms);
+                const center=d.center||'국제',terms=termsByVenue.get(center);
+                if(!terms)continue;
+                const due=myResApprovalDeadline(requests.get(center+'|'+d.requestId)||[],terms);
                 if(!due)continue;
                 deadline.hidden=false;
                 deadline.textContent='안내된 승인 기한: '+myResKstDeadline.format(due)+' (한국시간) · '+
@@ -418,7 +422,7 @@ async function openDutchPayModal(resData, resId) {
         // ▼▼▼ [수정] 인덱스 없이 작동하도록 쿼리 변경 ▼▼▼
         // 먼저 phone과 date로만 조회 (인덱스 불필요)
         const myReservationDocs = await _getMyReservationDocs();
-        const sameDateDocs = myReservationDocs.filter(doc => String(doc.data().date || '') === String(resData.date || ''));
+        const sameDateDocs = myReservationDocs.filter(doc => String(doc.data().date || '') === String(resData.date || '') && (doc.data().center||'국제') === (resData.center||'국제'));
         const sameDateReservations = { docs: sameDateDocs };
         
         console.log('같은 날짜 내 예약 개수:', sameDateReservations.docs.length);
@@ -523,7 +527,7 @@ async function openDutchPayModal(resData, resId) {
 
 async function getReservationPrice(center, dateStr, time, court) {
     // ▼▼▼ [수정] 계절별 요금 사용 ▼▼▼
-    const priceInfo = await getPriceForDate(dateStr, time);
+    const priceInfo = await getPriceForDate(dateStr, time, center);
     
     return {
         price: priceInfo.price,
@@ -583,7 +587,7 @@ ${d.timeSlots.length > 1 ? `📋 예약 내역 (${d.timeSlots.length}시간)\n${
 💸 1인당: ${perPerson.toLocaleString()}원
 
 ─────────────────
-장유국제테니스장
+${d.center==='국제'||!d.center?'장유국제테니스장':d.center+'테니스장'}
 `;
 
     if (method === 'sms') {
@@ -635,7 +639,8 @@ function shareViaSMS(message) {
 }
 
 /* [수정] 관리자 번호 가져오기 (설정된 admPh 변수 사용) */
-async function getAdminPhoneNumber() {
+async function getAdminPhoneNumber(center=currentCenter) {
+    if(typeof getVenuePolicy==='function') {const p=getVenuePolicy(center);if(p?.adminPhone)return p.adminPhone;}
     // admPh는 loadConfig()에서 이미 불러와진 전역 변수입니다.
     if(typeof admPh !== 'undefined' && admPh && admPh !== "010-0000-0000") {
         return admPh;
@@ -661,6 +666,8 @@ async function getLatestMyReservationItem(item) {
             return {
                 id: doc.id,
                 date: d.date || item.date,
+                center: d.center || item.center || '국제',
+                unitQuoteWon:d.unitQuoteWon,
                 time: d.time !== undefined ? Number(d.time) : Number(item.time),
                 court: d.court !== undefined ? Number(d.court) : (item.court !== undefined ? Number(item.court) : null),
                 status: d.status || item.status || 'UNKNOWN',
@@ -674,6 +681,7 @@ async function getLatestMyReservationItem(item) {
     return {
         id: item.id,
         date: item.date,
+        center: item.center||String(item.id||'').split('_')[0]||'국제',
         time: Number(item.time),
         court: item.court !== undefined ? Number(item.court) : null,
         status: item.status || 'UNKNOWN',
@@ -688,7 +696,7 @@ function buildCancelDetailText(targets) {
         .sort((a,b) => String(a.date || '').localeCompare(String(b.date || '')) || (Number(a.time || 0) - Number(b.time || 0)) || (Number(a.court || 0) - Number(b.court || 0)))
         .map(t => {
             const courtText = t.court ? `${t.court}코트 ` : '';
-            return `- ${t.date} ${courtText}${t.time}:00`;
+            return `- ${t.center&&t.center!=='국제'?t.center+' ':''}${t.date} ${courtText}${t.time}:00`;
         })
         .join('\n');
 }
@@ -710,6 +718,7 @@ async function cancelSelectedMyRes() {
     targets = targets.filter(t => t && t.id && t.status !== 'CANCELED');
 
     if(targets.length === 0) return alert('취소할 내역이 없습니다.');
+    if(new Set(targets.map(t=>t.center||'국제')).size>1)return alert('구장별로 나누어 취소를 요청해 주세요.');
 
     const hasBooked = targets.some(t => t.status === 'BOOKED' || t.status === 'FIXED');
     const allPending = targets.every(t => t.status === 'PENDING');
@@ -728,7 +737,7 @@ async function cancelSelectedMyRes() {
     if(!confirm(`선택한 ${targets.length}건의 가승인 취소를 요청할까요?\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.`)) return;
     if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:targets.map(t=>t.id)});
 
-    const adminPhone = await getAdminPhoneNumber();
+    const adminPhone = await getAdminPhoneNumber(targets[0]?.center||'국제');
     const userName = currentUser ? currentUser.name : "회원";
     const msgBody = `[가승인 일괄 취소 요청]\n신청자: ${userName}\n총 ${targets.length}건 취소 요청합니다.\n\n${buildCancelDetailText(targets)}\n\n위 가승인 예약을 취소해 주세요.`;
     const isIOS = /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
@@ -752,7 +761,7 @@ async function cancelMyRes(id, date, time, status, court) {
     if(!confirm("가승인 취소 요청을 접수할까요?\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.")) return;
     if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:[target.id]});
 
-    const adminPhone = await getAdminPhoneNumber();
+    const adminPhone = await getAdminPhoneNumber(target.center||'국제');
     const msgBody = `[가승인 취소 요청]\n\n신청자: ${currentUser ? currentUser.name : '회원'}\n${buildCancelDetailText([target])}\n\n위 가승인 예약을 취소해 주세요.`;
     const isIOS = /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
     if (APP_ENV.isDevelopment) devEffect('sms-mock', `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`); else location.href = `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`;
@@ -766,7 +775,7 @@ function openRefundPopup(targets) {
     
     // 계산 로직 수행
     tempCancelTargets.forEach(t => {
-        const calc = calcRefund(t.date, t.time);
+        const calc = calcRefund(t.date, t.time, t.center||'국제',t.unitQuoteWon);
         t.refundAmt = calc.amount;
         t.refundRate = calc.rate;
         t.dDay = calc.dDay;
@@ -822,7 +831,7 @@ async function checkUpcomingPopup() {
 }
 
 /* [신규] 스마트폰 캘린더에 일정 저장하기 (.ics 파일 생성) */
-function downloadCalendarFile(title, date, time, court) {
+function downloadCalendarFile(title, date, time, court, center='국제') {
     // 1. 날짜 시간 포맷팅 (YYYYMMDDTHHMMSS)
     const startStr = date.replace(/-/g, '') + 'T' + String(time).padStart(2,'0') + '0000';
     const endStr = date.replace(/-/g, '') + 'T' + String(time + 1).padStart(2,'0') + '0000';
@@ -838,7 +847,7 @@ DTSTART:${startStr}
 DTEND:${endStr}
 SUMMARY:[테니스] ${title} (${court}코트)
 DESCRIPTION:예약 코트: ${court}번\\n시간: ${time}시 ~ ${time+1}시\\n즐거운 운동 되세요!
-LOCATION:장유국제테니스장
+LOCATION:${center==='국제'?'장유국제테니스장':center+'테니스장'}
 END:VEVENT
 END:VCALENDAR`;
 

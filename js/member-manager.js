@@ -19,7 +19,7 @@
     const doc=await db.collection('users').doc(uid).get({source:'server'});
     return auth.currentUser?.uid===uid&&isAdmin===true&&doc.data()?.isAdmin===true;
   }
-  const summary=(id,data)=>({id,...Object.fromEntries(['name','phone','email','isCitizen','verifStatus'].map(key=>[key,data?.[key]]))});
+  const summary=(id,data)=>({id,...Object.fromEntries(['name','phone','email','isCitizen','verifStatus','isAdmin','managedCenters'].filter(key=>Object.prototype.hasOwnProperty.call(data||{},key)).map(key=>[key,data[key]]))});
   function clearProof(){
     proofReview=null;
     const img=$('memberCitizenImage');
@@ -51,6 +51,12 @@
         <div class="inp-row"><label for="memberEditPhone">전화번호</label><input id="memberEditPhone" type="tel" maxlength="30"></div>
         <div class="inp-row"><label for="memberEditEmail">연락용 이메일</label><input id="memberEditEmail" type="email" maxlength="120"></div>
         <button id="memberEditSaveBtn" type="button" class="btn-full bg-blue" onclick="saveMemberManagerEdit()" style="margin-top:0;">회원 정보 저장</button>
+        <section id="memberVenueAssignment" hidden style="margin-top:16px;border-top:1px solid #cbd5e1;padding-top:10px;">
+          <strong>관리 구장 지정 (개발자 전용)</strong>
+          <p>복수 선택 가능 · 선택한 구장만 관리 · 모두 해제하면 관리자 권한 해제</p>
+          <div id="memberVenueChecks" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;"></div>
+          <button id="memberVenueSave" type="button" class="btn-full bg-blue" onclick="saveMemberVenueAssignment()">관리 구장 저장</button>
+        </section>
         <section style="margin-top:16px;border-top:1px solid #cbd5e1;padding-top:10px;">
           <strong>로그인 계정</strong>
           <p style="font-size:.8rem;margin:7px 0;">이메일·비밀번호로 가입한 회원에게만 재설정 메일을 보낼 수 있습니다. 소셜 로그인 비밀번호는 해당 서비스에서 변경해야 합니다.</p>
@@ -104,7 +110,7 @@
   };
 
   window.openMemberManager=async function(){
-    if(isAdmin!==true||!auth.currentUser?.uid)return alert('관리자만 사용할 수 있습니다.');
+    if(isAdmin!==true||!auth.currentUser?.uid||(typeof canManageSharedMembers==='function'&&!canManageSharedMembers()))return alert('공통 회원 관리 권한이 필요합니다.');
     ensureModal();
     window.closeMemberManager();
     ownerUid=auth.currentUser.uid;
@@ -187,6 +193,14 @@
     $('memberEditEmail').value=x.email||'';
     $('memberEditHeading').textContent=(x.name||'선택 회원')+' · 회원 정보';
     $('memberManagerEditor').style.display='block';
+    const panel=$('memberVenueAssignment'), checks=$('memberVenueChecks');
+    panel.hidden=!(typeof hasDeveloperAccess==='function' && hasDeveloperAccess() && typeof currentUser!=='undefined' && currentUser?.isAdmin===true) || x.id===auth.currentUser?.uid;
+    if(!panel.hidden)checks.replaceChildren(...Object.keys(CENTERS).map(id=>{
+      const label=document.createElement('label'), input=document.createElement('input');
+      input.type='checkbox';input.value=id;input.checked=getManagedVenueIds(x,false).includes(id);
+      label.append(input,document.createTextNode(' '+CENTERS[id].name));
+      return label;
+    }));
     status('');
     window.syncMemberCitizenButtons();
     if(scroll)$('memberManagerEditor').scrollIntoView({behavior:'smooth',block:'nearest'});
@@ -208,6 +222,18 @@
     catch(err){if(active(ctx))status(err?.message||'처리하지 못했습니다. 다시 시도해 주세요.');}
     finally{if(active(ctx)){busy=false;window.syncMemberCitizenButtons();}}
   }
+  window.saveMemberVenueAssignment=()=>run(async(ctx,old)=>{
+    if(!hasDeveloperAccess() || !isDeveloperAccount() || old.id===ctx.uid)throw Error('개발자 본인 확인이 필요합니다.');
+    const ids=Array.from($('memberVenueChecks').querySelectorAll('input:checked')).map(input=>input.value);
+    if(!confirm((old.name||'회원')+' 관리 구장: '+(ids.join(', ')||'권한 해제')+' · 저장할까요?'))return;
+    const ref=db.collection('users').doc(old.id);
+    await db.runTransaction(async tx=>{
+      const actor=await tx.get(db.collection('users').doc(ctx.uid)),target=await tx.get(ref);
+      if(!active(ctx)||!hasDeveloperAccess()||actor.data()?.isAdmin!==true||!target.exists)throw Error('관리 권한을 확인할 수 없습니다.');
+      tx.update(ref,{isAdmin:ids.length>0,managedCenters:ids});
+    });
+    if(active(ctx)){old.isAdmin=ids.length>0;old.managedCenters=ids;status('관리 구장 저장 완료');}
+  });
   window.saveMemberManagerEdit=()=>run(async(ctx,old)=>{
     const next={name:$('memberEditName').value.trim(),phone:$('memberEditPhone').value.trim(),email:$('memberEditEmail').value.trim()};
     if(!next.name)throw Error('이름을 입력해 주세요.');

@@ -38,7 +38,7 @@ test('unequal virtual tariffs: weekday/weekend amounts and breakdown match their
     c.HOLIDAYS['2026-11-02']='가상 공휴일';assert.equal(c.getMatrixPriceBySlot('2026-11-02',10,false),5000);
 });
 test('existing administrator table save duplicates each row into legacy citizen/noncitizen columns',async()=>{
-    const c=sandbox();let saved;
+    const c=sandbox();c.currentUser={isAdmin:true};let saved;
     const values={btnSaveSet:{},setUseCard:{checked:true},admPhone:{value:'000'},setAdminName:{value:'가상'},setBank:{value:'가상은행'},setAcc:{value:'DEV'},setOpenCenter:{checked:true},setPw:{value:''}};
     c.document.getElementById=id=>values[id]||null;
     c.document.querySelectorAll=selector=>selector==='.p-inp'?[1000,3000,5000,7000].map(value=>({value:value.toLocaleString('en-US')})):[];

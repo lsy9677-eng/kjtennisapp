@@ -3,17 +3,24 @@
     'use strict';
     const $=id=>document.getElementById(id);
     const requestOK=v=>typeof v==='string'&&/^req_[A-Za-z0-9_-]{5,120}$/.test(v);
-    const slotId=(date,court,time)=>['국제',date,court,time].join('_');
+    const counts={'국제':8,'능동':8,'동부':7,'원도심':4};
+    const known=center=>Object.prototype.hasOwnProperty.call(counts,center);
+    const slotId=(center,date,court,time)=>[center,date,court,time].join('_');
+    const validSlotId=id=>{
+        const m=typeof id==='string'&&/^(국제|능동|동부|원도심)_(\d{4}-\d{2}-\d{2})_([1-8])_([0-9]|1[0-9]|2[0-3])$/.exec(id);
+        return !!m&&Number(m[3])<=counts[m[1]];
+    };
+    const venueLabel=center=>center==='국제'?'장유국제테니스장':center+'테니스장';
     const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00+09:00'));
     const startOf=d=>Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00');
     const amountOK=v=>Number.isSafeInteger(v)&&v>0&&v<=100000000;
     const epoch=at=>at?.toMillis?.()??0;
     const kst=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-    const semanticallySame=(d,seed)=>d.uid===seed.uid&&d.date===seed.date&&epoch(d.at)===epoch(seed.at)&&d.requestId===seed.requestId;
-    const isLive=(id,d,now=Date.now())=>d?.status==='PENDING'&&d.center==='국제'&&d.paymentUid==='TRANSFER'&&d.actorRole==='USER'&&
+    const semanticallySame=(d,seed)=>d.uid===seed.uid&&d.center===seed.center&&d.date===seed.date&&epoch(d.at)===epoch(seed.at)&&d.requestId===seed.requestId;
+    const isLive=(id,d,now=Date.now())=>d?.status==='PENDING'&&known(d.center)&&d.paymentUid==='TRANSFER'&&d.actorRole==='USER'&&
         d.source==='WEB_APP_V10'&&requestOK(d.requestId)&&typeof d.uid==='string'&&d.uid.length>0&&validDate(d.date)&&
-        Number.isInteger(d.court)&&d.court>=1&&d.court<=8&&Number.isInteger(d.time)&&d.time>=0&&d.time<=23&&
-        id===slotId(d.date,d.court,d.time)&&epoch(d.at)>0&&startOf(d)>now;
+        Number.isInteger(d.court)&&d.court>=1&&d.court<=counts[d.center]&&Number.isInteger(d.time)&&d.time>=0&&d.time<=23&&
+        id===slotId(d.center,d.date,d.court,d.time)&&epoch(d.at)>0&&startOf(d)>now;
     const activeUser=()=>auth.currentUser?.uid;
     const getMember=uid=>uid&&uid===activeUser()&&currentUser?.uid===uid&&!isAdmin;
     const noticeKey='kj-pending-deposit-admin-link-v1';
@@ -106,18 +113,19 @@
         try{sessionStorage.setItem('kj-deposit-reminder:'+uid,JSON.stringify([...seen].slice(-80)));}catch(_){}
     }
     async function fingerprint(d){
-        const original=JSON.stringify(['kj-deposit',d.requestId,d.uid,epoch(d.at),d.date,d.court,d.time]);
+        const original=JSON.stringify(['kj-deposit',...(d.center==='국제'?[]:[d.center]),d.requestId,d.uid,epoch(d.at),d.date,d.court,d.time]);
         const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(original));
         return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
     }
     function parseLink(value){
-        const m=/^(\d{4}-\d{2}-\d{2})\.([1-8])\.([0-9]|1[0-9]|2[0-3])\.([a-f0-9]{32})$/.exec(value||'');
-        return m&&validDate(m[1])?{date:m[1],court:Number(m[2]),time:Number(m[3]),tag:m[4]}:null;
+        const m=/^(?:(국제|능동|동부|원도심)\.)?(\d{4}-\d{2}-\d{2})\.([1-8])\.([0-9]|1[0-9]|2[0-3])\.([a-f0-9]{32})$/.exec(value||'');
+        const center=m?.[1]||'국제';
+        return m&&validDate(m[2])&&Number(m[3])<=counts[center]?{center,date:m[2],court:Number(m[3]),time:Number(m[4]),tag:m[5]}:null;
     }
-    const encodeLink=async d=>location.origin+'/#deposit='+[d.date,d.court,d.time,await fingerprint(d)].join('.');
+    const encodeLink=async d=>location.origin+'/#deposit='+encodeURIComponent([...(d.center==='국제'?[]:[d.center]),d.date,d.court,d.time,await fingerprint(d)].join('.'));
     function captureLink(){
         if(!location.hash.startsWith('#deposit='))return;
-        const raw=location.hash.slice(9);
+        let raw;try{raw=decodeURIComponent(location.hash.slice(9));}catch(_){raw='';}
         adminLink=parseLink(raw);
         try{
             if(adminLink)sessionStorage.setItem(noticeKey,raw);
@@ -148,13 +156,13 @@
             if(!still())return;
             adminLink=null;
             try{sessionStorage.removeItem(noticeKey);}catch(_){}
-            if(actor?.isAdmin!==true||!isAdmin){renderAdminStatus('관리자 계정에서만 이 예약 승인 링크를 열 수 있어요.');return;}
+            if(actor?.isAdmin!==true||!isAdmin||(typeof canManageVenue==='function'&&!canManageVenue(link.center))){renderAdminStatus('관리자 계정에서만 이 예약 승인 링크를 열 수 있어요.');return;}
             renderAdminStatus('해당 가예약을 확인하고 있어요…');
-            const anchor=slotId(link.date,link.court,link.time);
+            const anchor=slotId(link.center,link.date,link.court,link.time);
             const seed=(await db.collection('reservations').doc(anchor).get({source:'server'})).data();
             const current=()=>activeUser()===uid&&isAdmin&&$('depositLinkStatus').open;
             if(!current())return;
-            if(!seed||seed.date!==link.date||seed.court!==link.court||seed.time!==link.time||!requestOK(seed.requestId)||await fingerprint(seed)!==link.tag){
+            if(!seed||seed.center!==link.center||seed.date!==link.date||seed.court!==link.court||seed.time!==link.time||!requestOK(seed.requestId)||await fingerprint(seed)!==link.tag){
                 if(current())renderAdminStatus('원래 가예약을 찾을 수 없어요. 같은 시간에 다시 들어온 다른 예약은 열지 않습니다.');
                 return;
             }
@@ -165,7 +173,7 @@
             for(const id of ['modalLogin','modalSet','modalUserSettings'])if($(id)?.style.display==='flex')closeModal(id);
             goTab('list');
             openGroupApprove(encodeURIComponent(JSON.stringify({
-                name:cleanName(seed.name),phone:typeof seed.phone==='string'?seed.phone:'',date:seed.date,center:'국제',
+                name:cleanName(seed.name),phone:typeof seed.phone==='string'?seed.phone:'',date:seed.date,center:seed.center,
                 details:found.map(({id,d})=>({id,court:d.court,time:d.time,approvalIdentity:reservationApprovalIdentity(d)})),
             })));
             const hint=$('depositApproverHint');
@@ -190,7 +198,7 @@
         output.textContent=await copy(number)?'계좌번호를 복사했어요.':'계좌번호를 길게 눌러 복사해 주세요.';
     };
     function formatBody(item,amount){
-        return ['[장유국제테니스장 입금 완료 알림]','예약자: '+item.name,'예약일: '+item.date,
+        return ['['+venueLabel(item.center||'국제')+' 입금 완료 알림]','예약자: '+item.name,'예약일: '+item.date,
             '예약: '+item.schedule,'입금액(회원 신고): '+amount.toLocaleString('ko-KR')+'원',
             '입금 내역 확인 후 승인해 주세요.','해당 예약 열기: '+item.link].join('\n');
     }
@@ -209,7 +217,7 @@
     window.isMemberDepositSlot=(id,d)=>getMember(d?.uid)&&isLive(id,d);
     window.openMemberDepositNotice=async id=>{
         const uid=activeUser();
-        if(!getMember(uid)||typeof id!=='string'||!/^국제_\d{4}-\d{2}-\d{2}_[1-8]_(?:[0-9]|1[0-9]|2[0-3])$/.test(id))return;
+        if(!getMember(uid)||!validSlotId(id))return;
         const seq=++previewEpoch;
         const dialog=$('depositNotice');
         preview=null;
@@ -231,19 +239,20 @@
             const link=await encodeLink(seed);
             if(typeof loadConfig==='function')await loadConfig().catch(()=>{});
             if(!still())return;
-            const phone=String(admPh||'').replace(/[^0-9]/g,'');
+            const paymentPolicy=typeof getVenuePolicy==='function'?getVenuePolicy(seed.center):{adminPhone:admPh};
+            const phone=String(paymentPolicy.adminPhone||'').replace(/[^0-9]/g,'');
             const validPhone=/^0[0-9]{8,10}$/.test(phone)&&!/^0100+$/.test(phone);
             const original=found.length===seed.requestSlotCount&&amountOK(seed.transferQuoteWon)&&found.every(({d})=>d.transferQuoteWon===seed.transferQuoteWon);
             const key=clientReportKey(seed);
-            preview={uid,name:cleanName(seed.name)||'예약 회원',date:seed.date,schedule,link,phone:validPhone?phone:'',
+            preview={uid,name:cleanName(seed.name)||'예약 회원',center:seed.center,date:seed.date,schedule,link,phone:validPhone?phone:'',
                 key,reported:ownerReceipts(uid).has(key),reporting:false,anchor:id,requestId:seed.requestId,
                 seconds:seed.at.seconds,nanos:seed.at.nanoseconds};
-            $('depositNoticeDetails').textContent=seed.date+' · '+schedule;
+            $('depositNoticeDetails').textContent=venueLabel(seed.center)+' · '+seed.date+' · '+schedule;
             $('depositAmount').value=original?String(seed.transferQuoteWon):'';
             if(seed.expiryConsentRequestId===seed.requestId&&typeof loadTransferExpiryTerms==='function'&&typeof myResApprovalDeadline==='function'){
                 void (async()=>{
                     try{
-                        const terms=await loadTransferExpiryTerms({forMyReservations:true});
+                        const terms=await loadTransferExpiryTerms({forMyReservations:true,center:seed.center});
                         if(!still())return;
                         const due=myResApprovalDeadline(found,terms);
                         if(!due)return;

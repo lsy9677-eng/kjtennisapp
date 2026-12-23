@@ -14,7 +14,7 @@ test('locked settings ignore injected visibility inputs',()=>{
  assert.deepEqual(JSON.parse(JSON.stringify(c.readCenterVisibilitySettings())),{'국제':true,'능동':false,'동부':false,'원도심':false});
 });
 test('ordinary administrator saves do not overwrite developer publication fields',async()=>{
- const c=context();let saved;
+ const c=context();c.currentUser={isAdmin:true};let saved;
  const values={btnSaveSet:{},setUseCard:{checked:false},admPhone:{value:''},setAdminName:{value:''},setBank:{value:''},setAcc:{value:''},setOpenCenter:{checked:true},setPw:{value:''}};
  c.document={getElementById:id=>values[id],querySelectorAll:()=>[]};c.db={collection:()=>({doc:()=>({set:async data=>saved=data})})};c.alert=()=>{};c.loadConfig=()=>{};c.closeModal=()=>{};
  vm.runInContext(fs.readFileSync(new URL('../js/admin-settings.js',import.meta.url),'utf8'),c);await c.saveSet();

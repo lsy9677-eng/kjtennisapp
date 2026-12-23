@@ -360,7 +360,7 @@ function initAuthStateListener() {
                 currentUser = doc.data() || {};
                 currentUser.uid = user.uid;
                 if (hadRefundAdminRole && currentUser.isAdmin !== true && typeof clearAdminRefundRows === 'function') clearAdminRefundRows();
-                isAdmin = isDeveloperAccount() || !!currentUser.isAdmin || localStorage.getItem('isAdm') === 'true';
+                isAdmin = getManagedVenueIds(currentUser).length > 0;
                 syncBookingAccessUI();
             
                 document.getElementById('btnOut').style.display = 'inline-block';
@@ -424,13 +424,11 @@ function initAuthStateListener() {
             currentUser = null;
             syncBookingAccessUI();
         
-            if(!localStorage.getItem('isAdm')) {
-                 document.getElementById('welcomeMsg').style.display = 'none';
-            }
+            document.getElementById('welcomeMsg').style.display = 'none';
         
             if(btnMyRes) btnMyRes.style.display = 'none';
 
-            if(!localStorage.getItem('isAdm')) {
+            {
                 isAdmin = false;
                 document.getElementById('btnOut').style.display = 'none';
                 document.getElementById('btnLogin').style.display = 'inline-block';

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {validVenueSlotId} from '../push-server/core.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
@@ -79,7 +80,7 @@ test('pending-cancellation link resolves exact original pending slots and skips 
     const data=new Map([[id1,row(dates[0],1,17)],[id2,row(dates[1],2,19)]]);
     const c={
         db:{getAll:async(...refs)=>refs.map(id=>({id,data:()=>data.get(id)})),collection:()=>({doc:id=>id})},
-        cancellationSlot:()=>true,removalKey:(id,d)=>id+':'+d.at.seconds,safeLine:x=>x,
+        validVenueSlotId,cancellationSlot:()=>true,removalKey:(id,d)=>id+':'+d.at.seconds,safeLine:x=>x,
     };
     const resolve=vm.runInNewContext(segment('async function resolvePendingCancellation','async function enqueue(base)')+'resolvePendingCancellation',c);
     const item={pendingOwner:'member',pendingSlots:[id1,id2].map(id=>({id,key:id+':450'}))};

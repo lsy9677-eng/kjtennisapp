@@ -11,6 +11,71 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true;
     }
 
+    function developerAdmin() {
+      return isAdmin() && request.auth.token.get('email','') == 'canyone2@korea.com';
+    }
+    function sharedMemberAdmin() {
+      return isAdmin() && (developerAdmin() ||
+        !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['managedCenters']));
+    }
+    function profileManagesVenue(profile,center) {
+      return profile.get('isAdmin',false) == true && venueCourts(center) > 0 &&
+        (request.auth.token.get('email','') == 'canyone2@korea.com' ||
+          (profile.get('managedCenters',['국제']) is list && center in profile.get('managedCenters',['국제'])));
+    }
+    function adminManagesVenue(center) {
+      return isSignedIn() && profileManagesVenue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data,center);
+    }
+    function validVenueAdminProfile(d) {
+      let ids = d.get('managedCenters',[]);
+      return ids is list && ids.size() <= 4 && ids.toSet().size() == ids.size() &&
+        ids.hasOnly(['국제','능동','동부','원도심']) && d.get('isAdmin',false) == (ids.size() > 0);
+    }
+    function sharedSettingsAdmin() {
+      return developerAdmin() || (sharedMemberAdmin() &&
+        !publicVenue('능동') && !publicVenue('동부') && !publicVenue('원도심'));
+    }
+    function sharedSettingsDocumentAdmin(old) {
+      let v = old.get('centerVisibility',{});
+      let a = old.get('centerPublicationApprovals',{});
+      return developerAdmin() || (sharedMemberAdmin() &&
+        !(v.get('능동',false) == true && a.get('능동',false) == true) &&
+        !(v.get('동부',false) == true && a.get('동부',false) == true) &&
+        !(v.get('원도심',false) == true && a.get('원도심',false) == true));
+    }
+    function venuePolicyChanged(center,prev,next) {
+      return next.get(center,{}) != prev.get(center,{});
+    }
+    function validPrice(n) { return n is int && n >= 0 && n <= 10000000; }
+    function validVenuePolicy(p) {
+      return p is map && (p.get('mode','') == 'shared' && p.keys().hasOnly(['mode']) ||
+        p.get('mode','') == 'custom' && p.keys().hasOnly(['mode','prices','dayPrice','nightPrice','dayStartHour','nightStartHour','seasonalPricing','bankName','bankAccount','adminPhone','useCardPay']) &&
+        p.prices is list && p.prices.size()==8 &&
+        validPrice(p.prices[0]) && validPrice(p.prices[1]) && validPrice(p.prices[2]) && validPrice(p.prices[3]) &&
+        validPrice(p.prices[4]) && validPrice(p.prices[5]) && validPrice(p.prices[6]) && validPrice(p.prices[7]) &&
+        validPrice(p.dayPrice) && validPrice(p.nightPrice) &&
+        p.dayStartHour is int && p.nightStartHour is int && p.dayStartHour>=0 && p.nightStartHour<=23 && p.dayStartHour<p.nightStartHour &&
+        p.seasonalPricing is list && p.seasonalPricing.size()==0 &&
+        p.bankName is string && p.bankName.size()>0 && p.bankName.size()<=120 &&
+        p.bankAccount is string && p.bankAccount.size()>0 && p.bankAccount.size()<=120 &&
+        p.adminPhone is string && p.adminPhone.size()>0 && p.adminPhone.size()<=120 && p.useCardPay is bool);
+    }
+    function permittedPolicyChange(center,prev,next) {
+      return !venuePolicyChanged(center,prev,next) ||
+        (adminManagesVenue(center) && validVenuePolicy(next.get(center,{})));
+    }
+    function scopedPolicyUpdate() {
+      let prev=resource.data.get('venuePolicies',{});
+      let next=request.resource.data.get('venuePolicies',{});
+      let changed=next.diff(prev).affectedKeys();
+      return isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['venuePolicies']) &&
+        prev is map && next is map && changed.size()==1 && next.keys().hasOnly(['국제','능동','동부','원도심']) &&
+        ((changed.hasOnly(['국제']) && adminManagesVenue('국제') && validVenuePolicy(next.get('국제',{}))) ||
+         (changed.hasOnly(['능동']) && adminManagesVenue('능동') && validVenuePolicy(next.get('능동',{}))) ||
+         (changed.hasOnly(['동부']) && adminManagesVenue('동부') && validVenuePolicy(next.get('동부',{}))) ||
+         (changed.hasOnly(['원도심']) && adminManagesVenue('원도심') && validVenuePolicy(next.get('원도심',{}))));
+    }
+
     function signedInAs(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -22,21 +87,56 @@ service cloud.firestore {
         request.resource.data.get('approvalRequestId', '') == resource.data.get('requestId', '');
     }
 
+    function venueCourts(center) {
+      return center == '국제' || center == '능동' ? 8 : center == '동부' ? 7 : center == '원도심' ? 4 : 0;
+    }
+
+    function publicVenue(center) {
+      let config = get(/databases/$(database)/documents/settings/global).data;
+      return center == '국제' || (venueCourts(center) > 0 &&
+        config.get('centerVisibility', {}).get(center, false) == true &&
+        config.get('centerPublicationApprovals', {}).get(center, false) == true);
+    }
+
+    function validAdditionalVenueSlot(d, resId) {
+      return venueCourts(d.get('center','')) > 0 &&
+        d.get('court',0) is int && d.court >= 1 && d.court <= venueCourts(d.center) &&
+        d.get('time',-1) is int && d.time >= 0 && d.time <= 23 &&
+        d.get('date','') is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        resId == d.center + '_' + d.date + '_' + string(d.court) + '_' + string(d.time);
+    }
+
+    function developerPublicationAllowed() {
+      return isAdmin() && request.auth.token.get('email','') == 'canyone2@korea.com' &&
+        request.auth.token.get('auth_time',0) is int &&
+        request.auth.token.auth_time * 1000 >= request.time.toMillis() - 900000;
+    }
+
+    function publicationFields() {
+      return ['centerVisibility','centerPublicationApprovals','isCenterOpen'];
+    }
+
     function policyMatchesMemberEnrollment(d) {
-      let p = get(/databases/$(database)/documents/_reservationExpiryControl/policy).data;
-      return d.center == '국제' && d.paymentUid == 'TRANSFER' &&
+      let shared = get(/databases/$(database)/documents/_reservationExpiryControl/policy).data;
+      let localPath = /databases/$(database)/documents/_reservationExpiryControl/$('venue_' + d.center);
+      let local = d.center != '국제' && exists(localPath) ? get(localPath).data : {};
+      let custom = local.get('policyMode','shared') == 'custom';
+      let p = custom ? local : shared;
+      let selected = local.get('selectedAt',p.get('activeSince',null));
+      let since = !custom && selected is timestamp && p.get('activeSince',null) is timestamp && selected > p.activeSince ? selected : p.get('activeSince',null);
+      return venueCourts(d.center) > 0 && d.paymentUid == 'TRANSFER' &&
         d.expiryConsentRequestId == d.requestId && d.requestId is string &&
         d.requestId.size() > 0 && d.requestId.size() <= 200 &&
         d.expiryMinutes is int && d.expiryMinutes == p.minutes &&
-        d.expiryPolicySinceMs is int && p.activeSince is timestamp &&
-        d.expiryPolicySinceMs == p.activeSince.toMillis() &&
-        p.enabled == true && p.mode == 'unapproved' && d.at >= p.activeSince;
+        d.expiryPolicySinceMs is int && since is timestamp &&
+        d.expiryPolicySinceMs == since.toMillis() &&
+        p.enabled == true && p.mode == 'unapproved' && d.at >= since;
     }
 
-    function validMemberReservation() {
+    function validMemberReservation(resId) {
       let d = request.resource.data;
       let hasEnrollment = d.keys().hasAny(['expiryConsentRequestId','expiryPolicySinceMs','expiryMinutes']);
-      return isSignedIn() && d.get('uid','') == request.auth.uid &&
+      return isSignedIn() && ((d.get('center','') == '국제' && !resId.matches('^(능동|동부|원도심)_.*')) || (publicVenue(d.center) && validAdditionalVenueSlot(d,resId))) && d.get('uid','') == request.auth.uid &&
         d.get('ownerId',request.auth.uid) == request.auth.uid &&
         d.get('status','') == 'PENDING' && d.get('actorRole','') == 'USER' &&
         d.get('at',null) == request.time &&
@@ -48,7 +148,7 @@ service cloud.firestore {
       let next = request.resource.data;
       return next.get('isAdmin', false) == false && next.get('isCitizen', false) == false &&
         next.get('verifStatus', 'NONE') in ['NONE', 'PENDING'] &&
-        !next.keys().hasAny(['approvedAt', 'rejectedAt', 'citizenReviewedBy']);
+        !next.keys().hasAny(['approvedAt', 'rejectedAt', 'citizenReviewedBy','managedCenters']);
     }
 
     function normalizedCitizenStatus(d) {
@@ -61,7 +161,7 @@ service cloud.firestore {
       let prev = resource.data;
       let changed = next.diff(prev).affectedKeys();
       return next.get('isAdmin', false) == prev.get('isAdmin', false) &&
-        !changed.hasAny(['approvedAt', 'rejectedAt', 'citizenReviewedBy']) &&
+        !changed.hasAny(['managedCenters','approvedAt', 'rejectedAt', 'citizenReviewedBy']) &&
         ((!changed.hasAny(['proofUrl']) && normalizedCitizenStatus(next) == normalizedCitizenStatus(prev) &&
           (next.get('isCitizen', false) == prev.get('isCitizen', false) ||
             (next.get('isCitizen', false) == false && prev.get('isCitizen', false) == null))) ||
@@ -71,21 +171,23 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow create: if isAdmin() ||
+      allow create: if (sharedMemberAdmin() && memberCanCreateProfile()) ||
+        (developerPublicationAllowed() && validVenueAdminProfile(request.resource.data)) ||
         (signedInAs(userId) && memberCanCreateProfile());
       allow read: if isSignedIn();
-      allow update: if isAdmin() ||
-        (signedInAs(userId) && memberCanUpdateProfile());
-      allow delete: if signedInAs(userId) || isAdmin();
+      allow update: if (signedInAs(userId) && memberCanUpdateProfile()) ||
+        (!signedInAs(userId) && sharedMemberAdmin() && request.resource.data.get('isAdmin',false)==resource.data.get('isAdmin',false) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['managedCenters'])) ||
+        (!signedInAs(userId) && developerPublicationAllowed() && validVenueAdminProfile(request.resource.data));
+      allow delete: if !resource.data.get('isAdmin',false) && (signedInAs(userId) || sharedMemberAdmin());
     }
 
     match /reservations/{resId} {
       allow read: if true;
-      allow create: if isAdmin() || validMemberReservation();
+      allow create: if (adminManagesVenue(request.resource.data.get('center','국제')) && ((request.resource.data.get('center','국제') == '국제' && !resId.matches('^(능동|동부|원도심)_.*')) || validAdditionalVenueSlot(request.resource.data,resId))) || validMemberReservation(resId);
       // The member cancellation UI requests cancellation by SMS/board. It does not
       // edit or delete reservation data. Administrators still run the existing flows.
-      allow update: if isAdmin() && protectsApprovalIdentity();
-      allow delete: if isAdmin();
+      allow update: if adminManagesVenue(resource.data.get('center','국제')) && adminManagesVenue(request.resource.data.get('center','국제')) && resource.data.get('center','국제') == request.resource.data.get('center','국제') && protectsApprovalIdentity();
+      allow delete: if adminManagesVenue(resource.data.get('center','국제'));
     }
 
     match /_reservationExpiryControl/{docId} {
@@ -98,7 +200,9 @@ service cloud.firestore {
 
     match /recurring/{docId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create: if adminManagesVenue(request.resource.data.get('center','국제'));
+      allow update: if resource.data.get('center','국제')==request.resource.data.get('center','국제') && adminManagesVenue(resource.data.get('center','국제'));
+      allow delete: if adminManagesVenue(resource.data.get('center','국제'));
     }
 
     match /posts/{postId} {
@@ -114,7 +218,7 @@ service cloud.firestore {
           let privatePost = /databases/$(database)/documents/_privateRefundPosts/$(postId);
           return exists(/databases/$(database)/documents/posts/$(postId)) &&
             (!stub.data.get('privateRefund', false) ||
-              (exists(privatePost) && (isAdmin() || signedInAs(get(privatePost).data.uid))));
+              (exists(privatePost) && (adminManagesVenue(get(privatePost).data.get('center','국제')) || signedInAs(get(privatePost).data.uid))));
         }
         allow read: if canUsePostComments();
         allow write: if isSignedIn() && canUsePostComments();
@@ -139,37 +243,48 @@ service cloud.firestore {
           d.action == 'MANUAL_APPROVED' && d.source == 'member_manager_offline_proof' &&
           target.isCitizen == true && target.verifStatus == 'APPROVED' && target.approvedAt == request.time;
       }
-      allow create: if isAdmin() && isManualCitizenApprovalAudit();
-      allow read: if isAdmin();
+      allow create: if sharedMemberAdmin() && isManualCitizenApprovalAudit();
+      allow read: if sharedMemberAdmin();
       allow update, delete: if false;
     }
 
     match /settings/{docId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create: if (docId == 'global' ? sharedSettingsDocumentAdmin({}) : sharedSettingsAdmin()) && (docId != 'global' ||
+        !request.resource.data.keys().hasAny(publicationFields()) || developerPublicationAllowed());
+      allow update: if docId == 'global' ?
+        (request.resource.data.diff(resource.data).affectedKeys().size()==0 ? isAdmin() :
+         request.resource.data.diff(resource.data).affectedKeys().hasAny(['venuePolicies']) ? scopedPolicyUpdate() :
+         request.resource.data.diff(resource.data).affectedKeys().hasAny(publicationFields()) ? developerPublicationAllowed() :
+         sharedSettingsDocumentAdmin(resource.data)) : sharedSettingsAdmin();
+      allow delete: if sharedSettingsAdmin() && docId != 'global';
     }
 
     match /booking_attempt_logs/{logId} {
       allow create: if isSignedIn();
-      allow read: if isAdmin();
+      allow read: if sharedMemberAdmin();
       allow update, delete: if false;
     }
 
     match /blocked_users/{userId} {
-      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
-      allow create, update, delete: if isAdmin();
+      allow read: if sharedMemberAdmin() || (isSignedIn() && request.auth.uid == userId);
+      allow create, update, delete: if sharedMemberAdmin();
     }
 
     match /booking_guard/{userId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
 
+    function recoveryOwner(d) { return isAdmin() && d.get('actorUid','') == request.auth.uid; }
     match /recovery_points/{docId} {
-      allow read, write: if isAdmin();
+      allow read, delete: if sharedMemberAdmin() || recoveryOwner(resource.data);
+      allow create: if sharedMemberAdmin() || recoveryOwner(request.resource.data);
+      allow update: if sharedMemberAdmin() || (recoveryOwner(resource.data) && recoveryOwner(request.resource.data));
     }
-
     match /recovery_chunks/{docId} {
-      allow read, write: if isAdmin();
+      allow read, delete: if sharedMemberAdmin() || recoveryOwner(resource.data);
+      allow create: if sharedMemberAdmin() || recoveryOwner(request.resource.data);
+      allow update: if sharedMemberAdmin() || (recoveryOwner(resource.data) && recoveryOwner(request.resource.data));
     }
   }
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from '../push-server/core.mjs';
+import {knownVenue,managedVenueIds,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from '../push-server/core.mjs';
 const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
 const server=read('push-server/index.mjs');
 const board=read('js/board.js');
@@ -33,6 +33,7 @@ function backend(activate=true){
     };
     const collection=name=>({doc:id=>ref(name,id),where:()=>({limit:()=> 'admin-query'})});
     const context={
+        knownVenue,developerUid:async()=>'owner',venueName:c=>c,managedVenueIds,withinScope:(scope,centers)=>centers.every(c=>scope.includes(c)),adminScope:async uid=>managedVenueIds(data.get('users/'+uid)),scopedAdminDocs:async(docs,centers)=>docs.filter(d=>centers.every(c=>managedVenueIds(data.get('users/'+d.id)).includes(c))),
         refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount,
         postIdOk:id=>/^[A-Za-z0-9]{20}$/.test(id),refundAccountPointers:collection('pointers'),refundPosts:{...collection('private'),where:checkedHistory},publicPosts:collection('posts'),
         db:{collection,runTransaction:async fn=>fn(tx),getAll:async(...args)=>{
@@ -72,7 +73,7 @@ test('new admin refund notice links exactly one post, does not leak private text
     assert(!JSON.stringify(b.notices).includes(secret));
     assert(b.notices.filter(n=>n.role==='member').every(n=>!n.postId));
     assert.match(server,/item.role==='admin'&&item.kind==='refund_requested'&&postIdOk\(item.postId\)/);
-    assert.match(server,/stageNotice[\s\S]*?state:'queued',title,lockedScreenBody\}/);
+    assert.match(server,/stageNotice[\s\S]*?state:'queued',title,lockedScreenBody,center:target\.center/);
 });
 test('refund request can be saved without notices when the audience is off',async()=>{
     const b=backend(false);assert.equal((await b.submit()).queued,false);
@@ -179,7 +180,7 @@ test('only authorized administrators can retrieve page names and refund status w
     await assert.rejects(b.api('admin',{action:'adminRefundRows',postIds:Array(101).fill(postId)}),{code:'invalid-argument'});
     const r=await b.api('admin',{action:'adminRefundRows',postIds:[postId,postId,'AbCd1234567890EfGhIk']});
     assert.deepEqual(JSON.parse(JSON.stringify(r)),{rows:[{id:postId,author:'테스트예약자',completed:false}]});
-    assert.deepEqual(Array.from(b.queries[0].fields),['author','refundCompleted']);
+    assert.deepEqual(Array.from(b.queries[0].fields),['author','refundCompleted','center']);
     assert.equal(b.data.get('posts/'+postId).author,'회원');
     assert.equal((await b.open('admin')).refundCompleted,false);
     assert.equal('refundCompleted' in await b.open('member'),false);

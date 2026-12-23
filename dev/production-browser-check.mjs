@@ -28,13 +28,14 @@ function html(modern) {
         window.restored=new Promise(resolve=>auth.onAuthStateChanged(user=>resolve(user?user.uid:null)));
     </script>`;
 }
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({...(process.env.KJ_LOCAL_CHROME ? {executablePath:process.env.KJ_LOCAL_CHROME} : {}),headless:true});
 try {
     const context=await browser.newContext({serviceWorkers:'block'});
     await context.route('**/*',async route=>{
         const req=route.request(),url=new URL(req.url());
         fulfilled.push({url:req.url(),method:req.method()});
         // Every request is fulfilled or aborted here, including all SDK endpoints; never route.continue().
+        if(url.origin===origin&&url.pathname==='/abc-192.png')return route.fulfill({contentType:'image/png',body:await fs.readFile(path.join(assetRoot,'abc-192.png'))});
         if(fullInitialization) {
             if(url.origin===origin && url.pathname==='/full-init')return route.fulfill({contentType:'text/html',body:await fs.readFile(path.join(assetRoot,'index.html'),'utf8')});
             if(url.origin===origin && /^\/js\/[a-z-]+\.js$/.test(url.pathname))return route.fulfill({contentType:'text/javascript',body:await fs.readFile(path.join(assetRoot,url.pathname.slice(1)))});

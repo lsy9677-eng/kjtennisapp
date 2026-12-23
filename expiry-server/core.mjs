@@ -1,7 +1,19 @@
 /* Conservative scheduled expiry for new, explicitly scoped bank-transfer requests. */
 import { createHash } from 'node:crypto';
 
-export const CENTER = '국제';
+export const CENTER = '국제'; // legacy export
+export const VENUE_COURTS = Object.freeze({'국제':8,'능동':8,'동부':7,'원도심':4});
+const maxCourts=center=>Object.hasOwn(VENUE_COURTS,center)?VENUE_COURTS[center]:0;
+export const expiryVenueDoc=center=>'venue_'+center;
+export function effectiveExpiryPolicy(shared,local){
+    if(local?.policyMode==='custom')return local;
+    if(!shared)return null;
+    const selected=local?.selectedAt;
+    // Each switch to shared begins a new enrollment cohort: never reactivate
+    // an older reservation merely because a venue changes operating mode.
+    const since=typeof selected?.toMillis==='function'&&(!shared.activeSince||selected.toMillis()>shared.activeSince.toMillis())?selected:shared.activeSince;
+    return {...shared,activeSince:since};
+}
 export const REASON = 'UNCONFIRMED_BANK_TRANSFER_TIMEOUT';
 export const MINUTES_MIN = 15;
 export const MINUTES_MAX = 10080;
@@ -59,25 +71,25 @@ export function assessGroup(rows, policy, now) {
     const cutoff = cutoffMillis(policy, now);
     if (cutoff === null || !rows.length || rows.length > 24) return null;
     const first = rows[0].data;
-    if (typeof first.requestId !== 'string' || !first.requestId || first.requestId.length > 200 ||
+    if (!maxCourts(first.center) || typeof first.requestId !== 'string' || !first.requestId || first.requestId.length > 200 ||
         typeof first.uid !== 'string' || !first.uid || first.uid === 'guest' ||
         first.requestSlotCount !== rows.length || typeof first.name !== 'string' || !first.name) return null;
     const slots = new Set();
     for (const { id, data: d, hasLock } of rows) {
         const at = millis(d.at);
         if (d.requestId !== first.requestId || d.uid !== first.uid || d.date !== first.date ||
-            d.requestSlotCount !== rows.length || d.center !== CENTER ||
+            d.requestSlotCount !== rows.length || d.center !== first.center ||
             d.status !== 'PENDING' || d.paymentUid !== 'TRANSFER' ||
             d.actorRole !== 'USER' || d.source !== 'WEB_APP_V10' ||
             d.expiryConsentRequestId !== d.requestId || d.expiryPolicySinceMs !== millis(policy.activeSince) || d.expiryMinutes !== policy.minutes ||
             d.approvedAt || d.paidAt || d.paymentConfirmedAt || d.paymentStatus ||
             d.expiryHold === true || hasLock ||
-            !Number.isInteger(d.court) || d.court < 1 || d.court > 8 ||
+            !Number.isInteger(d.court) || d.court < 1 || d.court > maxCourts(d.center) ||
             at !== millis(first.at) || !(at >= millis(policy.activeSince) && at <= cutoff) ||
             !(startMs(d) > now) || id !== slotKey(d) || slots.has(id)) return null;
         slots.add(id);
     }
-    return { requestId: first.requestId, uid: first.uid, name: first.name, center: CENTER,
+    return { requestId: first.requestId, uid: first.uid, name: first.name, center: first.center,
         date: first.date, submittedAt: first.at, dueAtMs: millis(first.at) + policy.minutes * 60_000,
         minutes: policy.minutes, mode: policy.mode, reason: REASON,
         slots: rows.map(({data}) => ({ court: data.court, time: data.time }))
@@ -89,11 +101,16 @@ export async function cancelGroup(db, requestId, now, clock) {
     const auditRef = db.collection(AUDIT_COLLECTION).doc(auditId(requestId));
     const query = db.collection('reservations').where('requestId','==',requestId).limit(25);
     return db.runTransaction(async txn => {
-        const policy = (await txn.get(policyRef)).data();
-        if (!policy || cutoffMillis(policy, now) === null || (await txn.get(auditRef)).exists) return false;
+        const shared = (await txn.get(policyRef)).data();
+        if ((await txn.get(auditRef)).exists) return false;
         const result = await txn.get(query);
         if (result.empty || result.size > 24) return false;
         const rows = result.docs.map(doc => ({ id: doc.id, data: doc.data() }));
+        const center=rows[0]?.data?.center;
+        if(!maxCourts(center))return false;
+        const local=center==='국제'?null:(await txn.get(db.collection(POLICY_COLLECTION).doc(expiryVenueDoc(center)))).data();
+        const policy=effectiveExpiryPolicy(shared,local);
+        if (!policy || cutoffMillis(policy, now) === null) return false;
         if (!assessGroup(rows, policy, now)) return false;
         const locks = await txn.getAll(...result.docs.map(doc => db.collection('slot_locks').doc(doc.id)));
         rows.forEach((row,i) => { row.hasLock = locks[i].exists; });
@@ -108,10 +125,10 @@ export async function cancelGroup(db, requestId, now, clock) {
 
 // These equalities are all already required by assessGroup. Do not use absence
 // of payment/approval fields as Firestore filters: missing fields are not null.
-export async function* findExpiryCandidates(db, policy, cutoff, startedAt, now = Date.now) {
+export async function* findExpiryCandidates(db, policy, cutoff, startedAt, now = Date.now, centers=Object.keys(VENUE_COURTS)) {
     const pageSize = 100, timeLimitMs = 95_000;
     const base = db.collection('reservations')
-        .where('center', '==', CENTER)
+        .where('center', 'in', centers)
         .where('status', '==', 'PENDING')
         .where('paymentUid', '==', 'TRANSFER')
         .where('actorRole', '==', 'USER')

@@ -64,18 +64,18 @@ test('an unavailable lookup shows a separate warning immediately after the recei
     c.showExpiryLookupWarningInReceipt();
     assert.match(message, /자동취소가 적용되지 않습니다/);
 });
-test('off, card, and other venues have no expiry deadline', () => {
+test('off, card, and unknown venues have no expiry deadline', () => {
     const c = setup();
     const booking = {isAdmin:false,uid:'TRANSFER',center:'국제',expiryTerms:terms};
     assert.equal(c.bookingResultExpiryMinutes(booking),90);
-    for (const change of [{expiryTerms:null},{uid:'card-id'},{center:'동부'},{isAdmin:true}]) {
+    for (const change of [{expiryTerms:null},{uid:'card-id'},{center:'unknown'},{isAdmin:true}]) {
         assert.equal(c.bookingResultExpiryMinutes({...booking,...change}),null);
     }
 });
 test('bank transfer confirms a provisional request and only displays the window when enabled', async () => {
     const c = setup();
     Object.assign(c,{
-        isAdmin:false,currentUser:{uid:'synthetic-member'},currentPayMethod:'TRANSFER',
+        isAdmin:false,currentCenter:'국제',currentUser:{uid:'synthetic-member'},currentPayMethod:'TRANSFER',
         isBookingPriceReady:()=>true,isAutomationPolicyEnabled:()=>false, selected:[{c:3,t:19},{c:3,t:18}],
         document:{getElementById:id=>({txtPrice:{innerText:'14,000'},hiddenDate:{value:'2026-12-09'}})[id]},
         bankName:'테스트은행',bankAccount:'000-TEST',updateBookingSubmitAvailability:()=>{},
@@ -137,7 +137,7 @@ test('explicit policy-off remains distinct from network errors, malformed data, 
     c.fetch=async()=>{calls++;return {ok:true,json:async()=>({result:{minutes:720}})};};
     assert.equal(await c.loadTransferExpiryTerms(),undefined);
     assert.equal(calls,3);
-    c.currentCenter='동부';
+    c.currentCenter='unknown';
     assert.equal(await c.loadTransferExpiryTerms(),null);
     assert.equal(calls,3);
 });

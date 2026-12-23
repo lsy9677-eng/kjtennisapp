@@ -109,8 +109,32 @@ function isPublicCenter(id) {
     if (id === '국제') return true;
     return !!centerVisibility && centerVisibility[id] === true && !!centerPublicationApprovals && centerPublicationApprovals[id] === true;
 }
+// Missing scope is the legacy International administrator; [] confers no venue privileges.
+function getManagedVenueIds(profile = typeof currentUser !== 'undefined' ? currentUser : null,
+    global = typeof isDeveloperAccount === 'function' && isDeveloperAccount()) {
+    if (profile?.isAdmin !== true) return [];
+    if (global) return Object.keys(CENTERS);
+    if (!Object.prototype.hasOwnProperty.call(profile, 'managedCenters')) return ['국제'];
+    if (!Array.isArray(profile.managedCenters)) return [];
+    return Object.keys(CENTERS).filter(id => profile.managedCenters.includes(id));
+}
+function canManageVenue(id, profile, global) {
+    return getManagedVenueIds(profile, global).includes(id);
+}
+// Global member management is retained for legacy administrators and the developer.
+function canManageSharedMembers(profile = typeof currentUser !== 'undefined' ? currentUser : null,
+    global = typeof isDeveloperAccount === 'function' && isDeveloperAccount()) {
+    return profile?.isAdmin === true && (global || !Object.prototype.hasOwnProperty.call(profile,'managedCenters'));
+}
+// Once an additional venue is published, common defaults affect multiple venue managers.
+function canManageSharedAdministration(profile, global = typeof isDeveloperAccount === 'function' && isDeveloperAccount()) {
+    return canManageSharedMembers(profile,global) &&
+        (global || !Object.keys(CENTERS).some(id => id !== '국제' && isPublicCenter(id)));
+}
 function canSelectCenter(id, administrator) {
-    return Object.prototype.hasOwnProperty.call(CENTERS, id) && (isPublicCenter(id) || (administrator === true && hasDeveloperAccess()));
+    if (!Object.prototype.hasOwnProperty.call(CENTERS, id)) return false;
+    if (administrator !== true) return isPublicCenter(id);
+    return canManageVenue(id) && (isPublicCenter(id) || hasDeveloperAccess() || (typeof currentUser!=='undefined'&&Array.isArray(currentUser?.managedCenters)));
 }
 function renderCenterVisibilitySettings() {
     const list = document.getElementById('centerVisibilityList');

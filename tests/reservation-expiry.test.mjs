@@ -110,6 +110,7 @@ function mockCandidateQuery(rows, { onRead = () => {}, error } = {}) {
         const matched = docs.filter(doc => filters.every(([field,op,want]) => {
             const value = doc.data()[field];
             if (op === '==') return value === want;
+            if (op === 'in') return want.includes(value);
             if (op === '>=') return value?.toMillis() >= want.toMillis();
             if (op === '<=') return value?.toMillis() <= want.toMillis();
         })).sort((a,b)=>b.data().at.toMillis()-a.data().at.toMillis() || b.id.localeCompare(a.id));
@@ -137,7 +138,7 @@ test('scheduled discovery ignores other records, respects due/cohort boundaries 
     const sample = rows()[0].data;
     const relevant = Array.from({length:105},(_,i)=>({...sample,requestId:'req'+i}));
     const exclusions = [
-        {status:'BOOKED'}, {center:'동부'}, {paymentUid:'CARD'}, {actorRole:'ADMIN'},
+        {status:'BOOKED'}, {center:'unknown'}, {paymentUid:'CARD'}, {actorRole:'ADMIN'},
         {source:'import'}, {expiryPolicySinceMs:policy.activeSince.toMillis()-1},
         {expiryMinutes:60}, {at:ts(at.toMillis()+1)}, {at:ts(policy.activeSince.toMillis()-1)}
     ].flatMap(change=>Array.from({length:100},()=>({...sample,requestId:'not-a-candidate',...change})));

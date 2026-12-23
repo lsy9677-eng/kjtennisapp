@@ -4,14 +4,84 @@
       "collectionGroup": "reservations",
       "queryScope": "COLLECTION",
       "fields": [
-        {"fieldPath":"center","order":"ASCENDING"},
-        {"fieldPath":"status","order":"ASCENDING"},
-        {"fieldPath":"paymentUid","order":"ASCENDING"},
-        {"fieldPath":"actorRole","order":"ASCENDING"},
-        {"fieldPath":"source","order":"ASCENDING"},
-        {"fieldPath":"expiryPolicySinceMs","order":"ASCENDING"},
-        {"fieldPath":"expiryMinutes","order":"ASCENDING"},
-        {"fieldPath":"at","order":"DESCENDING"}
+        {
+          "fieldPath": "center",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "paymentUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorRole",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "source",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "expiryPolicySinceMs",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "expiryMinutes",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "at",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "_reservationExpiryAudit",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "center",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "canceledAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "reservations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "center",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "date",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "reservations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "center",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "date",
+          "order": "ASCENDING"
+        }
       ]
     }
   ],

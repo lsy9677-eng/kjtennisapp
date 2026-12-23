@@ -6,7 +6,8 @@
 
 function changeCenter() {
     const requestedCenter = document.getElementById('centerSel').value;
-    currentCenter = canSelectCenter(requestedCenter, isAdmin) ? requestedCenter : '국제';
+    currentCenter = canSelectCenter(requestedCenter, isAdmin) ? requestedCenter :
+        (Object.keys(CENTERS).find(id => canSelectCenter(id, isAdmin)) || '국제');
     document.getElementById('centerSel').value = currentCenter;
     stopMemberCancelSelection();
     // Never carry a time/court selection into a different venue.
@@ -15,6 +16,7 @@ function changeCenter() {
     document.getElementById('btnMainBook').disabled = true;
     updateSelectionSummary();
     updateBookingContext();
+    if(typeof syncVenuePaymentDisplay==='function')syncVenuePaymentDisplay();
     loadWeeklyWeather();
 
     // 1. 그리드 다시 그리기
@@ -374,7 +376,7 @@ function asMemberCancellationSlot(id,d,mode,stamp){
     if(!Number.isInteger(hour)||hour<0||hour>23||!Number.isInteger(court)||court<1)return null;
     const end=Date.parse(d.date+'T'+String(hour).padStart(2,'0')+':00:00+09:00')+3600000;
     if(!Number.isFinite(end)||end<=Date.now())return null;
-    return {id,date:d.date,time:hour,court,status:d.status,stamp:memberGridSlotStamp(d)};
+    return {id,date:d.date,center:d.center,unitQuoteWon:d.unitQuoteWon,time:hour,court,status:d.status,stamp:memberGridSlotStamp(d)};
 }
 async function getMemberGridCancelTarget(item,mode){
     const doc=await db.collection('reservations').doc(item.id).get({source:'server'});
@@ -382,7 +384,7 @@ async function getMemberGridCancelTarget(item,mode){
 }
 async function requestPendingMemberCancellation(targets){
     if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:targets.map(t=>t.id)});
-    const adminPhone=await getAdminPhoneNumber();
+    const adminPhone=await getAdminPhoneNumber(targets[0]?.center||currentCenter);
     const msg=`[가예약 일괄 취소 요청]\n신청자: ${currentUser?.name||'회원'}\n${buildCancelDetailText(targets)}`;
     const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
     const link='sms:'+adminPhone+(isIOS?'&':'?')+'body='+encodeURIComponent(msg);
@@ -796,8 +798,9 @@ function paint(d, id, coll) {
     el.innerHTML = `<div class="orb ${statusClass}">${txt}</div>`;
 }
 
-function showMap(courtNum) {
-    const centerData = CENTERS[currentCenter]; // 현재 지점 정보 가져오기
+function showMap(courtNum, venue=currentCenter) {
+    const centerData = Object.prototype.hasOwnProperty.call(CENTERS,venue)?CENTERS[venue]:null;
+    if(!centerData)return; // 현재 지점 정보 가져오기
 
     // 1. 이미지 교체
     const imgEl = document.getElementById('mapImg');
@@ -816,11 +819,11 @@ function showMap(courtNum) {
     imgEl.alt = centerData.name + " 배치도";
 
     const legacyOffice = mapContainer.querySelector('.office-marker');
-    if (legacyOffice) legacyOffice.hidden = currentCenter !== '국제';
+    if (legacyOffice) legacyOffice.hidden = venue !== '국제';
     const mapNote = document.getElementById('mapNote');
-    if (mapNote) mapNote.textContent = currentCenter === '국제' ? '선택한 코트 위치를 확인해 주세요.' : currentCenter === '능동' ? '사진을 참고한 개략도입니다. 실제 거리·방향과 차이가 있을 수 있습니다.' : '사진을 참고한 개략도입니다. 코트 번호는 확정 후 안내합니다.';
+    if (mapNote) mapNote.textContent = venue === '국제' ? '선택한 코트 위치를 확인해 주세요.' : venue === '능동' ? '사진을 참고한 개략도입니다. 실제 거리·방향과 차이가 있을 수 있습니다.' : '사진을 참고한 개략도입니다. 코트 번호는 확정 후 안내합니다.';
     // 2. 제목 설정
-    document.getElementById('mapTitle').innerText = (currentCenter === '국제' || currentCenter === '능동') ? `[${currentCenter}] ${courtNum}코트 위치` : `[${currentCenter}] 시설 배치 안내`;
+    document.getElementById('mapTitle').innerText = (venue === '국제' || venue === '능동') ? `[${venue}] ${courtNum}코트 위치` : `[${venue}] 시설 배치 안내`;
 
     // 3. 빨간 박스 위치 잡기
     const box = document.getElementById('highlightBox');
@@ -834,7 +837,7 @@ function showMap(courtNum) {
         box.style.left = posData[1] + "%";   // 왼쪽에서부터 거리
         box.style.width = posData[2] + "%";  // 너비
         box.style.height = posData[3] + "%"; // 높이
-        box.innerText = currentCenter === "능동" ? String(courtNum) : courtNum + "코트";
+        box.innerText = venue === "능동" ? String(courtNum) : courtNum + "코트";
         box.setAttribute("aria-label", courtNum + "코트 위치");
     } else {
         // 좌표가 없으면(아직 설정 안함) 박스 숨김

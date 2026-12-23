@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {webcrypto} from 'node:crypto';
-import {idHash,normalizeSettings,depositReportKey,depositReportGroup,planDepositNotices,activeDepositReports,depositReportApproval} from '../push-server/core.mjs';
+import {validVenueSlotId,venueForSlotId,managedVenueIds,idHash,normalizeSettings,depositReportKey,depositReportGroup,planDepositNotices,activeDepositReports,depositReportApproval} from '../push-server/core.mjs';
 
 const now=Date.parse('2026-12-07T07:00:00Z');
 const day='2026-12-09';
@@ -45,13 +45,13 @@ function callable({prefs={admin:true},adminIds=['admin'],uid='member'}={}){
     const tx={async get(ref){
         if(ref==='users/'+uid)return snapshot({});
         if(ref==='pending')return query;
-        if(ref==='admins')return {docs:adminIds.map(id=>({id}))};
+        if(ref==='admins')return {docs:adminIds.map(id=>({id,data:()=>({isAdmin:true})}))};
         if(ref==='receipt/'+idHash(uid))return snapshot(receipt);
         if(ref==='settings')return snapshot(prefs);
         throw Error('unexpected read: '+ref);
     },set(ref,data){assert.ok(ref.startsWith('receipt/'));receipt=data;writes.push(ref);}};
     class HttpsError extends Error {constructor(code,msg){super(msg);this.code=code;}}
-    const ctx={uid,depositReportKey,depositReportGroup,planDepositNotices,activeDepositReports,normalizeSettings,idHash,
+    const ctx={uid,validVenueSlotId,venueForSlotId,scopedAdminDocs:async(docs,centers)=>docs.filter(d=>centers.every(c=>managedVenueIds(d.data()).includes(c))),depositReportKey,depositReportGroup,planDepositNotices,activeDepositReports,normalizeSettings,idHash,
         HttpsError,ready:()=>true,settingsRef:'settings',Date:{now:()=>now},stageNotice:(_tx,entry,push)=>staged.push({entry,push}),
         depositReports:{doc:key=>({value:'receipt/'+key,get:async()=>snapshot(receipt)})}};
     // Firestore refs are objects in production; normalize only the mock receipt ref.

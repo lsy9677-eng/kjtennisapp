@@ -10,6 +10,17 @@ const pack=o=>base64(enc.encode(JSON.stringify(o)));
 const uidOk=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const postOk=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const stringField=(doc,key)=>doc?.fields?.[key]?.stringValue||'';
+const venueIds=['국제','능동','동부','원도심'];
+async function boardAdminScope(store,uid,developer=false){
+    const profile=await store.get('users',uid,['isAdmin','managedCenters']);
+    if(profile?.fields?.isAdmin?.booleanValue!==true)return {centers:[],shared:false};
+    if(developer)return {centers:venueIds,shared:true};
+    const field=profile.fields.managedCenters;
+    if(field===undefined)return {centers:['국제'],shared:true};
+    const values=field.arrayValue?.values||[];
+    return {centers:venueIds.filter(c=>values.some(v=>v.stringValue===c)),shared:false};
+}
+
 const asJson=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{
     'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-App-Release':'20261211-sent-notice-delete'
 }});
@@ -40,7 +51,7 @@ async function viewerIdentity(idToken){
     if(!response.ok)return null;
     const user=(await response.json()).users?.[0];
     return user?.localId===claims.sub&&user.disabled!==true&&Number.isFinite(claims.auth_time)&&
-        (!user.validSince||claims.auth_time>=Number(user.validSince))?claims.sub:null;
+        (!user.validSince||claims.auth_time>=Number(user.validSince))?{uid:claims.sub,developer:user.email==='canyone2@korea.com'}:null;
 }
 async function firestoreRequest(token,url,data){
     const response=await fetch(url,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
@@ -110,16 +121,16 @@ function phoneDigits(value){
     const input=value.trim().replace(/[\s()-]/g,'').replace(/^\+82/,'0');
     return /^0\d{8,10}$/.test(input)?input:'';
 }
-function historyRows(groups,uid){
+function historyRows(groups,uid,centers=['국제']){
     const unique=new Map(groups.flat().map(doc=>[doc.name,doc]));
     const rows=[...unique.values()].flatMap(doc=>{
         const value=k=>stringField(doc,k);
         const user=value('uid'), owner=value('ownerId');
-        if(value('center')!=='국제'||(owner||user)!==uid||(user&&user!==uid)||
+        if(!centers.includes(value('center'))||(owner||user)!==uid||(user&&user!==uid)||
             !/^\d{4}-\d{2}-\d{2}$/.test(value('date')))return [];
         const court=value('court')||String(doc.fields?.court?.integerValue||'');
         const time=value('time')||String(doc.fields?.time?.integerValue||'');
-        return [{date:value('date'),court:court.slice(0,35),time:time.slice(0,35),status:value('status').slice(0,20)}];
+        return [{date:value('date'),court:court.slice(0,35),time:time.slice(0,35),status:value('status').slice(0,20),...(value('center')==='국제'?{}:{center:value('center')})}];
     }).sort((a,b)=>b.date.localeCompare(a.date)||a.time.localeCompare(b.time,'ko',{numeric:true}));
     return {rows:rows.slice(0,50),limited:rows.length>50||groups.some(list=>list.length>=251)};
 }
@@ -228,16 +239,18 @@ function manualBody(value){
     if(typeof value!=='string')return '';
     return value.replace(/\r\n?/g,'\n').replace(/[^\S\n]+/g,' ').replace(/[\p{Cf}\x00-\x09\x0b-\x1f\x7f-\x9f]/gu,'').trim();
 }
-async function manualRecipient(store,scope,id,env){
+async function manualRecipient(store,scope,id,env,access){
     if(scope==='post'){
         const post=await store.get('posts',id,['privateRefund','contactProof']);
         if(!post)return '';
-        return post.fields?.privateRefund?.booleanValue===true
-            ? stringField(await store.get('_privateRefundPosts',id,['uid']),'uid')
-            : (await verifiedAuthor(id,stringField(post,'contactProof'),env)||'');
+        if(post.fields?.privateRefund?.booleanValue===true){
+            const privateDoc=await store.get('_privateRefundPosts',id,['uid','center']);
+            return access.centers.includes(stringField(privateDoc,'center')||'국제')?stringField(privateDoc,'uid'):'';
+        }
+        return access.shared?(await verifiedAuthor(id,stringField(post,'contactProof'),env)||''):'';
     }
     const doc=await store.get(scope,id,['uid','ownerId','center','status','actorRole','name','phone']);
-    if(stringField(doc,'center')!=='국제'||['CANCELED','CANCELLED','BLOCKED','EXPIRED'].includes(stringField(doc,'status')))return '';
+    if(!access.centers.includes(stringField(doc,'center'))||['CANCELED','CANCELLED','BLOCKED','EXPIRED'].includes(stringField(doc,'status')))return '';
     const uid=stringField(doc,'uid'), owner=stringField(doc,'ownerId');
     const placeholder=['ADMIN','ADMIN_BULK'].includes(uid);
     if(uid&&owner&&uid!==owner&&!placeholder)return '';
@@ -252,14 +265,14 @@ async function manualRecipient(store,scope,id,env){
     const exact=candidates.filter(doc=>stringField(doc,'name').trim()===name&&phoneDigits(stringField(doc,'phone'))===phone);
     return exact.length===1?exact[0].name.split('/').pop():'';
 }
-async function manualNotice(store,sender,input,env,checkReady){
+async function manualNotice(store,sender,input,env,checkReady,developer=false){
     if(input.action==='manualSent')return manualSentHistory(store,sender);
     if(input.action==='manualDeleteSent')return manualDeleteSent(store,sender,input.ids);
     const {scope,refId,action}=input;
     if(!['post','reservations','recurring'].includes(scope)||!manualIdOk(refId))return asJson({},400);
     const now=Date.now(), admin=async db=>(await db.get('users',sender,['isAdmin']))?.fields?.isAdmin?.booleanValue===true;
     const resolve=async db=>{
-        const owner=await manualRecipient(db,scope,refId,env);
+        const owner=await manualRecipient(db,scope,refId,env,await boardAdminScope(db,sender,developer));
         if(!uidOk(owner))return null;
         const profile=await db.get('users',owner,['name']);
         const name=shortText(stringField(profile,'name'),60);
@@ -316,7 +329,8 @@ export async function handleBoardAuthor(request,env,deps={viewerIdentity,firesto
     const token=request.headers.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1];
     if(!token)return asJson({},401);
     try{
-        const uid=await deps.viewerIdentity(token);
+        const identity=await deps.viewerIdentity(token);
+        const uid=typeof identity==='string'?identity:identity?.uid,developer=identity?.developer===true;
         if(!uid)return asJson({},401);
         const body=await request.text();
         if(body.length>4096)return asJson({},400);
@@ -331,23 +345,27 @@ export async function handleBoardAuthor(request,env,deps={viewerIdentity,firesto
             return asJson({id,proof:await signedAuthor(id,uid,env)});
         }
         const store=deps.storeFor(await deps.firestoreToken(env));
-        if(isManual)return await manualNotice(store,uid,input,env,deps.pushServiceReady?()=>deps.pushServiceReady(token):null);
+        if(isManual)return await manualNotice(store,uid,input,env,deps.pushServiceReady?()=>deps.pushServiceReady(token):null,developer);
         const admin=async()=> (await store.get('users',uid,['isAdmin']))?.fields?.isAdmin?.booleanValue===true;
         if(!await admin())return asJson({},403);
         const post=await store.get('posts',postId,['privateRefund','contactProof']);
         if(!post)return asJson({unlinked:true});
-        const owner=post.fields?.privateRefund?.booleanValue===true
-            ? stringField(await store.get('_privateRefundPosts',postId,['uid']),'uid')
-            : await verifiedAuthor(postId,stringField(post,'contactProof'),env);
+        const access=await boardAdminScope(store,uid,developer);
+        const privateDoc=post.fields?.privateRefund?.booleanValue===true
+            ? await store.get('_privateRefundPosts',postId,['uid','center']):null;
+        const center=stringField(privateDoc,'center')||'국제';
+        if(privateDoc?!access.centers.includes(center):!access.shared)return asJson({},403);
+        const owner=privateDoc?stringField(privateDoc,'uid'):await verifiedAuthor(postId,stringField(post,'contactProof'),env);
         if(!uidOk(owner))return asJson({unlinked:true});
         let result;
         if(action==='contact'){
             const member=await store.get('users',owner,['name','phone']);
             result={phone:phoneDigits(stringField(member,'phone')),name:stringField(member,'name').slice(0,60)};
         }else{
-            result=historyRows(await Promise.all(['uid','ownerId'].map(field=>store.reservations(owner,field))),owner);
+            result=historyRows(await Promise.all(['uid','ownerId'].map(field=>store.reservations(owner,field))),owner,access.centers);
         }
-        return await admin()?asJson(result):asJson({},403);
+        const latest=await boardAdminScope(store,uid,developer);
+        return (privateDoc?latest.centers.includes(center):latest.shared)&&access.centers.every(c=>latest.centers.includes(c))?asJson(result):asJson({},403);
     }catch{
         return asJson({},503);
     }

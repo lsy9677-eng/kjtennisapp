@@ -43,7 +43,7 @@ test('private refund actions require admin and use the private UID, never phone/
         {date:'2026-12-13',court:'2',time:'10:00',status:'BOOKED'},
         {date:'2026-11-30',court:'2',time:'10:00',status:'CANCELED'}
     ],limited:false});
-    assert.deepEqual(reads.find(([section])=>section==='_privateRefundPosts')[2],['uid']);
+    assert.deepEqual(reads.find(([section])=>section==='_privateRefundPosts')[2],['uid','center']);
 });
 test('unsigned ordinary and copied proofs cannot disclose a member; signed new post can',async()=>{
     const {store,req}=setup();
@@ -263,4 +263,16 @@ test('composer previews recipient before enabling send; choosing SMS does not qu
     assert.match(index,/data-res-manual-notice/);
     assert.match(index,/id="boardCommentNotice"/);
     assert.match(index,/id="boardAuthorNotice"/);
+});
+
+test('scoped manager cannot contact or read a private refund outside assigned venues',async()=>{
+    const {store,req}=setup();
+    store.set('users/admin',{name:'admin',fields:{isAdmin:{booleanValue:true},managedCenters:{arrayValue:{values:[{stringValue:'능동'},{stringValue:'동부'}]}}}});
+    store.set('posts/post1',doc('post1',{privateRefund:true}));
+    store.set('_privateRefundPosts/post1',doc('post1',{uid:'member',center:'국제'}));
+    assert.equal((await req('admin',{action:'contact',postId:'post1'})).status,403);
+    assert.equal((await req('admin',{action:'history',postId:'post1'})).status,403);
+    store.set('_privateRefundPosts/post1',doc('post1',{uid:'member',center:'동부'}));
+    assert.equal((await req('admin',{action:'contact',postId:'post1'})).status,200);
+    assert.deepEqual(await (await req('admin',{action:'history',postId:'post1'})).json(),{rows:[],limited:false});
 });

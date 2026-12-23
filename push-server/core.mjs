@@ -1,4 +1,28 @@
 import {createHash} from 'node:crypto';
+export const VENUE_COURTS=Object.freeze({'국제':8,'능동':8,'동부':7,'원도심':4});
+export const knownVenue=center=>typeof center==='string'&&Object.hasOwn(VENUE_COURTS,center);
+export const venueName=center=>({'국제':'국제테니스장','능동':'능동테니스장','동부':'동부테니스장','원도심':'원도심테니스장'})[center??'국제']||'테니스장';
+export function validVenueSlotId(id){
+    if(typeof id!=='string')return false;
+    const m=/^(국제|능동|동부|원도심)_([0-9]{4}-[0-9]{2}-[0-9]{2})_([1-8])_([0-9]|1[0-9]|2[0-3])$/.exec(id);
+    return !!m&&Number(m[3])<=VENUE_COURTS[m[1]]&&Number.isFinite(Date.parse(m[2]+'T00:00:00+09:00'));
+}
+export const venueForSlotId=id=>validVenueSlotId(id)?id.split('_')[0]:null;
+export function managedVenueIds(profile,developer=false){
+    if(profile?.isAdmin!==true)return [];
+    if(developer)return Object.keys(VENUE_COURTS);
+    return Array.isArray(profile.managedCenters)?[...new Set(profile.managedCenters.filter(knownVenue))]:['국제'];
+}
+const venueSlotOk=(center,court,time)=>knownVenue(center)&&Number.isInteger(court)&&court>=1&&court<=VENUE_COURTS[center]&&Number.isInteger(time)&&time>=0&&time<=23;
+const venueDetail=(center,date,text)=>date+' · '+(center&&center!=='국제'?venueName(center)+' · ':'')+text;
+export function effectiveExpiryPolicy(shared,local){
+    if(local?.policyMode==='custom')return local;
+    if(!shared)return null;
+    const selected=local?.selectedAt;
+    const since=typeof selected?.toMillis==='function'&&(!shared.activeSince||selected.toMillis()>shared.activeSince.toMillis())?selected:shared.activeSince;
+    return {...shared,activeSince:since};
+}
+
 const bookingIdRe=/^[A-Za-z0-9_.:-]{1,200}$/;
 const epoch=at=>typeof at?.toMillis==='function'?at.toMillis():0;
 export const safeLine=(value,n)=>typeof value==='string'?value.trim().replace(/[\p{Cc}\p{Cf}\s]+/gu,' ').slice(0,n):'';
@@ -24,7 +48,7 @@ export function pendingGroup(rows,base,now){
     if(!base||!bookingIdRe.test(base.requestId??'')||!Array.isArray(rows)||!rows.length||rows.length>24||
        base.requestSlotCount!==rows.length||!Number.isSafeInteger(base.requestStartedAtMs)||
        typeof base.uid!=='string'||!base.uid||base.uid.includes('/')||
-       base.actorRole!=='USER'||!/^\d{4}-\d{2}-\d{2}$/.test(base.date)||base.center!=='국제'||
+       base.actorRole!=='USER'||!/^\d{4}-\d{2}-\d{2}$/.test(base.date)||!knownVenue(base.center)||
        base.status!=='PENDING'||base.paymentUid!=='TRANSFER'||base.source!=='WEB_APP_V10') return null;
     const at=epoch(base.at);
     if(!at||at>now||now-at>1_800_000||Math.abs(at-base.requestStartedAtMs)>900_000) return null;
@@ -32,9 +56,9 @@ export function pendingGroup(rows,base,now){
     const seen=new Set();
     for(const {id,d} of rows){
         if(d.requestId!==base.requestId||d.uid!==base.uid||d.date!==base.date||d.requestSlotCount!==rows.length||
-           d.actorRole!=='USER'||d.center!=='국제'||d.status!=='PENDING'||d.paymentUid!=='TRANSFER'||
+           d.actorRole!=='USER'||d.center!==base.center||d.status!=='PENDING'||d.paymentUid!=='TRANSFER'||
            d.source!=='WEB_APP_V10'||epoch(d.at)!==at||
-           !Number.isInteger(d.court)||d.court<1||d.court>8||!Number.isInteger(d.time)||d.time<0||d.time>23||
+           !venueSlotOk(d.center,d.court,d.time)||
            id!==[d.center,d.date,d.court,d.time].join('_')||seen.has(id)||
            !(Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')>now)) return null;
         seen.add(id);
@@ -43,7 +67,7 @@ export function pendingGroup(rows,base,now){
     slots.sort((a,b)=>a.court-b.court||a.time-b.time);
     const expiryEligible=rows.every(({d})=>d.expiryConsentRequestId===base.requestId&&
         d.expiryPolicySinceMs===base.expiryPolicySinceMs&&d.expiryMinutes===base.expiryMinutes);
-    return {at,uid:base.uid,requestId:base.requestId,date:base.date,bookerName:safeLine(base.name,40),
+    return {at,uid:base.uid,requestId:base.requestId,date:base.date,center:base.center,bookerName:safeLine(base.name,40),
         slotText:[...new Set(slots.map(s=>s.court))].map(c=>c+'코트 '+slots.filter(s=>s.court===c).map(s=>s.time+'시').join(', ')).join(' · '),
         expiryMinutes:expiryEligible?base.expiryMinutes:null,
         expiryPolicySinceMs:expiryEligible?base.expiryPolicySinceMs:null};
@@ -59,13 +83,13 @@ export function planNotices(group,settings,adminIds,bank,expiry){
     const minutes=group.expiryMinutes;
     const deadline=expiry?.enabled===true&&epoch(expiry.activeSince)===group.expiryPolicySinceMs&&
         Number.isInteger(minutes)&&minutes>=15&&minutes<=10080&&minutes===expiry.minutes ? group.at+minutes*60_000 : null;
-    const details=group.date+' · '+group.slotText;
+    const details=venueDetail(group.center,group.date,group.slotText);
     const deadlineText=deadline?'승인 기한 '+dateFmt.format(deadline):'';
     const bankLine=[safeLine(bank?.bankName,35),safeLine(bank?.bankAccount,55)].filter(Boolean);
     return list.map(d=>({
-        uid:d.uid,role:d.role,kind:'received',requestId:group.requestId,ownerUid:group.uid,date:group.date,slotText:group.slotText,
+        uid:d.uid,role:d.role,kind:'received',requestId:group.requestId,ownerUid:group.uid,date:group.date,center:group.center||'국제',slotText:group.slotText,
         id:idHash('booking-received:'+group.requestId+':'+d.uid), bookingAt:group.at, deadline,
-        title:d.role==='admin'?'국제테니스장 새 가예약':'국제테니스장 가예약 접수',
+        title:venueName(group.center)+(d.role==='admin'?' 새 가예약':' 가예약 접수'),
         body:[details,d.role==='admin'&&group.bookerName?'예약자: '+group.bookerName:'',deadlineText,d.note].filter(Boolean).join('\n').slice(0,240),
         lockedScreenBody: [d.role==='admin'&&group.bookerName?'예약자: '+group.bookerName:'',details,deadlineText].filter(Boolean).join(' · ').slice(0,160),
         bank:d.role==='member'&&bankLine.length===2 ? bankLine.join(' ') : '',
@@ -73,20 +97,20 @@ export function planNotices(group,settings,adminIds,bank,expiry){
 }
 
 const isoDate=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d);
-const slotOk=s=>Number.isInteger(s?.court)&&s.court>=1&&s.court<=8&&Number.isInteger(s?.time)&&s.time>=0&&s.time<=23;
+const slotOk=(s,center=s?.center)=>venueSlotOk(center,s?.court,s?.time);
 const userIdOK=id=>typeof id==='string'&&id.length>0&&id.length<=128&&!id.includes('/')&&id!=='guest';
 const slotLabel=slots=>[...new Set(slots.map(s=>s.court))].sort((a,b)=>a-b).map(c=>c+'코트 '+slots.filter(s=>s.court===c).map(s=>s.time).sort((a,b)=>a-b).map(t=>t+'시').join(', ')).join(' · ');
 export function cancellationSlot(d,id,at){
-    if(d?.center!=='국제'||!['PENDING','BOOKED'].includes(d.status)||!userIdOK(d.uid)||
-       !isoDate(d.date)||!slotOk(d)||id!==['국제',d.date,d.court,d.time].join('_')||
+    if(!knownVenue(d?.center)||!['PENDING','BOOKED'].includes(d.status)||!userIdOK(d.uid)||
+       !isoDate(d.date)||!slotOk(d)||id!==[d.center,d.date,d.court,d.time].join('_')||
        !Number.isFinite(at)||Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')+3600000<=at)return null;
-    return {uid:d.uid,name:d.name,date:d.date,at,status:d.status,slots:[{court:d.court,time:d.time}]};
+    return {uid:d.uid,name:d.name,date:d.date,center:d.center,at,status:d.status,slots:[{court:d.court,time:d.time}]};
 }
 export function expiryCancellation(d){
     const at=epoch(d?.canceledAt);
-    if(!at||d.center!=='국제'||d.reason!=='UNCONFIRMED_BANK_TRANSFER_TIMEOUT'||!bookingIdRe.test(d.requestId??'')||
-       !userIdOK(d.uid)||!isoDate(d.date)||!Array.isArray(d.slots)||!d.slots.length||d.slots.length>24||!d.slots.every(slotOk))return null;
-    return {uid:d.uid,name:d.name,date:d.date,at,status:'PENDING',slots:d.slots,expired:true};
+    if(!at||!knownVenue(d.center)||d.reason!=='UNCONFIRMED_BANK_TRANSFER_TIMEOUT'||!bookingIdRe.test(d.requestId??'')||
+       !userIdOK(d.uid)||!isoDate(d.date)||!Array.isArray(d.slots)||!d.slots.length||d.slots.length>24||!d.slots.every(slot=>slotOk(slot,d.center)))return null;
+    return {uid:d.uid,name:d.name,date:d.date,center:d.center,at,status:'PENDING',slots:d.slots,expired:true};
 }
 // Old and unset profiles keep receiving processing notices.
 export const adminProcessingEnabled=profile=>profile?.adminProcessingNotices!==false;
@@ -107,13 +131,13 @@ export function planCancellation(event,key,settings,adminIds){
     const recipients=[];
     if(cfg.member&&cfg.memberSince<=event.at)recipients.push([event.uid,'member']);
     if(cfg.admin&&cfg.adminSince<=event.at)for(const uid of new Set(adminIds))if(uid!==event.uid)recipients.push([uid,'admin']);
-    const title='국제테니스장 '+(event.expired?'가예약 자동취소':event.status==='PENDING'?'가예약 취소':'예약 취소');
-    const details=event.date+' · '+slotLabel(event.slots);
+    const title=venueName(event.center)+' '+(event.expired?'가예약 자동취소':event.status==='PENDING'?'가예약 취소':'예약 취소');
+    const details=venueDetail(event.center,event.date,slotLabel(event.slots));
     const reason=event.expired?'승인 기한이 지나 자동취소되었습니다.':'예약 취소가 처리되었습니다.';
     const name=safeLine(event.name,40);
     return recipients.map(([uid,role])=>{
         const who=role==='admin'&&name?'예약자: '+name:'';
-        return {uid,role,kind:'canceled',...(event.expired?{expiry:true}:{}),id:idHash('booking-canceled:'+key+':'+uid),bookingAt:event.at,title,bank:'',
+        return {uid,role,kind:'canceled',center:event.center||'국제',...(event.expired?{expiry:true}:{}),id:idHash('booking-canceled:'+key+':'+uid),bookingAt:event.at,title,bank:'',
             body:[who,details,reason].filter(Boolean).join('\n').slice(0,240),
             lockedScreenBody:[who,details,reason].filter(Boolean).join(' · ').slice(0,160)};
     });
@@ -129,7 +153,7 @@ const cancelRange=(list)=>{
     }
     return parts.join(', ');
 };
-export function planGroupedCancellation(events,key,at,settings,adminIds){
+export function planGroupedCancellation(events,key,at,settings,adminIds,canManage=()=>true){
     const cfg=normalizeSettings(settings);
     const canceled=new Map();
     for(const e of events){
@@ -139,23 +163,28 @@ export function planGroupedCancellation(events,key,at,settings,adminIds){
     const schedule=(rows)=>{
         const dates=new Map();
         for(const e of rows){
-            if(!dates.has(e.date))dates.set(e.date,new Map());
-            const courts=dates.get(e.date);
+            const key=JSON.stringify([e.date,e.center||'국제']);
+            if(!dates.has(key))dates.set(key,new Map());
+            const courts=dates.get(key);
             for(const {court,time} of e.slots){
                 if(!courts.has(court))courts.set(court,[]);
                 courts.get(court).push(time);
             }
         }
-        return [...dates.keys()].sort().map(date=>date+' · '+[...dates.get(date)].sort(([a],[b])=>a-b)
-            .map(([court,hours])=>court+'코트 '+cancelRange(hours)).join(' / ')).join('\n');
+        return [...dates.keys()].sort().map(key=>{
+            const [date,center]=JSON.parse(key);
+            return venueDetail(center,date,[...dates.get(key)].sort(([a],[b])=>a-b)
+                .map(([court,hours])=>court+'코트 '+cancelRange(hours)).join(' / '));
+        }).join('\n');
     };
     const entries=new Map();
     const make=(uid,role,rows,lines)=>{
         const size=rows.reduce((a,r)=>a+r.slots.length,0);
         const type=rows.every(e=>e.status==='PENDING')?'가예약 취소':'예약 취소';
-        const title='국제테니스장 '+type+' · '+size+'시간';
+        const centers=[...new Set(rows.map(e=>e.center||'국제'))];
+        const title=(centers.length===1?venueName(centers[0]):'테니스장')+' '+type+' · '+size+'시간';
         const suffix='\n… 나머지 시간 생략';
-        entries.set(uid,{uid,role,kind:'canceled',id:idHash('batch-canceled:'+key+':'+uid),bookingAt:at,title,bank:'',
+        entries.set(uid,{uid,role,kind:'canceled',centers,id:idHash('batch-canceled:'+key+':'+uid),bookingAt:at,title,bank:'',
             body:lines.length>4000?lines.slice(0,4000-suffix.length)+suffix:lines,
             lockedScreenBody:lines.length>155?lines.slice(0,155).replaceAll('\n',' · ').slice(0,155)+'…':lines.replaceAll('\n',' · ').slice(0,160)});
     };
@@ -164,7 +193,7 @@ export function planGroupedCancellation(events,key,at,settings,adminIds){
             // Preserve the owner copy when an admin's own reservation is canceled;
             // that account receives only one notice.
             if(cfg.member&&cfg.memberSince<=at&&canceled.has(uid))continue;
-            const others=[...canceled].filter(([owner])=>owner!==uid);
+            const others=[...canceled].filter(([owner])=>owner!==uid).map(([owner,rows])=>[owner,rows.filter(e=>canManage(uid,e.center||'국제'))]).filter(([,rows])=>rows.length);
             if(!others.length)continue;
             make(uid,'admin',others.flatMap(([,rows])=>rows),others.map(([,rows])=>
                 ['예약자: '+(safeLine(rows[0].name,40)||'이름 없음'),schedule(rows)].join('\n')).join('\n\n'));
@@ -178,9 +207,9 @@ export function approvalTarget(rows, notice, now){
        !userIdOK(notice.ownerUid)||!isoDate(notice.date)||!rows.length||rows.length>24)return null;
     const details=[];let first;
     for(const {id,d} of rows){
-        if(d?.requestId!==notice.requestId||d.uid!==notice.ownerUid||d.date!==notice.date||d.center!=='국제'||
+        if(d?.requestId!==notice.requestId||d.uid!==notice.ownerUid||d.date!==notice.date||d.center!==(notice.center||'국제')||
            d.status!=='PENDING'||d.paymentUid!=='TRANSFER'||d.source!=='WEB_APP_V10'||d.actorRole!=='USER'||
-           epoch(d.at)!==notice.bookingAt||!slotOk(d)||id!==['국제',d.date,d.court,d.time].join('_')||
+           epoch(d.at)!==notice.bookingAt||!slotOk(d)||id!==[d.center,d.date,d.court,d.time].join('_')||
            Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')<=now)continue;
         first??=d;
         // Admin SDK floors to milliseconds; the browser approval guard retains fractional milliseconds.
@@ -188,7 +217,7 @@ export function approvalTarget(rows, notice, now){
             ? d.at.seconds*1000+d.at.nanoseconds/1000000 : epoch(d.at);
         details.push({id,time:d.time,court:d.court,approvalIdentity:JSON.stringify([d.requestId,d.uid,clientStamp,d.name||'',d.phone||'',d.center,d.date,d.court,d.time])});
     }
-    return first?{details,name:safeLine(first.name,40),phone:typeof first.phone==='string'?first.phone:'',date:first.date,center:'국제'}:null;
+    return first?{details,name:safeLine(first.name,40),phone:typeof first.phone==='string'?first.phone:'',date:first.date,center:first.center}:null;
 }
 
 const depositIdOk=v=>typeof v==='string'&&/^req_[A-Za-z0-9_-]{5,120}$/.test(v);
@@ -204,19 +233,19 @@ export function depositReportGroup(rows,uid,anchor,key,now){
         cancellationSlot(d,id,now)&&depositStart(d)>now;
     const seed=rows.find(r=>r.id===anchor&&live(r))?.d;
     if(!seed)return null;
-    const slots=rows.filter(r=>live(r)&&r.d.date===seed.date).map(({d})=>({court:d.court,time:d.time}));
-    return {uid,requestId:seed.requestId,date:seed.date,name:safeLine(seed.name,40),reservationAt:epoch(seed.at),
+    const slots=rows.filter(r=>live(r)&&r.d.date===seed.date&&r.d.center===seed.center).map(({d})=>({court:d.court,time:d.time}));
+    return {uid,requestId:seed.requestId,date:seed.date,center:seed.center,name:safeLine(seed.name,40),reservationAt:epoch(seed.at),
         key,slots,until:Math.max(...slots.map(s=>depositStart({...s,date:seed.date})))+3600000};
 }
 export function planDepositNotices(group,amount,at,adminIds){
-    const slots=group.date+' · '+slotLabel(group.slots);
+    const slots=venueDetail(group.center,group.date,slotLabel(group.slots));
     const body=[group.name?'예약자: '+group.name:'',slots,'회원이 알린 이체 금액: '+amount.toLocaleString('ko-KR')+'원',
         '입금이 확인된 것은 아니에요. 계좌 거래내역을 확인한 뒤 승인해 주세요.'].filter(Boolean).join('\n');
     return [...new Set(adminIds)].filter(uid=>uid!==group.uid).map(uid=>({
         uid,id:idHash('deposit-reported:'+group.uid+':'+group.key+':'+uid),role:'admin',kind:'deposit_reported',
-        bookingAt:at,title:'국제테니스장 입금 확인 요청',body,bank:'',
+        bookingAt:at,title:venueName(group.center)+' 입금 확인 요청',body,bank:'',
         lockedScreenBody:'회원이 입금 완료를 알렸어요. 예약 앱에서 확인해 주세요.',
-        requestId:group.requestId,date:group.date,ownerUid:group.uid,reservationAt:group.reservationAt,reportKey:group.key,
+        requestId:group.requestId,date:group.date,center:group.center||'국제',ownerUid:group.uid,reservationAt:group.reservationAt,reportKey:group.key,
     }));
 }
 export function depositReportApproval(rows,item,now){
@@ -236,7 +265,7 @@ export function depositReviewCandidates(rows,now){
         const key=depositReportKey(d?.requestId,d?.at?.seconds,d?.at?.nanoseconds);
         if(!key||d.actorRole!=='USER'||d.source!=='WEB_APP_V10'||d.status!=='PENDING'||
            d.paymentUid!=='TRANSFER'||!cancellationSlot(d,id,now)||depositStart(d)<=now)continue;
-        const groupKey=JSON.stringify([d.uid,d.date,key]);
+        const groupKey=JSON.stringify([d.uid,d.center,d.date,key]);
         let group=groups.get(groupKey);
         if(!group){group=[];groups.set(groupKey,group);}
         group.push(row);
@@ -264,9 +293,9 @@ export function depositReviewRows(groups,receipts,policy,locked,now){
         const {rows,first:{id,d},key}=group;
         const reported=activeDepositReports(receipts.get(d.uid),now).find(r=>r.key===key&&Number.isFinite(r.at));
         if(!reported)continue;
-        const deadline=rows.some(row=>locked.has(row.id))?null:depositReviewDeadline(group,policy);
+        const deadline=rows.some(row=>locked.has(row.id))?null:depositReviewDeadline(group,typeof policy==='function'?policy(d.center):policy);
         result.push({anchor:id,requestId:d.requestId,seconds:d.at.seconds,nanos:d.at.nanoseconds,
-            name:safeLine(d.name,40),date:d.date,slots:rows.map(({d})=>({court:d.court,time:d.time})),
+            name:safeLine(d.name,40),date:d.date,center:d.center,slots:rows.map(({d})=>({court:d.court,time:d.time})),
             reportedAt:reported.at,deadline});
     }
     return result.sort((a,b)=>(a.deadline??Infinity)-(b.deadline??Infinity)||a.reportedAt-b.reportedAt||a.anchor.localeCompare(b.anchor));
@@ -276,7 +305,7 @@ export function depositReviewApproval(rows,anchor,key,receipt,now){
     if(!group||!activeDepositReports(receipt,now).some(r=>r.key===key))return null;
     const {d}=group.first;
     return approvalTarget(group.rows,{kind:'received',role:'admin',requestId:d.requestId,ownerUid:d.uid,
-        date:d.date,bookingAt:epoch(d.at)},now);
+        date:d.date,center:d.center,bookingAt:epoch(d.at)},now);
 }
 
 export function approvalStamp(d){
@@ -300,10 +329,10 @@ export function approvedSlot(before,after,id,now){
 export function planApproval(group,key,settings){
     const cfg=normalizeSettings(settings);
     if(!cfg.member||cfg.memberSince>group.at||!group.slots.length)return null;
-    const details=group.date+' · '+slotLabel(group.slots);
+    const details=venueDetail(group.center,group.date,slotLabel(group.slots));
     const summary='입금 확인이 끝나 예약이 확정되었습니다.';
     return {uid:group.uid,role:'member',kind:'approved',id:idHash('booking-approved:'+key+':'+group.uid),
-        bookingAt:group.at,title:'국제테니스장 예약 확정',bank:'',
+        bookingAt:group.at,center:group.center||'국제',title:venueName(group.center)+' 예약 확정',bank:'',
         body:[details,summary].join('\n').slice(0,240),lockedScreenBody:[details,summary].join(' · ').slice(0,160)};
 }
 
@@ -320,25 +349,25 @@ export function refundBookingSlots(content){
     if(!rows.length||rows.length>100)return [];
     const slots=new Map();
     for(const line of rows){
-        const parts=line.trim().match(/^- (20\d{2}-\d{2}-\d{2}) ([1-8])코트 (\d{1,2}):00(?: \(환불예정: [0-9,]{1,16}원\))?$/);
+        const parts=line.trim().match(/^- (?:(국제|능동|동부|원도심) )?(20\d{2}-\d{2}-\d{2}) ([1-8])코트 (\d{1,2}):00(?: \(환불예정: [0-9,]{1,16}원\))?$/);
         if(!parts)return [];
-        const [,date,c,h]=parts, time=Number(h),court=Number(c);
+        const [,center,date,c,h]=parts, time=Number(h),court=Number(c);
         const dt=new Date(date+'T00:00:00Z');
-        if(!Number.isFinite(dt.getTime())||dt.toISOString().slice(0,10)!==date||time<0||time>23)return [];
-        slots.set(date+':'+court+':'+time,{date,court,time});
+        if(!Number.isFinite(dt.getTime())||dt.toISOString().slice(0,10)!==date||!venueSlotOk(center||'국제',court,time))return [];
+        slots.set((center||'국제')+':'+date+':'+court+':'+time,{...(center?{center}:{}),date,court,time});
     }
     return [...slots.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.court-b.court||a.time-b.time);
 }
 
 export function refundBookingSummary(slots,maxRows=5){
     const grouped=[];
-    for (const {date,court,time} of slots){
+    for (const {date,court,time,center} of slots){
         const g=grouped.at(-1);
-        if(g&&g.date===date&&g.court===court&&g.end===time)g.end=time+1;
-        else grouped.push({date,court,start:time,end:time+1});
+        if(g&&g.date===date&&g.court===court&&g.center===center&&g.end===time)g.end=time+1;
+        else grouped.push({date,center,court,start:time,end:time+1});
     }
     const hh=h=>String(h).padStart(2,'0')+':00';
-    const rows=grouped.slice(0,maxRows).map(({date,court,start,end})=>date+' '+court+'코트 '+hh(start)+'~'+hh(end));
+    const rows=grouped.slice(0,maxRows).map(({date,center,court,start,end})=>(center?venueName(center)+' ':'')+date+' '+court+'코트 '+hh(start)+'~'+hh(end));
     if(grouped.length>maxRows)rows.push('외 '+(grouped.length-maxRows)+'개 시간대');
     return rows.join(' · ');
 }

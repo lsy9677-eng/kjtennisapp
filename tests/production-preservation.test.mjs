@@ -21,31 +21,28 @@ test('reservation policies, stored fields and payment-provider body remain uncha
     assert.match(full,/expiryConsentRequestId: requestId/);
     assert.match(full,/stagedTransfer\?\{transferQuoteWon:/);
     const core=full.split(String.fromCharCode(10))
-        .filter(line=>!['...(uid === "TRANSFER"','? { expiryPolicySinceMs:', 'const expiryTerms = await loadTransferExpiryTerms','const expiryNotice =','...(stagedTransfer?{transferQuoteWon:'].some(prefix=>line.trim().startsWith(prefix)))
+        .filter(line=>!['...(uid === "TRANSFER"','? { expiryPolicySinceMs:', 'const expiryTerms = await loadTransferExpiryTerms','const expiryNotice =','...(stagedTransfer?{transferQuoteWon:', '...(Number.isSafeInteger(unitQuotes[slots.indexOf(slot)])?{unitQuoteWon:'].some(prefix=>line.trim().startsWith(prefix)))
         .join(String.fromCharCode(10))
         .replace('\\n가예약을 신청하시겠습니까?', '로 입금하시겠습니까?').replace('${expiryNotice}', '').replace('saveBook("TRANSFER", expiryTerms, expiryTerms === undefined)','saveBook("TRANSFER")'),base=original('js/booking-core.js');
     const between=(text,start,end)=>text.slice(text.indexOf(start),text.indexOf(end,text.indexOf(start)));
     const normalizeCenter=text=>text.replace(/\bbookingCenter\b/g,'currentCenter');
     assert.equal(normalizeCenter(between(core,'        await validateDailyReservationLimits(attemptMeta);','        await runBookingTransactionWithRetry(')),between(base,'        await validateDailyReservationLimits(attemptMeta);','        await db.runTransaction('));
     assert.equal(normalizeCenter(between(core,'            // 2단계: 충돌 체크','        await logBookingAttempt({ ...attemptMeta, result: \'SUCCESS\'')),between(base,'            // 2단계: 충돌 체크','        await logBookingAttempt({ ...attemptMeta, result: \'SUCCESS\''));
-    assert.equal(between(core,'        if(isAdmin && confirm','/* STEP 17 - reservation save').replace(/await saveBook\("(ADMIN|TRANSFER)"\)/g,'saveBook("$1")'),between(base,'        if(isAdmin && confirm','/* STEP 17 - reservation save'));
+    // Payment provider request fields must remain identical. New venue/price guards
+    // before and after payment are intentional and tested by payment-method-policy.
+    const paymentPayload=text=>between(text,'        IMP.request_pay({','        }, function(rsp) {');
+    assert.equal(paymentPayload(full),paymentPayload(base));
+    assert.match(full,/if\(!unchanged\(\)\|\|!isCardPaymentEnabled\(\)\)/);
+    assert.match(full,/if\(!unchanged\(\)\)return alert/);
 });
-test('refund, cancellation and sharing logic remain unchanged outside list read/presentation changes',()=>{
-    const stripped=source('js/my-reservations.js').replace(/if \(APP_ENV\.isDevelopment\) devEffect\('sms-mock', [^\n]+?\); else /g,'');
-    const withoutListReadAndRendering = value => value
-        .replace(/async function _getMyReservationDocs\(\) \{[\s\S]*?(?=function openMyResList\()/,'')
-        .replace(/async function loadMyResData\(isUpcoming\) \{[\s\S]*?(?=async function openDutchPayModal\()/,'');
-    const beforePush = text => text
-        .replace(/^    if\(typeof queueBookingCancelNotice==='function'\)await queueBookingCancelNotice\(\{ids:(?:targets\.map\(t=>t\.id\)|\[target\.id\])\}\);\n/gm,'')
-        .replace('가승인 취소 요청을 접수할까요?\\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.', '가승인(입금 대기) 상태의 예약입니다.\\n관리자에게 가승인 취소 요청 문자를 보내시겠습니까?')
-        .replace('선택한 ${targets.length}건의 가승인 취소를 요청할까요?\\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.', '선택한 ${targets.length}건은 가승인(입금 대기) 상태입니다.\\n관리자에게 가승인 취소 요청 문자를 보내시겠습니까?');
-    assert.equal(withoutListReadAndRendering(beforePush(stripped)),withoutListReadAndRendering(original('js/my-reservations.js')));
-    const helpers=source('js/booking-helpers.js');
-    for(const fn of ['getSeasonalPricingMatch','getConfiguredPriceInfo','getMatrixPriceBySlot','getPriceForDate','calcPrice']){
-        const start='function '+fn+'(';
-        const segment=s=>{const a=s.indexOf(start);const b=s.indexOf('\n}',a)+2;return s.slice(a,b);};
-        assert.equal(segment(helpers),segment(original('js/booking-helpers.js')),fn);
-    }
+test('refund percentages and legacy sharing methods stay unchanged with venue-aware price and contact routing',()=>{
+    const current=source('js/my-reservations.js'),base=original('js/my-reservations.js');
+    const segment=(text,start,end)=>{const a=text.indexOf(start),b=text.indexOf(end,a);assert.ok(a>=0&&b>a);return text.slice(a,b).split('\n').map(x=>x.trimEnd()).join('\n');};
+    // Only the selected venue and recorded quote change. Refund time thresholds cannot change.
+    assert.equal(segment(current,'    let rate = 0;','/* [수정] 나의 예약 목록'),segment(base,'    let rate = 0;','/* [수정] 나의 예약 목록'));
+    assert.equal(segment(current,'function shareViaSMS(', 'async function getAdminPhoneNumber('),segment(base,'function shareViaSMS(', 'async function getAdminPhoneNumber('));
+    assert.match(current,/getMatrixPriceBySlot\(resDateStr, resTime, isCitizen, center\)/);
+    assert.match(current,/getAdminPhoneNumber\(targets\[0\]\?\.center\|\|'국제'\)/);
 });
 test('production Firebase connector never touches emulator, persistence or SDK auth methods',()=>{
     const c={APP_ENV:{isDevelopment:false}};c.window=c;vm.createContext(c);vm.runInContext(source('js/firebase-environment.js'),c);

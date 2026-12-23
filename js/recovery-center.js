@@ -62,7 +62,7 @@
     for(let i=0;i<chunks.length;i++){
       const ref = db.collection('recovery_chunks').doc(`${CHUNK_PREFIX}${recoveryId}_${String(i).padStart(3,'0')}`);
       await ref.set({
-        recoveryType:'chunk', recoveryId, chunkIndex:i,
+        recoveryType:'chunk', recoveryId, chunkIndex:i, ...actorInfo(),
         items:chunks[i], createdAt:new Date(), createdAtMs:Date.now()
       });
     }
@@ -142,6 +142,7 @@
   async function createManualRecoveryPoint(){
     if(!isAdmin) return alert('관리자만 사용할 수 있습니다.');
     if(recoveryBusy) return;
+    if(typeof canManageSharedMembers==='function' && !canManageSharedMembers()) return alert('전체 복구점은 통합 관리자만 생성할 수 있습니다.');
     if(!confirm('현재 예약 운영 상태의 복구점을 만들까요?\n\n예약, 정기예약, 슬롯잠금, 전역 설정을 저장합니다.')) return;
     recoveryBusy=true;
     const btn=document.getElementById('btnCreateRecoveryPoint');
@@ -170,7 +171,9 @@
   }
 
   async function getRecoveryMetaList(){
-    const snap=await db.collection('recovery_points').where('recoveryType','==','meta').get();
+    let query=db.collection('recovery_points').where('recoveryType','==','meta');
+    if(typeof canManageSharedMembers==='function' && !canManageSharedMembers()) query=query.where('actorUid','==',auth.currentUser.uid);
+    const snap=await query.get();
     const rows=[];
     snap.forEach(doc=>{
       const d=doc.data()||{};
