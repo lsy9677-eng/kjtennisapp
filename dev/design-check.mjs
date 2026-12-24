@@ -123,6 +123,20 @@ await page.evaluate(()=>{centerVisibility=normalizeCenterVisibility({});updateAd
 assert.equal(await page.evaluate(()=>currentCenter),'국제');assert.equal(await page.locator('#centerSel option').count(),1);
 // Scope selectors in the settings modal are independent, with no live data changes.
 await page.evaluate(()=>{currentUser={isAdmin:true,managedCenters:['동부','원도심']};isDeveloperAccount=()=>false;hasDeveloperAccess=()=>false;updateAdminUI();renderVenueAdminTools(true);openModal('modalSet');});
+assert.equal(await page.locator('#venueButtons button').count(),4);
+await page.evaluate(()=>closeModal('modalSet'));
+await page.locator('#venueButtons [data-venue="능동"]').click();
+assert.equal(await page.locator('#venuePreviewReadOnlyHint').isVisible(),true);
+assert.equal(await page.locator('#btnMainBook').isDisabled(),true);
+assert.equal(await page.locator('#inlineBatchControls').isVisible(),false);
+await page.evaluate(()=>paint({center:'능동',court:1,time:10,date:'2030-01-01',status:'BOOKED',name:'합성 개인 이름',phone:'01011111111',uid:'synthetic'},'test','reservations'));
+assert.equal(await page.locator('#c-1-10').textContent(),'예약');
+assert.equal(await page.locator('#c-1-10').getAttribute('data-ph'),null);
+await page.locator('#c-1-10').click();
+assert.equal(await page.locator('#btnMainBook').isDisabled(),true);
+await page.locator('#venueButtons [data-venue="동부"]').click();
+assert.equal(await page.locator('#venuePreviewReadOnlyHint').isVisible(),false);
+await page.evaluate(()=>{renderVenueAdminTools(true);openModal('modalSet')});
 assert.deepEqual(await page.locator('#bulkVenue option').evaluateAll(es=>es.map(e=>e.value)),['동부','원도심']);
 assert.deepEqual(await page.locator('#rangeDeleteVenue option').evaluateAll(es=>es.map(e=>e.value)),['동부','원도심']);
 await page.selectOption('#bulkVenue','동부');assert.equal(await page.locator('#bulkCourts .chk-bulk-court').count(),7);
@@ -131,6 +145,10 @@ await page.selectOption('#bulkVenue','원도심');assert.equal(await page.locato
 await page.selectOption('#rangeDeleteVenue','동부');assert.equal(await page.locator('#bulkVenue').inputValue(),'원도심');assert.equal(await page.locator('#rangeDeleteVenue').inputValue(),'동부');
 assert.equal(await page.locator('#btnGlobalBackup').isVisible(),false);assert.equal(await page.locator('#btnGlobalRestore').isVisible(),false);
 await page.screenshot({path:path.join(output,'scoped-venue-tools.png'),fullPage:true});
+await page.evaluate(()=>{closeModal('modalSet');currentUser={isAdmin:true};isDeveloperAccount=()=>true;hasDeveloperAccess=()=>false;updateAdminUI();});
+assert.equal(await page.locator('#venueButtons button').count(),4);
+await page.locator('#venueButtons [data-venue="원도심"]').click();
+assert.equal(await page.locator('#venuePreviewReadOnlyHint').isVisible(),false);
 await page.evaluate(()=>{closeModal('modalSet');currentUser={isAdmin:true,managedCenters:['국제','능동','동부','원도심']};isDeveloperAccount=()=>true;hasDeveloperAccess=()=>true;updateAdminUI()});
 // Save only one chosen venue to an in-memory settings document; no Firebase write.
 const saved=await page.evaluate(async()=>{

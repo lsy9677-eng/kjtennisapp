@@ -315,6 +315,10 @@ body #centerSel[hidden]{display:none!important;visibility:hidden!important;posit
 @media(prefers-color-scheme:dark){#venueChooser{background:#172033}#btnFavoriteVenue{color:#bfdbfe}}
 body.dark-mode #venueChooser,body.dark #venueChooser{background:#172033}body.dark-mode #btnFavoriteVenue,body.dark #btnFavoriteVenue{color:#bfdbfe}
 body.dark-mode #btnFavoriteVenue[aria-pressed="true"],body.dark #btnFavoriteVenue[aria-pressed="true"]{color:white}
+/* A non-assigned administrator can inspect occupancy but not manage bookings. */
+body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #tabList,body.venue-preview-readonly #inlineBatchControls,body.venue-preview-readonly #btnBatchExec{display:none!important}
+#venuePreviewReadOnlyHint{padding:4px 10px;background:#fff7ed;color:#9a3412;font-size:12px;font-weight:700}
+#venuePreviewReadOnlyHint[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -354,6 +358,7 @@ body.dark-mode #btnFavoriteVenue[aria-pressed="true"],body.dark #btnFavoriteVenu
 <div id="venueButtons" role="group" aria-label="구장 목록"></div>
 <div id="venueFavorite"><span id="venueFavoriteStatus" aria-live="polite">자주 쓰는 구장을 저장할 수 있습니다.</span><button id="btnFavoriteVenue" type="button" onclick="setFavoriteVenue()" aria-label="현재 구장을 기본 구장으로 설정" aria-pressed="false" title="현재 구장을 기본 구장으로 설정">☆ 기본</button></div>
 </nav>
+<div id="venuePreviewReadOnlyHint" role="status" hidden>조회 전용 · 관리 권한은 개발자가 지정합니다.</div>
 <div class="tabs">
 <div class="tab active" onclick="goTab('res')">코트현황</div>
 <div class="tab" id="tabList" onclick="goTab('list')" style="display:none;">예약현황</div>
@@ -1300,9 +1305,9 @@ body.dark-mode #btnFavoriteVenue[aria-pressed="true"],body.dark #btnFavoriteVenu
 <script src="./js/reservation-data.js?v=20261207-court-refresh"></script>
 <script src="./js/auth.js?v=20261223-multivenue"></script>
 <script src="./js/calendar.js?v=20261207-member-cancel"></script>
-<script src="./js/reservation-ui.js?v=20261224-venue-notices"></script>
+<script src="./js/reservation-ui.js?v=20261224-admin-preview"></script>
 <script src="./js/booking-helpers.js?v=20261224-venue-notices"></script>
-<script src="./js/booking-core.js?v=20261224-venue-notices"></script>
+<script src="./js/booking-core.js?v=20261224-admin-preview"></script>
 <script src="./js/recovery-center.js?v=20261223-multivenue"></script>
 <script src="./js/admin-actions.js?v=20261224-venue-notices"></script>
 
@@ -1684,7 +1689,7 @@ function updateAdminUI() {
     }
 
     // Preserve public selection while letting administrators preview every venue.
-    const availableCenters = Object.keys(CENTERS).filter(id => canSelectCenter(id, isAdmin));
+    const availableCenters = Object.keys(CENTERS).filter(id => canPreviewCenter(id, isAdmin));
     const previousCenter = currentCenter;
     sel.replaceChildren(...availableCenters.map(id => {
         const option = document.createElement('option');
@@ -1698,6 +1703,7 @@ function updateAdminUI() {
     txt.style.display = 'none';
     if (sel.value !== previousCenter) changeCenter();
     else renderVenueButtons();
+    syncVenuePreviewAccess();
     if(typeof renderVenueAdminTools==='function')renderVenueAdminTools(false);
     updateBookingContext();
 
@@ -1715,6 +1721,7 @@ function updateAdminUI() {
     }
 }
 function goTab(t) {
+        if(t==='list'&&venuePreviewReadOnly()){t='res';alert('담당 구장의 예약 현황만 관리할 수 있습니다.');}
         document.querySelectorAll('.tab').forEach(e => e.classList.remove('active'));
         document.querySelectorAll('.content-area').forEach(e => e.classList.remove('active'));
         
@@ -3202,7 +3209,7 @@ if (item.theme === 'orange') {
 
 /* ▼▼▼ [수정] 예약 현황 조회 (페이지네이션 적용) ▼▼▼ */
 function loadAllRes(type, isPageMove = false) {
-    if(!isAdmin) return;
+    if(!isAdmin||venuePreviewReadOnly()) return;
     const sentNotice=document.getElementById('openAdminSentNotice');
     if(sentNotice)sentNotice.hidden=false;
     

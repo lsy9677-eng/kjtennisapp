@@ -86,6 +86,29 @@ const CONFIRMED_VENUE_MAPS = {
 if(typeof CENTERS==="object"&&CENTERS)for(const [venue,map] of Object.entries(CONFIRMED_VENUE_MAPS))if(CENTERS[venue])Object.assign(CENTERS[venue],map);
 /* CONFIRMED_VENUE_MAPS_END */
 
+// Preview visibility is separate from reservation-management permissions.
+// An authenticated administrator may inspect all known venues without
+// changing the public-opening flags or gaining new write permission.
+function canPreviewCenter(id,administrator) {
+    return Object.prototype.hasOwnProperty.call(CENTERS,id)&&(administrator===true||canSelectCenter(id,false));
+}
+function venuePreviewReadOnly() {
+    return typeof isAdmin!=='undefined'&&isAdmin===true&&typeof canManageVenue==='function'&&!canManageVenue(currentCenter);
+}
+function syncVenuePreviewAccess() {
+    const readonly=venuePreviewReadOnly();
+    document.body?.classList?.toggle('venue-preview-readonly',readonly);
+    const hint=document.getElementById('venuePreviewReadOnlyHint');
+    if(hint)hint.hidden=!readonly;
+    if(readonly){
+        if(typeof isBatchMode!=='undefined')isBatchMode=false;
+        if(typeof deleteQueue!=='undefined')deleteQueue=[];
+        const toggle=document.getElementById('chkBatchDel');if(toggle)toggle.checked=false;
+        const btn=document.getElementById('btnMainBook');if(btn)btn.disabled=true;
+        if(document.getElementById('view-list')?.classList?.contains('active')&&typeof goTab==='function')goTab('res');
+        const list=document.getElementById('allResList');if(list)list.replaceChildren();
+    }
+}
 // Preference is isolated by account on this browser. A temporarily unavailable
 // favorite never exposes a closed venue or another administrator's venue.
 let venuePreferenceScope = null;
@@ -107,7 +130,7 @@ function resolveVenueSelection(available, previous) {
     return available.includes(previous) ? previous : (available[0] || '');
 }
 function setFavoriteVenue() {
-    if (!canSelectCenter(currentCenter,isAdmin)) return;
+    if (!canPreviewCenter(currentCenter,isAdmin)) return;
     try {
         if (readFavoriteVenue() === currentCenter) localStorage.removeItem(currentVenuePreferenceKey());
         else localStorage.setItem(currentVenuePreferenceKey(),currentCenter);
@@ -119,15 +142,15 @@ function renderVenueButtons() {
     const list=document.getElementById('venueButtons');
     if(!list || typeof list.replaceChildren!=='function') return;
     const favorite=readFavoriteVenue();
-    const available=Object.keys(CENTERS).filter(id=>canSelectCenter(id,isAdmin));
+    const available=Object.keys(CENTERS).filter(id=>canPreviewCenter(id,isAdmin));
     const labels={'국제':'국제','능동':'능동','동부':'동부','원도심':'원도심'};
     list.replaceChildren(...available.map(id=>{
         const btn=document.createElement('button');btn.type='button';btn.dataset.venue=id;
         btn.setAttribute('aria-pressed',String(id===currentCenter));
-        btn.setAttribute('aria-label',CENTERS[id].name+' '+CENTERS[id].courts+'면'+(id===currentCenter?' 선택됨':'')+(id===favorite?' 기본 구장':'')+(!isPublicCenter(id)?' 비공개':''));
+        btn.setAttribute('aria-label',CENTERS[id].name+' '+CENTERS[id].courts+'면'+(id===currentCenter?' 선택됨':'')+(id===favorite?' 기본 구장':'')+(!isPublicCenter(id)?' 비공개':'')+(isAdmin&&typeof canManageVenue==='function'&&!canManageVenue(id)?' 조회 전용':''));
         btn.textContent=(id===currentCenter?'✓ ':'')+(labels[id]||id)+(id===favorite?' ★':'');
         const meta=document.createElement('small');const closed=!isPublicCenter(id);meta.textContent=closed?'🔒':CENTERS[id].courts+'면';if(closed)meta.className='venue-closed-mark';meta.setAttribute('aria-hidden','true');btn.append(meta);
-        btn.onclick=()=>{if(!canSelectCenter(id,isAdmin))return;venuePreferenceApplied=true;if(currentCenter!==id){document.getElementById('centerSel').value=id;changeCenter();}};
+        btn.onclick=()=>{if(!canPreviewCenter(id,isAdmin))return;venuePreferenceApplied=true;if(currentCenter!==id){document.getElementById('centerSel').value=id;changeCenter();}};
         return btn;
     }));
     const status=document.getElementById('venueFavoriteStatus');
@@ -137,10 +160,11 @@ function renderVenueButtons() {
 }
 function changeCenter() {
     const requestedCenter = document.getElementById('centerSel').value;
-    currentCenter = canSelectCenter(requestedCenter, isAdmin) ? requestedCenter :
-        (Object.keys(CENTERS).find(id => canSelectCenter(id, isAdmin)) || '국제');
+    currentCenter = canPreviewCenter(requestedCenter, isAdmin) ? requestedCenter :
+        (Object.keys(CENTERS).find(id => canPreviewCenter(id, isAdmin)) || '국제');
     document.getElementById('centerSel').value = currentCenter;
     renderVenueButtons();
+    syncVenuePreviewAccess();
     stopMemberCancelSelection();
     // Never carry a time/court selection into a different venue.
     selected = [];
@@ -704,6 +728,7 @@ async function submitMemberCancelSelection(){
 function onCellClick(e) {
     const el = e.target.closest('.data-cell');
     if(!el) return;
+    if(venuePreviewReadOnly())return;
     if(memberCancelModeCurrent()){toggleMemberCancelCell(el);return;}
 
     const c = parseInt(el.dataset.c);
@@ -797,6 +822,7 @@ function validateSelection() {
     const selCnt = document.getElementById('selCnt');
     const btn = document.getElementById('btnMainBook');
 
+    if(venuePreviewReadOnly()){selected=[];selCnt.innerText=0;btn.disabled=true;updateSelectionSummary();return;}
     selCnt.innerText = selected.length;
     updateSelectionSummary();
 
@@ -895,6 +921,15 @@ function paint(d, id, coll) {
         el.classList.add('booked');
     }
 
+    if(venuePreviewReadOnly()){
+        // Availability can be inspected, but no personal names, contacts or
+        // approval identities are rendered for a venue outside the admin scope.
+        for(const key of ['id','coll','info','ph','memberOwner','memberDate','memberCenter','memberStamp','adminBatchIdentity','approvalIdentity'])delete el.dataset[key];
+        el.dataset.status=d.status||'';
+        const label=d.status==='PENDING'?'대기':d.status==='BLOCKED'?'예약불가':d.status==='FIXED'||coll==='recurring'?'정기':'예약';
+        el.innerHTML='<div class="orb '+statusClass+'">'+label+'</div>';
+        return;
+    }
     el.dataset.id = id;
     el.dataset.coll = coll;
     el.dataset.info = d.name;

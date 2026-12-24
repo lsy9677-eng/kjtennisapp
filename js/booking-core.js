@@ -190,6 +190,7 @@ function fallbackCopyAccount(text) {
 /* ▼▼▼ [수정] 예약창 열기 (요일 선택 제한 해제: 월~일 전체 표시) ▼▼▼ */
 /* [수정] 예약 팝업 열기 (관리자 전화번호 undefined 방지) */
 function openBook() {
+    if(typeof venuePreviewReadOnly==='function'&&venuePreviewReadOnly())return alert('조회 전용 구장입니다.');
     if(!isAdmin && !currentUser) {
         alert("로그인이 필요합니다.");
         openModal('modalLogin');
