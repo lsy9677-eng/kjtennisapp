@@ -1,6 +1,6 @@
 {
-  "name": "김해시테니스협회 예약",
-  "short_name": "김해테니스",
+  "name": "김해시 테니스장 예약",
+  "short_name": "김해테니스 예약",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f4f6fa",
@@ -22,6 +22,6 @@
   "id": "/",
   "scope": "/",
   "lang": "ko",
-  "description": "김해시테니스협회 테니스장 예약과 내 예약 확인",
+  "description": "김해시테니스협회 운영 테니스장 예약과 내 예약 확인",
   "prefer_related_applications": false
 }
