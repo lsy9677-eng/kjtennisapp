@@ -55,6 +55,17 @@ await page.click('#btnCalendarFold');assert.equal(await page.locator('#calendarW
 await page.evaluate(()=>{currentUser={isAdmin:true,managedCenters:['국제','능동','동부','원도심']};isAdmin=true;hasDeveloperAccess=()=>true;isDeveloperAccount=()=>true;updateAdminUI();});
 assert.equal(await page.locator('#centerSel option').count(),4);
 assert.equal(await page.locator('#venueButtons button').count(),4);
+assert.equal(await page.locator('#centerSel').isVisible(),false);
+assert.equal(await page.locator('header #centerSel').count(),0);
+for(const width of [320,360,390,820,1440]){
+ await page.setViewportSize({width,height:780});
+ const layout=await page.evaluate(()=>({navHeight:document.getElementById('venueChooser').getBoundingClientRect().height,navWidth:document.documentElement.scrollWidth,rows:[...document.querySelectorAll('#venueButtons button,#btnFavoriteVenue')].map(e=>Math.round(e.getBoundingClientRect().top)),fits:[...document.querySelectorAll('#venueButtons button,#btnFavoriteVenue')].every(e=>e.scrollWidth<=e.clientWidth+1)}));
+ assert.ok(layout.navHeight<=46,JSON.stringify(layout));assert.equal(layout.navWidth,width);assert.ok(Math.max(...layout.rows)-Math.min(...layout.rows)<=2);assert.ok(layout.fits,JSON.stringify(layout));
+}
+await page.setViewportSize({width:360,height:780});
+await page.screenshot({path:path.join(output,'compact-venue-admin.png')});
+await page.setViewportSize({width:390,height:844});
+
 await page.locator('#venueButtons [data-venue="능동"]').click();
 assert.equal(await page.locator('#venueButtons [data-venue="능동"]').getAttribute('aria-pressed'),'true');
 await page.click('#btnFavoriteVenue');
@@ -77,7 +88,7 @@ for(const [id,account] of [['국제','111-111-111'],['능동','222-222-222'],['�
 for(const [id,count] of [['능동',8],['원도심',4],['동부',7]]){
  await page.evaluate(()=>{selected=[{c:8,t:10}];document.getElementById('btnMainBook').disabled=false;});
  const previousDate=await page.locator('#hiddenDate').inputValue();
- await page.selectOption('#centerSel',id);
+ await page.locator('#venueButtons [data-venue="'+id+'"]').click();
  assert.equal(await page.locator('.head-court').count(),count);
  assert.equal(await page.locator('.chk-bulk-court').count(),count);
  assert.equal(await page.locator('#hiddenDate').inputValue(),previousDate);
@@ -91,7 +102,7 @@ for(const [id,count] of [['능동',8],['원도심',4],['동부',7]]){
 await page.evaluate(()=>{centerVisibility=normalizeCenterVisibility({'능동':true});centerPublicationApprovals={'능동':true};currentUser=null;isAdmin=false;updateAdminUI();});
 assert.deepEqual(await page.locator('#centerSel option').evaluateAll(es=>es.map(e=>e.value)),['국제','능동']);
 assert.equal(await page.evaluate(()=>currentCenter),'국제');
-await page.selectOption('#centerSel','능동');assert.equal(await page.locator('.head-court').count(),8);
+await page.locator('#venueButtons [data-venue="능동"]').click();assert.equal(await page.locator('.head-court').count(),8);
 await page.evaluate(()=>{centerVisibility=normalizeCenterVisibility({});updateAdminUI();});
 assert.equal(await page.evaluate(()=>currentCenter),'국제');assert.equal(await page.locator('#centerSel option').count(),1);
 // Scope selectors in the settings modal are independent, with no live data changes.

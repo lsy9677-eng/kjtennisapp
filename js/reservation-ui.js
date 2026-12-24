@@ -126,14 +126,14 @@ function renderVenueButtons() {
         btn.setAttribute('aria-pressed',String(id===currentCenter));
         btn.setAttribute('aria-label',CENTERS[id].name+' '+CENTERS[id].courts+'면'+(id===currentCenter?' 선택됨':'')+(id===favorite?' 기본 구장':'')+(!isPublicCenter(id)?' 비공개':''));
         btn.textContent=(id===currentCenter?'✓ ':'')+(labels[id]||id)+(id===favorite?' ★':'');
-        const meta=document.createElement('small');meta.textContent=CENTERS[id].courts+'면'+(!isPublicCenter(id)?' · 비공개':'');btn.append(meta);
+        const meta=document.createElement('small');const closed=!isPublicCenter(id);meta.textContent=closed?'🔒':CENTERS[id].courts+'면';if(closed)meta.className='venue-closed-mark';meta.setAttribute('aria-hidden','true');btn.append(meta);
         btn.onclick=()=>{if(!canSelectCenter(id,isAdmin))return;venuePreferenceApplied=true;if(currentCenter!==id){document.getElementById('centerSel').value=id;changeCenter();}};
         return btn;
     }));
     const status=document.getElementById('venueFavoriteStatus');
     const action=document.getElementById('btnFavoriteVenue');
     if(status)status.textContent=available.includes(favorite)?'★ 기본: '+favorite+' (이 기기)':favorite?'기본 구장을 현재 이용할 수 없습니다.':'자주 쓰는 구장을 기본으로 저장하세요.';
-    if(action){action.disabled=!available.includes(currentCenter);action.textContent=favorite===currentCenter?'★ 기본 해제':'☆ '+currentCenter+' 기본 설정';}
+    if(action){const active=favorite===currentCenter;action.disabled=!available.includes(currentCenter);action.textContent=active?'★ 기본':'☆ 기본';action.setAttribute('aria-pressed',String(active));const label=active?currentCenter+' 기본 구장 해제':currentCenter+' 기본 구장 설정';action.title=label;action.setAttribute('aria-label',label);}
 }
 function changeCenter() {
     const requestedCenter = document.getElementById('centerSel').value;
