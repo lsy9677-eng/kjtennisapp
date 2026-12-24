@@ -57,7 +57,7 @@ function callable({prefs={admin:true},adminIds=['admin'],uid='member'}={}){
     // Firestore refs are objects in production; normalize only the mock receipt ref.
     const get=tx.get.bind(tx),set=tx.set.bind(tx);
     tx.get=ref=>get(ref?.value??ref);tx.set=(ref,d)=>set(ref?.value??ref,d);
-    ctx.db={runTransaction:f=>f(tx),collection:n=>({doc:id=>n+'/'+id,where:()=>({limit:()=>n==='users'?'admins':'pending'})})};
+    ctx.db={runTransaction:f=>f(tx),collection:n=>({doc:id=>n+'/'+id,where:()=>n==='users'?'admins':({limit:()=>'pending'})})};
     vm.createContext(ctx);vm.runInContext('async function run(data){switch(data.action){'+source.slice(start,end)+'}}',ctx);
     return {run:ctx.run,writes,staged};
 }

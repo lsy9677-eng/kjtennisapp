@@ -507,11 +507,8 @@ async function getMemberGridCancelTarget(item,mode){
 }
 async function requestPendingMemberCancellation(targets){
     if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:targets.map(t=>t.id)});
-    const adminPhone=await getAdminPhoneNumber(targets[0]?.center||currentCenter);
-    const msg=`[가예약 일괄 취소 요청]\n신청자: ${currentUser?.name||'회원'}\n${buildCancelDetailText(targets)}`;
-    const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
-    const link='sms:'+adminPhone+(isIOS?'&':'?')+'body='+encodeURIComponent(msg);
-    if(APP_ENV.isDevelopment)devEffect('sms-mock',link);else location.href=link;
+    const msg='[가예약 일괄 취소 요청]\n신청자: '+(currentUser?.name||'회원')+'\n'+buildCancelDetailText(targets);
+    await openVenueAdminSms(targets[0]?.center,msg);
 }
 let memberCancelMode=null;
 const memberCancelDate=()=>document.getElementById('hiddenDate').value;

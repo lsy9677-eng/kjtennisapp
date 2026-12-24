@@ -1294,17 +1294,17 @@ body.dark-mode #btnFavoriteVenue[aria-pressed="true"],body.dark #btnFavoriteVenu
 </div>
 <script src="./js/firebase-environment.js"></script>
 <script src="./js/config.js?v=20261223-multivenue"></script>
-<script src="./js/venue-policy.js?v=20261224-venue-account"></script>
+<script src="./js/venue-policy.js?v=20261224-venue-notices"></script>
 <script src="./js/utils.js?v=20260619-step20"></script>
 <script src="./js/policy-settings.js?v=20260716-policy-v1"></script>
 <script src="./js/reservation-data.js?v=20261207-court-refresh"></script>
 <script src="./js/auth.js?v=20261223-multivenue"></script>
 <script src="./js/calendar.js?v=20261207-member-cancel"></script>
-<script src="./js/reservation-ui.js?expiry-guard=1&v=20261224-compact-venue"></script>
-<script src="./js/booking-helpers.js?v=20261223-multivenue"></script>
-<script src="./js/booking-core.js?v=20261224-venue-account"></script>
+<script src="./js/reservation-ui.js?v=20261224-venue-notices"></script>
+<script src="./js/booking-helpers.js?v=20261224-venue-notices"></script>
+<script src="./js/booking-core.js?v=20261224-venue-notices"></script>
 <script src="./js/recovery-center.js?v=20261223-multivenue"></script>
-<script src="./js/admin-actions.js?expiry-guard=1&v=20261223-multivenue"></script>
+<script src="./js/admin-actions.js?v=20261224-venue-notices"></script>
 
 <script>
 /* step20-release-candidate: admin settings, my reservations, booking core separated; release candidate generated. */
@@ -2830,6 +2830,7 @@ let myChart = null; // 차트 객체 전역 변수
     const d = doc.data();
     window.venuePolicies=d.venuePolicies||{};
     window.venueBankAccounts=d.venueBankAccounts||{};
+    window.venueContactPhones=d.venueContactPhones||{};
     if(d.prices) { prices=[]; for(let i=0; i<4; i++) prices.push([d.prices[i*2], d.prices[i*2+1]]); }
     if(d.adminPhone) admPh = d.adminPhone;
     if(d.adminDefaultName !== undefined) adminDefaultName = (d.adminDefaultName || '').trim() || '관리자';
@@ -3922,10 +3923,10 @@ let scoreChart = null;
 </script>
 <script src="./js/admin-settings.js?v=20261223-multivenue"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261223-multivenue"></script>
-<script src="./js/booking-push.js?v=20261223-multivenue"></script>
+<script src="./js/booking-push.js?v=20261224-venue-notices"></script>
 <script src="./js/member-manager.js?v=20261223-multivenue"></script>
-<script src="./js/my-reservations.js?v=20261223-multivenue"></script>
-<script src="./js/deposit-notice.js?v=20261223-multivenue"></script>
+<script src="./js/my-reservations.js?v=20261224-venue-notices"></script>
+<script src="./js/deposit-notice.js?v=20261224-venue-notices"></script>
 <script src="./js/board.js?v=20261223-multivenue"></script>
 <script src="./js/notice-popup.js?v=20260813-court-time-popup-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">

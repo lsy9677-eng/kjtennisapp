@@ -632,29 +632,33 @@ async function maybeAutoBlockUser(uid) {
     }, { merge: true });
 }
 
-function sendSmsToAdmin(name, phone, date, times, method, amount) {
-        // 1. 보낼 메시지 내용 구성
-        const msgBody = `[테니스장 예약알림]
-예약자: ${name}
-날짜: ${date}
-예약: ${times}
-금액: ${amount}원
-결제: ${method}
-확인 부탁드립니다.`;
-
-        // 2. 아이폰(iOS)인지 안드로이드인지 확인
-        const userAgent = navigator.userAgent.toLowerCase();
-        const isIOS = /iphone|ipad|ipod/.test(userAgent);
-        
-        // 3. 운영체제에 맞는 구분자 선택 (아이폰은 &, 안드로이드는 ?)
-        const separator = isIOS ? '&' : '?';
-        
-        // 4. 문자 링크 생성 (특수문자 깨짐 방지를 위해 encodeURIComponent 사용)
-        const smsLink = `sms:${admPh}${separator}body=${encodeURIComponent(msgBody)}`;
-        
-        // 5. 문자 앱 실행
-        if (APP_ENV.isDevelopment) devEffect('sms-mock', smsLink); else location.href = smsLink;
+// Administrator SMS uses the actual reservation venue, not the header.
+async function openVenueAdminSms(center, message) {
+    const actor=typeof currentUser!=='undefined'?currentUser?.uid:null;
+    const mobile=await getAdminPhoneNumber(center);
+    if(actor&&(typeof currentUser==='undefined'||currentUser?.uid!==actor))return false;
+    if(!mobile){alert('해당 구장의 문자 연락처가 확인되지 않습니다. 앱 알림·예약내역에서 확인해 주세요.');return false;}
+    const separator=/iphone|ipad|ipod/i.test(navigator.userAgent)?'&':'?';
+    const venue=typeof CENTERS==='object'&&CENTERS[center]?CENTERS[center].name:center+'테니스장';
+    const smsLink='sms:'+mobile+separator+'body='+encodeURIComponent('['+venue+']\n'+message);
+    if (APP_ENV.isDevelopment) devEffect('sms-mock',smsLink);
+    else {
+        document.getElementById('venueAdminSmsPreview')?.remove();
+        const dialog=document.createElement('dialog');dialog.id='venueAdminSmsPreview';
+        dialog.style.cssText='width:min(92vw,420px);border:1px solid #94a3b8;border-radius:12px;padding:16px;color:#172554;background:#fff';
+        const title=document.createElement('h3');title.textContent=venue+' 문자 보내기';
+        const recipient=document.createElement('p');recipient.textContent='받는 번호: '+mobile;
+        const body=document.createElement('p');body.textContent=message;body.style.whiteSpace='pre-wrap';
+        const open=document.createElement('a');open.href=smsLink;open.textContent='문자 앱 열기';open.className='btn-full bg-blue';
+        const close=document.createElement('button');close.type='button';close.textContent='닫기';close.className='account-secondary';close.onclick=()=>dialog.close();
+        dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.append(title,recipient,body,open,close);document.body.append(dialog);dialog.showModal();
     }
+    return true;
+}
+async function sendSmsToAdmin(name, phone, date, times, method, amount, center) {
+    const msgBody = '[테니스장 예약알림]\n예약자: '+name+'\n날짜: '+date+'\n예약: '+times+'\n금액: '+amount+'원\n결제: '+method+'\n확인 부탁드립니다.';
+    return openVenueAdminSms(center,msgBody);
+}
 
 function isWeekendOrHoliday(dateStr) {
     const dt = new Date(dateStr);

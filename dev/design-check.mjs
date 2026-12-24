@@ -55,6 +55,22 @@ await page.click('#btnCalendarFold');assert.equal(await page.locator('#calendarW
 await page.evaluate(()=>{currentUser={isAdmin:true,managedCenters:['국제','능동','동부','원도심']};isAdmin=true;hasDeveloperAccess=()=>true;isDeveloperAccount=()=>true;updateAdminUI();});
 assert.equal(await page.locator('#centerSel option').count(),4);
 assert.equal(await page.locator('#venueButtons button').count(),4);
+await page.evaluate(async()=>{const old=getAdminPhoneNumber; getAdminPhoneNumber=async()=> '01011110001';try{await openVenueAdminSms('동부','모의 취소 안내');}finally{getAdminPhoneNumber=old;}});
+assert.equal(await page.locator('#venueAdminSmsPreview').isVisible(),true);
+assert.match(await page.locator('#venueAdminSmsPreview a').getAttribute('href'),/^sms:01011110001/);
+assert.match(await page.locator('#venueAdminSmsPreview').textContent(),/동부\s*테니스장/);
+await page.locator('#venueAdminSmsPreview button').click();
+await page.locator('#venueAdminSmsPreview').waitFor({state:'detached'});
+await page.evaluate(()=>{renderVenuePolicySettings();openModal('modalSet');});
+assert.equal(await page.locator('#venueContactPanel').isVisible(),true);
+assert.equal(await page.locator('#vcpCenter option').count(),4);
+await page.selectOption('#vcpCenter','동부');
+await page.selectOption('#vcpMode','custom');
+await page.fill('#vcpPhone','not-a-phone');
+await page.click('#vcpSave');
+assert.match(await page.locator('#vbaStatus, #vcpStatus').allTextContents().then(a=>a.join(' ')),/올바른 휴대전화/);
+await page.evaluate(()=>closeModal('modalSet'));
+
 assert.equal(await page.locator('#centerSel').isVisible(),false);
 assert.equal(await page.locator('header #centerSel').count(),0);
 for(const width of [320,360,390,820,1440]){

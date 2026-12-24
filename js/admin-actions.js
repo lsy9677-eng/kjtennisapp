@@ -1036,17 +1036,21 @@ async function processUserCancel(mode) {
         return;
     }
 
+    const targetCenter=target.center||String(target.id).split("_")[0];
+    if(!["국제","능동","동부","원도심"].includes(targetCenter))return alert("예약 구장을 확인할 수 없습니다.");
     // 최신 DB 상태를 기준으로 판단해야 승인 후에도 가승인 취소 문자로 잘못 나가지 않습니다.
     async function getLatestReservationStatus(item) {
         try {
             const ref = db.collection(item.coll || 'reservations').doc(item.id);
-            const doc = await ref.get();
+            const doc = await ref.get({source:"server"});
             if (doc.exists) {
                 const d = doc.data() || {};
                 return {
                     id: doc.id,
                     coll: item.coll || 'reservations',
                     date: d.date || item.date,
+                    center: d.center || targetCenter,
+                    unitQuoteWon: d.unitQuoteWon,
                     time: d.time !== undefined ? d.time : item.time,
                     court: d.court !== undefined ? d.court : item.court,
                     status: d.status || item.status || 'BOOKED',
@@ -1057,12 +1061,7 @@ async function processUserCancel(mode) {
         } catch (e) {
             console.warn('예약 최신 상태 확인 실패:', e);
         }
-        return {
-            ...item,
-            status: item.status || target.status || 'UNKNOWN',
-            name: target.name || (currentUser ? currentUser.name : '회원'),
-            phone: target.phone || (currentUser ? currentUser.phone : '')
-        };
+        return null; // no stale status or contact fallback
     }
 
     // 1. 취소 대상 목록 확보
@@ -1080,7 +1079,7 @@ async function processUserCancel(mode) {
         const snap = await db.collection("reservations")
             .where("date", "==", target.date)
             .where("phone", "==", target.phone)
-            .where("center", "==", currentCenter)
+            .where("center", "==", targetCenter)
             .get();
 
         const latestPromises = [];
@@ -1102,6 +1101,7 @@ async function processUserCancel(mode) {
     }
 
     // 삭제/취소된 문서 등은 제외
+    if(targetList.some(item=>!item||item.center!==targetCenter))return alert('예약 구장 또는 최신 상태를 확인할 수 없습니다. 다시 시도해 주세요.');
     targetList = targetList.filter(item => item && item.id && item.status !== 'CANCELED');
 
     if (targetList.length === 0) return alert("취소할 내역이 없습니다.");
@@ -1127,7 +1127,6 @@ async function processUserCancel(mode) {
     if (!confirm("가승인 취소 요청을 접수할까요?\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.")) return;
     if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:targetList.map(t=>t.id)});
 
-    const adminPhone = await getAdminPhoneNumber();
     const userName = currentUser ? currentUser.name : "회원";
 
     let details = "";
@@ -1140,8 +1139,7 @@ async function processUserCancel(mode) {
 
     const msgBody = `[가승인 취소 요청]\n신청자: ${userName}\n\n${details}\n위 가승인 예약을 취소해 주세요.`;
 
-    const isIOS = /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
-    if (APP_ENV.isDevelopment) devEffect('sms-mock', `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`); else location.href = `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`;
+    await openVenueAdminSms(targetCenter,msgBody);
 }
 
 let adminBatchGridScope = "";

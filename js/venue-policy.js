@@ -20,13 +20,23 @@ function getVenuePolicy(center) {
         if (!validateVenuePolicy(entry)) throw new Error('구장별 운영 설정이 올바르지 않습니다. 관리자에게 문의해 주세요.');
         policy={ ...global, ...entry, prices: Array.from({length:4}, (_,i) => entry.prices.slice(i*2,i*2+2)) };
     }
+    const contacts=window.venueContactPhones;
+    if(contacts&&Object.prototype.hasOwnProperty.call(contacts,id)){
+        const entry=contacts[id];
+        policy={...policy,adminPhone:entry?.mode==='shared'?global.adminPhone:entry?.mode==='custom'?normalizeVenuePhone(entry.phone):''};
+    }
     // Separate account routing from shared/custom pricing and operating hours.
     const accountMap=window.venueBankAccounts;
     const account=accountMap && Object.prototype.hasOwnProperty.call(accountMap,id)?accountMap[id]:null;
     if (account && validVenueBankAccount(account)) return {...policy,bankName:account.bankName,bankAccount:account.bankAccount};
     // Never fall back to the international account for another venue.
-    if (account || (id !== '국제' && policy.mode !== 'custom')) return {...policy,bankName:'입금계좌 설정 확인 필요',bankAccount:''};
+    if ((accountMap&&Object.prototype.hasOwnProperty.call(accountMap,id)) || (id !== '국제' && policy.mode !== 'custom')) return {...policy,bankName:'입금계좌 설정 확인 필요',bankAccount:''};
     return policy;
+}
+function normalizeVenuePhone(value) {
+    if(typeof value!=='string'||!/^[0-9 -]+$/.test(value))return '';
+    const phone=value.replace(/[ -]/g,'');
+    return /^01[016789][0-9]{7,8}$/.test(phone)&&!/^0100+$/.test(phone)?phone:'';
 }
 function validVenueBankAccount(account) {
     return !!account && typeof account.bankName==='string' && account.bankName.trim().length>0 && account.bankName.length<=120 &&
@@ -130,6 +140,7 @@ function renderVenuePolicySettings() {
                 const note=document.createElement('p');note.textContent='입금계좌는 별도의 구장별 계좌 설정을 사용합니다.';fields.append(note);
             }
             field('vpPhone','관리자 연락처',policy.adminPhone);
+            if(window.venueContactPhones?.[centerEl.value]){document.getElementById('vpPhone').readOnly=true;const note=document.createElement('p');note.textContent='관리자 연락처는 별도의 구장별 문자 연락처 설정을 사용합니다.';fields.append(note);}
             field('vpCard','공통 카드결제 시스템 이용',policy.useCardPay,'checkbox');
             const hint=document.createElement('p');hint.textContent='별도 설정은 입력한 구장 요금으로 적용합니다. 공통 계절별 요금은 적용하지 않습니다.';
             fields.append(hint);
@@ -166,6 +177,7 @@ function renderVenuePolicySettings() {
     };
     refresh();
     renderVenueBankAccountSettings(panel);
+    renderVenueContactSettings(panel);
 }
 function renderVenueBankAccountSettings(anchor) {
     let panel=document.getElementById('venueBankAccountPanel');
@@ -198,6 +210,34 @@ function renderVenueBankAccountSettings(anchor) {
             });
             await loadConfig(true);syncVenuePaymentDisplay();status.textContent='저장 완료';
         }catch(err){status.textContent='저장 실패: '+err.message;}
+        finally{save.disabled=false;sel.disabled=false;}
+    };
+}
+
+function renderVenueContactSettings(anchor) {
+    let panel=document.getElementById('venueContactPanel');
+    const allowed=typeof canManageSharedAdministration==='function'&&canManageSharedAdministration();
+    if(!panel&&allowed){
+        panel=document.createElement('section');panel.id='venueContactPanel';panel.className='center-settings-panel';
+        panel.innerHTML='<h3>구장별 관리자 문자 연락처</h3><p>공통 번호를 유지하거나 구장별로 다른 번호를 지정합니다. 회원의 문자 앱을 열며 자동 발송하지 않습니다.</p><div class="inp-row"><label for="vcpCenter">대상 구장</label><select id="vcpCenter"></select></div><div class="inp-row"><label for="vcpMode">연락처 방식</label><select id="vcpMode"><option value="shared">공통 번호 사용</option><option value="custom">구장별 번호 사용</option></select></div><div class="inp-row"><label for="vcpPhone">휴대전화 번호</label><input id="vcpPhone" maxlength="20" inputmode="tel"></div><p id="vcpStatus" role="status"></p><button type="button" class="btn-full bg-blue" id="vcpSave">구장 연락처 저장</button>';
+        anchor.after(panel);
+    }
+    if(!panel)return;
+    panel.hidden=!allowed;if(!allowed)return;
+    const sel=document.getElementById('vcpCenter'),mode=document.getElementById('vcpMode'),phone=document.getElementById('vcpPhone'),save=document.getElementById('vcpSave'),status=document.getElementById('vcpStatus');
+    const previous=sel.value;
+    sel.replaceChildren(...Object.keys(CENTERS).map(id=>{const o=document.createElement('option');o.value=id;o.textContent=CENTERS[id].name;return o;}));
+    sel.value=Object.keys(CENTERS).includes(previous)?previous:currentCenter;
+    const fill=()=>{const custom=window.venueContactPhones?.[sel.value],legacy=window.venuePolicies?.[sel.value];mode.value=custom?.mode==='custom'||(!custom&&legacy?.mode==='custom')?'custom':'shared';phone.value=mode.value==='custom'?(custom?.phone||legacy?.adminPhone||''):admPh;phone.disabled=mode.value==='shared';status.textContent='';};
+    sel.onchange=fill;mode.onchange=()=>{phone.disabled=mode.value==='shared';if(phone.disabled)phone.value=admPh;};fill();
+    save.onclick=async()=>{
+        if(!canManageSharedAdministration())return;
+        const id=sel.value,candidate=mode.value==='shared'?{mode:'shared'}:{mode:'custom',phone:normalizeVenuePhone(phone.value)};
+        if(candidate.mode==='custom'&&!candidate.phone){status.textContent='올바른 휴대전화 번호를 입력해 주세요.';return;}
+        if(!confirm(CENTERS[id].name+' 문자 연락처를 '+(candidate.mode==='shared'?'공통 번호':candidate.phone)+'로 저장할까요?'))return;
+        save.disabled=true;sel.disabled=true;status.textContent='저장 중…';
+        try{await db.collection('settings').doc('global').update(new firebase.firestore.FieldPath('venueContactPhones',id),candidate);await loadConfig(true);status.textContent='저장 완료';}
+        catch(err){status.textContent='저장 실패: '+err.message;}
         finally{save.disabled=false;sel.disabled=false;}
     };
 }

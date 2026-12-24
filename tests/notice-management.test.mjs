@@ -1,5 +1,5 @@
 import test from 'node:test';
-import {validVenueSlotId} from '../push-server/core.mjs';
+import {validVenueSlotId,bankForReceivedNotice} from '../push-server/core.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
@@ -36,7 +36,7 @@ function inbox({uid='member',admin=false}={}){
     };
     const context={
         Date:class extends Date{static now(){return Date.parse('2026-12-07T07:35:00Z');}},
-        db:{batch:()=>({delete:ref=>deleted.push(ref.path??ref),commit:async()=>{}})},
+        bankForReceivedNotice,db:{doc:()=>({get:async()=>({data:()=>({bankName:'테스트은행',bankAccount:'111-111-111'})})}),batch:()=>({delete:ref=>deleted.push(ref.path??ref),commit:async()=>{}})},
         noticeUsers:{doc:()=>({get:async()=>({data:()=>profile}),set:async d=>Object.assign(profile,d)})},
         inboxFor:id=>from(id===uid?rows:[]),adminRole:async id=>id===uid&&admin,noticeIdOk:()=>true,HttpsError:Error,FieldValue:{serverTimestamp:()=>42},
     };

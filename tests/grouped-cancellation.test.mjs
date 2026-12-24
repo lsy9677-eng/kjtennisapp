@@ -29,7 +29,9 @@ test('one admin summary, separate members, and no leaking other members schedule
     assert.doesNotMatch(n.A.body,/4코트|16~17시/);
     assert.doesNotMatch(n.B.body,/1코트|2코트|12-09/);
     assert.equal(planGroupedCancellation(rows,'click',at,{member:false,admin:true,adminSince:at+1},['staff']).length,0);
-    assert.equal(planGroupedCancellation(rows,'click',at,prefs,['A']).filter(x=>x.uid==='A').length,1);
+    const ownAndStaff=planGroupedCancellation(rows,'click',at,prefs,['A']).filter(x=>x.uid==='A');
+    assert.equal(ownAndStaff.length,2);assert.notEqual(ownAndStaff[0].id,ownAndStaff[1].id);
+    assert.match(ownAndStaff.find(x=>x.role==='admin').body,/예약자: B/);assert.doesNotMatch(ownAndStaff.find(x=>x.role==='member').body,/예약자: B/);
 });
 test('browser atomically stages an operation marker with exactly the same slot keys as the server',async()=>{
     const script=fs.readFileSync(new URL('../js/admin-actions.js',import.meta.url),'utf8');

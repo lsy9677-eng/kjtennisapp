@@ -237,11 +237,15 @@
             if(!found.some(row=>row.id===id))throw Error('가예약 상태가 바뀌었어요. 내 예약에서 다시 확인해 주세요.');
             const schedule=formatCourtTimeSummary(found.map(({d})=>({court:d.court,time:d.time})));
             const link=await encodeLink(seed);
-            if(typeof loadConfig==='function')await loadConfig().catch(()=>{});
+            let phone='';
+            if(typeof getAdminPhoneNumber==='function')phone=await getAdminPhoneNumber(seed.center);
+            else {
+                if(typeof loadConfig==='function')await loadConfig().catch(()=>{});
+                const paymentPolicy=typeof getVenuePolicy==='function'?getVenuePolicy(seed.center):{adminPhone:admPh};
+                phone=String(paymentPolicy.adminPhone||'').replace(/[^0-9]/g,'');
+            }
             if(!still())return;
-            const paymentPolicy=typeof getVenuePolicy==='function'?getVenuePolicy(seed.center):{adminPhone:admPh};
-            const phone=String(paymentPolicy.adminPhone||'').replace(/[^0-9]/g,'');
-            const validPhone=/^0[0-9]{8,10}$/.test(phone)&&!/^0100+$/.test(phone);
+            const validPhone=/^01[016789][0-9]{7,8}$/.test(phone)&&!/^0100+$/.test(phone);
             const original=found.length===seed.requestSlotCount&&amountOK(seed.transferQuoteWon)&&found.every(({d})=>d.transferQuoteWon===seed.transferQuoteWon);
             const key=clientReportKey(seed);
             preview={uid,name:cleanName(seed.name)||'예약 회원',center:seed.center,date:seed.date,schedule,link,phone:validPhone?phone:'',

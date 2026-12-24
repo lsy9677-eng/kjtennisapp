@@ -801,7 +801,7 @@ async function performBookingSave(uid, expiryTerms, expiryLookupUnavailable) {
         }else if(!isAdmin) {
             setTimeout(() => {
                 if(confirm('가예약이 완료되었습니다.\n관리자에게 예약 내역 승인문자를 보내시겠습니까?')) {
-                    sendSmsToAdmin(bkName, bkPhone, date, courtTimeStr, payMethod, amt);
+                    void sendSmsToAdmin(bkName, bkPhone, date, courtTimeStr, payMethod, amt, bookingCenter);
                 }
             }, 1000);
         }

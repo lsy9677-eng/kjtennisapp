@@ -42,7 +42,7 @@ test('refund percentages and legacy sharing methods stay unchanged with venue-aw
     assert.equal(segment(current,'    let rate = 0;','/* [수정] 나의 예약 목록'),segment(base,'    let rate = 0;','/* [수정] 나의 예약 목록'));
     assert.equal(segment(current,'function shareViaSMS(', 'async function getAdminPhoneNumber('),segment(base,'function shareViaSMS(', 'async function getAdminPhoneNumber('));
     assert.match(current,/getMatrixPriceBySlot\(resDateStr, resTime, isCitizen, center\)/);
-    assert.match(current,/getAdminPhoneNumber\(targets\[0\]\?\.center\|\|'국제'\)/);
+    assert.match(current,/openVenueAdminSms\(targets\[0\]\?\.center,msgBody\)/);
 });
 test('production Firebase connector never touches emulator, persistence or SDK auth methods',()=>{
     const c={APP_ENV:{isDevelopment:false}};c.window=c;vm.createContext(c);vm.runInContext(source('js/firebase-environment.js'),c);

@@ -11,7 +11,24 @@ export const venueForSlotId=id=>validVenueSlotId(id)?id.split('_')[0]:null;
 export function managedVenueIds(profile,developer=false){
     if(profile?.isAdmin!==true)return [];
     if(developer)return Object.keys(VENUE_COURTS);
-    return Array.isArray(profile.managedCenters)?[...new Set(profile.managedCenters.filter(knownVenue))]:['국제'];
+    if(!Object.hasOwn(profile,'managedCenters'))return ['국제'];
+    return Array.isArray(profile.managedCenters)?[...new Set(profile.managedCenters.filter(knownVenue))]:[];
+}
+export function bankForVenue(global,center){
+    if(!knownVenue(center))return null;
+    const valid=a=>!!a&&typeof a.bankName==='string'&&a.bankName.trim().length>0&&a.bankName.length<=120&&
+        typeof a.bankAccount==='string'&&/^[0-9-]{8,30}$/.test(a.bankAccount)&&a.bankAccount.replace(/-/g,'').length>=8;
+    const map=global?.venueBankAccounts;
+    if(map&&Object.hasOwn(map,center))return valid(map[center])?{bankName:map[center].bankName,bankAccount:map[center].bankAccount}:null;
+    const p=global?.venuePolicies?.[center];
+    const candidate=p?.mode==='custom'?p:center==='국제'?global:null;
+    return valid(candidate)?{bankName:candidate.bankName,bankAccount:candidate.bankAccount}:null;
+}
+// Render historical received notices using the currently configured correct venue.
+export function bankForReceivedNotice(item,global){
+    if(item?.role!=='member'||item.kind!=='received')return '';
+    const bank=bankForVenue(global,item.center||'국제');
+    return bank?[safeLine(bank.bankName,120),safeLine(bank.bankAccount,55)].join(' '):'';
 }
 const venueSlotOk=(center,court,time)=>knownVenue(center)&&Number.isInteger(court)&&court>=1&&court<=VENUE_COURTS[center]&&Number.isInteger(time)&&time>=0&&time<=23;
 const venueDetail=(center,date,text)=>date+' · '+(center&&center!=='국제'?venueName(center)+' · ':'')+text;
@@ -184,15 +201,14 @@ export function planGroupedCancellation(events,key,at,settings,adminIds,canManag
         const centers=[...new Set(rows.map(e=>e.center||'국제'))];
         const title=(centers.length===1?venueName(centers[0]):'테니스장')+' '+type+' · '+size+'시간';
         const suffix='\n… 나머지 시간 생략';
-        entries.set(uid,{uid,role,kind:'canceled',centers,id:idHash('batch-canceled:'+key+':'+uid),bookingAt:at,title,bank:'',
+        const ownsMemberCopy=role==='admin'&&cfg.member&&cfg.memberSince<=at&&canceled.has(uid);
+        entries.set(uid+':'+role,{uid,role,kind:'canceled',centers,id:idHash('batch-canceled:'+key+':'+uid+(ownsMemberCopy?':admin':'')),bookingAt:at,title,bank:'',
             body:lines.length>4000?lines.slice(0,4000-suffix.length)+suffix:lines,
             lockedScreenBody:lines.length>155?lines.slice(0,155).replaceAll('\n',' · ').slice(0,155)+'…':lines.replaceAll('\n',' · ').slice(0,160)});
     };
     if(cfg.admin&&cfg.adminSince<=at){
         for(const uid of new Set(adminIds)){
-            // Preserve the owner copy when an admin's own reservation is canceled;
-            // that account receives only one notice.
-            if(cfg.member&&cfg.memberSince<=at&&canceled.has(uid))continue;
+            // Member copy and administrator's scoped summary are separate.
             const others=[...canceled].filter(([owner])=>owner!==uid).map(([owner,rows])=>[owner,rows.filter(e=>canManage(uid,e.center||'국제'))]).filter(([,rows])=>rows.length);
             if(!others.length)continue;
             make(uid,'admin',others.flatMap(([,rows])=>rows),others.map(([,rows])=>

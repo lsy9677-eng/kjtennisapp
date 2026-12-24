@@ -640,20 +640,12 @@ function shareViaSMS(message) {
 
 /* [수정] 관리자 번호 가져오기 (설정된 admPh 변수 사용) */
 async function getAdminPhoneNumber(center=currentCenter) {
-    if(typeof getVenuePolicy==='function') {const p=getVenuePolicy(center);if(p?.adminPhone)return p.adminPhone;}
-    // admPh는 loadConfig()에서 이미 불러와진 전역 변수입니다.
-    if(typeof admPh !== 'undefined' && admPh && admPh !== "010-0000-0000") {
-        return admPh;
-    }
-    // 만약 로드가 안 됐다면 DB에서 다시 확인
+    if(!['국제','능동','동부','원도심'].includes(center))return '';
     try {
-        const doc = await db.collection('settings').doc('global').get();
-        if (doc.exists && doc.data().adminPhone) {
-            return doc.data().adminPhone;
-        }
-    } catch(e) { console.error(e); }
-    
-    return "010-0000-0000"; // 최후의 수단
+        if(typeof loadConfig==='function')await loadConfig(true);
+        const p=typeof getVenuePolicy==='function'?getVenuePolicy(center):null;
+        return typeof normalizeVenuePhone==='function'?normalizeVenuePhone(p?.adminPhone):'';
+    } catch(_){return '';}
 }
 
 /* [수정] 나의 예약 일괄 취소 (상태별 분기 처리) */
@@ -696,7 +688,7 @@ function buildCancelDetailText(targets) {
         .sort((a,b) => String(a.date || '').localeCompare(String(b.date || '')) || (Number(a.time || 0) - Number(b.time || 0)) || (Number(a.court || 0) - Number(b.court || 0)))
         .map(t => {
             const courtText = t.court ? `${t.court}코트 ` : '';
-            return `- ${t.center&&t.center!=='국제'?t.center+' ':''}${t.date} ${courtText}${t.time}:00`;
+            return `- ${t.center?t.center+' ':''}${t.date} ${courtText}${t.time}:00`;
         })
         .join('\n');
 }
@@ -718,7 +710,7 @@ async function cancelSelectedMyRes() {
     targets = targets.filter(t => t && t.id && t.status !== 'CANCELED');
 
     if(targets.length === 0) return alert('취소할 내역이 없습니다.');
-    if(new Set(targets.map(t=>t.center||'국제')).size>1)return alert('구장별로 나누어 취소를 요청해 주세요.');
+    if(targets.some(t=>!['국제','능동','동부','원도심'].includes(t.center))||new Set(targets.map(t=>t.center)).size!==1)return alert('구장별로 나누어 취소를 요청해 주세요.');
 
     const hasBooked = targets.some(t => t.status === 'BOOKED' || t.status === 'FIXED');
     const allPending = targets.every(t => t.status === 'PENDING');
@@ -737,16 +729,15 @@ async function cancelSelectedMyRes() {
     if(!confirm(`선택한 ${targets.length}건의 가승인 취소를 요청할까요?\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.`)) return;
     if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:targets.map(t=>t.id)});
 
-    const adminPhone = await getAdminPhoneNumber(targets[0]?.center||'국제');
     const userName = currentUser ? currentUser.name : "회원";
     const msgBody = `[가승인 일괄 취소 요청]\n신청자: ${userName}\n총 ${targets.length}건 취소 요청합니다.\n\n${buildCancelDetailText(targets)}\n\n위 가승인 예약을 취소해 주세요.`;
-    const isIOS = /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
-    if (APP_ENV.isDevelopment) devEffect('sms-mock', `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`); else location.href = `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`;
+    await openVenueAdminSms(targets[0]?.center,msgBody);
 }
 
 async function cancelMyRes(id, date, time, status, court) {
     const target = await getLatestMyReservationItem({ id, date, time, status, court });
 
+    if(!target||!['국제','능동','동부','원도심'].includes(target.center))return alert('예약 구장을 확인할 수 없습니다. 다시 시도해 주세요.');
     if (target.status === 'BOOKED' || target.status === 'FIXED') {
         openRefundPopup([target]);
         return;
@@ -761,10 +752,8 @@ async function cancelMyRes(id, date, time, status, court) {
     if(!confirm("가승인 취소 요청을 접수할까요?\n관리자 앱 알림을 요청하고 문자 앱도 엽니다. 문자는 직접 보내 주세요.")) return;
     if(typeof queueBookingCancelNotice==='function')await queueBookingCancelNotice({ids:[target.id]});
 
-    const adminPhone = await getAdminPhoneNumber(target.center||'국제');
     const msgBody = `[가승인 취소 요청]\n\n신청자: ${currentUser ? currentUser.name : '회원'}\n${buildCancelDetailText([target])}\n\n위 가승인 예약을 취소해 주세요.`;
-    const isIOS = /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
-    if (APP_ENV.isDevelopment) devEffect('sms-mock', `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`); else location.href = `sms:${adminPhone}${isIOS ? '&' : '?'}body=${encodeURIComponent(msgBody)}`;
+    await openVenueAdminSms(target.center,msgBody);
 }
 
 function openRefundPopup(targets) {

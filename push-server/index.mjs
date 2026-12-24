@@ -6,7 +6,7 @@ import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {knownVenue,venueName,validVenueSlotId,venueForSlotId,managedVenueIds,effectiveExpiryPolicy,idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,depositReportKey,depositReportGroup,planDepositNotices,depositReportApproval,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval,activeDepositReports,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
+import {bankForVenue,bankForReceivedNotice,knownVenue,venueName,validVenueSlotId,venueForSlotId,managedVenueIds,effectiveExpiryPolicy,idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,depositReportKey,depositReportGroup,planDepositNotices,depositReportApproval,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval,activeDepositReports,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -98,10 +98,6 @@ const withinScope=(scope,centers)=>centers.every(center=>scope.includes(center))
 async function scopedAdminDocs(docs,centers){
     const owner=await developerUid();
     return docs.filter(d=>withinScope(managedVenueIds(d.data(),d.id===owner),centers));
-}
-function bankForVenue(global,center){
-    const p=global?.venuePolicies?.[center];
-    return p?.mode==='custom'?{bankName:p.bankName,bankAccount:p.bankAccount}:global;
 }
 
 export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async req=>{
@@ -264,7 +260,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             const cfg=ready()?normalizeSettings((await tx.get(settingsRef)).data()):null;
             const memberOn=cfg?.member&&cfg.memberSince<=now;
             const adminOn=cfg?.admin&&cfg.adminSince<=now;
-            const admins=adminOn?await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs,[center]):[];
+            const admins=adminOn?await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true))).docs,[center]):[];
             const budget=seen.doc(idHash(uid+':cancel-request-rate:'+Math.floor(now/60000)));
             const count=(await tx.get(budget)).data()?.count??0;
             if(count>=4)throw new HttpsError('resource-exhausted','잠시 뒤 취소 요청을 다시 등록해 주세요.');
@@ -388,7 +384,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             const budget=seen.doc(idHash(uid+':cancel-request-rate:'+Math.floor(now/60000)));
             const count=(await tx.get(budget)).data()?.count??0;
             if(count>=4)return {queued:false};
-            const admins=adminOn?(await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs,[center])).filter(d=>d.id!==uid):[];
+            const admins=adminOn?(await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true))).docs,[center])).filter(d=>d.id!==uid):[];
             if(!admins.length&&!memberOn)return {queued:false};
             const name=safeLine(owner.name,40);
             const body=[name?'예약자: '+name:'',details,'요청 접수 상태이며 아직 취소 또는 환불이 완료되지 않았습니다.'].filter(Boolean).join('\n');
@@ -428,7 +424,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             if(recent.length>=150||recent.filter(r=>r.at>=now-60000).length>=8)
                 throw new HttpsError('resource-exhausted','요청이 많아요. 잠시 뒤 다시 시도해 주세요.');
             const cfg=normalizeSettings((await tx.get(settingsRef)).data());
-            const admins=(await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs,[group.center])).map(d=>d.id);
+            const admins=(await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true))).docs,[group.center])).map(d=>d.id);
             const plan=planDepositNotices(group,data.amount,now,admins);
             if(!plan.length)throw new HttpsError('failed-precondition','관리자에게 앱으로 전달할 수 없어요. 문자로 알려 주세요.');
             const push=ready()&&cfg.admin&&cfg.adminSince<=now;
@@ -539,7 +535,8 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             return detail;
         };
         if(item.role==='admin'&&!withinScope(await adminScope(uid),noticeCenters(item)))throw new HttpsError('permission-denied','담당 구장 알림만 확인할 수 있어요.');
-        const detail={id:data.id,title:item.title,body:item.body,bank:item.bank,kind:item.kind||null,role:item.role,center:item.center||'국제'};
+        const safeBank=item.role==='member'&&item.kind==='received'?bankForReceivedNotice(item,(await db.doc('settings/global').get()).data()):'';
+        const detail={id:data.id,title:item.title,body:item.body,bank:safeBank,kind:item.kind||null,role:item.role,center:item.center||'국제'};
         if(item.role==='admin'&&item.kind==='canceled')return finish({...detail,expiry:item.expiry===true||item.title==='국제테니스장 가예약 자동취소'});
         if(item.role==='admin'&&item.kind==='refund_requested'&&postIdOk(item.postId))return finish({...detail,postId:item.postId});
         if(item.role==='admin'&&item.kind==='cancel_requested'&&Array.isArray(item.pendingSlots))
@@ -582,9 +579,11 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         const pageCount=Math.max(1,Math.ceil(allowed.length/pageSize));
         const page=Number.isInteger(data.page)?Math.min(pageCount,Math.max(1,data.page)):1;
         // Clients from before paging still receive the entries array.
-        return {page,pageCount,total:allowed.length,unread:allowed.filter(x=>unreadNotice(x.data())).length,policy,entries:allowed.slice((page-1)*pageSize,page*pageSize).map(x=>{
-            const {title,body,bank,bookingAt,role,delivery,kind,pendingSlots}=x.data();
-            return {id:x.id,title,body,bank,bookingAt,role,delivery,kind:kind||null,unread:unreadNotice(x.data()),
+        const visible=allowed.slice((page-1)*pageSize,page*pageSize);
+        const config=visible.some(x=>x.data().role==='member'&&x.data().kind==='received')?(await db.doc('settings/global').get()).data():null;
+        return {page,pageCount,total:allowed.length,unread:allowed.filter(x=>unreadNotice(x.data())).length,policy,entries:visible.map(x=>{
+            const item=x.data();const {title,body,bookingAt,role,delivery,kind,pendingSlots}=item;
+            return {id:x.id,title,body,bank:bankForReceivedNotice(item,config),center:item.center||'국제',bookingAt,role,delivery,kind:kind||null,unread:unreadNotice(item),
                 pendingCancel:role==='admin'&&kind==='cancel_requested'&&Array.isArray(pendingSlots)};
         })};
     }
@@ -642,7 +641,7 @@ async function enqueue(base) {
         if(!group)return;
         const member=await tx.get(db.collection('users').doc(group.uid));
         if(!member.exists)return;
-        const admins=prefs.admin ? (await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs,[group.center])).map(d=>d.id):[];
+        const admins=prefs.admin ? (await scopedAdminDocs((await tx.get(db.collection('users').where('isAdmin','==',true))).docs,[group.center])).map(d=>d.id):[];
         const bank=(await tx.get(db.doc('settings/global'))).data();
         const shared=(await tx.get(db.doc('_reservationExpiryControl/policy'))).data();
         const local=group.center==='국제'?null:(await tx.get(db.doc('_reservationExpiryControl/venue_'+group.center))).data();
@@ -673,7 +672,7 @@ async function enqueueCancellation(record,key){
         const owner=await tx.get(db.collection('users').doc(record.uid));
         if(!owner.exists)return;
         // Booking/withdrawal *requests* have their own queue and are not filtered here.
-        const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs
+        const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true))).docs
             .filter(d=>d.id!==record.uid):[];
         const scoped=await scopedAdminDocs(admins,[record.center||'국제']);
         const profiles=scoped.length?await tx.getAll(...scoped.map(doc=>noticeUsers.doc(doc.id))):[];
@@ -719,7 +718,7 @@ async function enqueueRemoval(record,key){
         if(!removed.length)return;
         const owners=await tx.getAll(...[...new Set(removed.map(e=>e.uid))].map(uid=>db.collection('users').doc(uid)));
         const allowed=new Set(owners.filter(d=>d.exists).map(d=>d.id));
-        const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true).limit(25))).docs:[];
+        const admins=prefs.admin?(await tx.get(db.collection('users').where('isAdmin','==',true))).docs:[];
         const profiles=admins.length?await tx.getAll(...admins.map(d=>noticeUsers.doc(d.id))):[];
         const owner=await developerUid();
         const scopes=new Map(admins.map(d=>[d.id,managedVenueIds(d.data(),d.id===owner)]));
@@ -770,7 +769,9 @@ async function enqueueApproval(oldRecord,after,id){
         stageNotice(tx,entry);
     });
 }
-export const enqueueBookingPush=onDocumentWritten({...opt,document:'reservations/{id}'},async event=>{
+export const enqueueBookingPush=onDocumentWritten({...opt,retry:true,document:'reservations/{id}'},async event=>{
+    const eventAt=Date.parse(event.time);
+    if(!Number.isFinite(eventAt)||eventAt>Date.now()+15000||Date.now()-eventAt>DEFAULT_TTL)return;
     const previous=event.data?.before;
     const before=previous?.data(), after=event.data?.after?.data();
     const slotId=previous?.id||event.data?.after?.id||event.params.id;

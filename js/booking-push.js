@@ -438,7 +438,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
                 if(stamp.textContent)item.append(stamp);
                 const p=document.createElement('p');p.className='booking-inbox-message';p.textContent=n.body;
                 item.append(p);
-                if(n.bank){const bank=document.createElement('p');bank.textContent='입금 계좌: '+n.bank;item.append(bank);}
+                if(n.bank){const bank=document.createElement('p');bank.textContent='현재 구장 입금 계좌: '+n.bank;item.append(bank);}
                 if(n.role==='admin'&&message[n.delivery]){
                     const report=document.createElement('small');report.textContent=message[n.delivery];item.append(report);
                 }
@@ -509,8 +509,9 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
         const center=notice.center||'국제', courts={'국제':8,'능동':8,'동부':7,'원도심':4};
         if(!Object.hasOwn(courts,center)||(typeof canManageVenue==='function'&&!canManageVenue(center)))return null;
         const line=typeof notice.body==='string'?notice.body.split('\n',1)[0]:'';
-        const [date,...groups]=line.split(' · ');
-        if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!groups.length||groups.length>8)return null;
+        const [date,...parts]=line.split(' · ');
+        const groups=parts[0]===center+'테니스장'?parts.slice(1):parts;
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!groups.length||groups.length>courts[center])return null;
         const slots=[];
         for(const group of groups){
             const match=/^([1-8])코트 ((?:(?:[0-9]|1[0-9]|2[0-3])시)(?:, (?:[0-9]|1[0-9]|2[0-3])시)*)$/.exec(group);
@@ -625,7 +626,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
                 return;
             }
             if(!$('bookingNoticeDetail').open)return;
-            showNoticeDetail(notice.title,[notice.body,notice.bank?'입금 계좌: '+notice.bank:''].filter(Boolean).join('\n'));
+            showNoticeDetail(notice.title,[notice.body,notice.bank?'현재 구장 입금 계좌: '+notice.bank:''].filter(Boolean).join('\n'));
         }catch(error){
             if(stillCurrent()&&$('bookingNoticeDetail').open)showNoticeDetail('예약 알림',error.message);
         }

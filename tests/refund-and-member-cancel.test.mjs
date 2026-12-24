@@ -31,7 +31,7 @@ function backend(activate=true){
         update:(r,d)=>data.set(r.key,{...data.get(r.key),...d}),
         delete:r=>data.delete(r.key),
     };
-    const collection=name=>({doc:id=>ref(name,id),where:()=>({limit:()=> 'admin-query'})});
+    const collection=name=>({doc:id=>ref(name,id),where:()=> 'admin-query'});
     const context={
         knownVenue,developerUid:async()=>'owner',venueName:c=>c,managedVenueIds,withinScope:(scope,centers)=>centers.every(c=>scope.includes(c)),adminScope:async uid=>managedVenueIds(data.get('users/'+uid)),scopedAdminDocs:async(docs,centers)=>docs.filter(d=>centers.every(c=>managedVenueIds(data.get('users/'+d.id)).includes(c))),
         refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount,
