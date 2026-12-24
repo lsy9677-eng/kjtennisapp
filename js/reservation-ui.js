@@ -4,6 +4,88 @@
  * 예약 저장(saveBook), 결제(doPay), Firestore 쓰기 로직은 index.dev.html에 남겨두었습니다.
  */
 
+/* CONFIRMED_VENUE_MAPS_START: confirmed court geography, separate from authentication/configuration. */
+const CONFIRMED_VENUE_MAPS = {
+  "동부": {
+    "img": "assets/dongbu-map.svg?v=court-20261224",
+    "pos": {
+      "1": [
+        42.5,
+        78.3333,
+        12.2222,
+        29.375
+      ],
+      "2": [
+        42.5,
+        64.1111,
+        12.2222,
+        29.375
+      ],
+      "3": [
+        42.5,
+        49.8889,
+        12.2222,
+        29.375
+      ],
+      "4": [
+        42.5,
+        35.6667,
+        12.2222,
+        29.375
+      ],
+      "5": [
+        42.5,
+        21.4444,
+        12.2222,
+        29.375
+      ],
+      "6": [
+        42.5,
+        7.2222,
+        12.2222,
+        29.375
+      ],
+      "7": [
+        16.25,
+        22.2222,
+        20,
+        13.75
+      ]
+    }
+  },
+  "원도심": {
+    "img": "assets/oldtown-map.svg?v=court-20261224",
+    "pos": {
+      "1": [
+        51.875,
+        43.3333,
+        21.1111,
+        21.875
+      ],
+      "2": [
+        23.75,
+        43.3333,
+        21.1111,
+        21.875
+      ],
+      "3": [
+        51.875,
+        15.5556,
+        21.1111,
+        21.875
+      ],
+      "4": [
+        23.75,
+        15.5556,
+        21.1111,
+        21.875
+      ]
+    }
+  }
+};
+if(typeof CENTERS==="object"&&CENTERS)for(const [venue,map] of Object.entries(CONFIRMED_VENUE_MAPS))if(CENTERS[venue])Object.assign(CENTERS[venue],map);
+/* CONFIRMED_VENUE_MAPS_END */
+
 function changeCenter() {
     const requestedCenter = document.getElementById('centerSel').value;
     currentCenter = canSelectCenter(requestedCenter, isAdmin) ? requestedCenter :
@@ -30,16 +112,7 @@ function changeCenter() {
         loadAllRes('general');
     }
 
-    // ▼▼▼ [추가된 기능] 단체 대관 체크박스도 코트 수에 맞춰 다시 그리기 ▼▼▼
-    const max = CENTERS[currentCenter].courts;
-    const bulkBox = document.getElementById('bulkCourts');
-    if(bulkBox) {
-        let html = "";
-        for(let i=1; i<=max; i++) {
-            html += `<label style="font-size:0.8rem;"><input type="checkbox" value="${i}" class="chk-bulk-court"> ${i}코트</label>`;
-        }
-        bulkBox.innerHTML = html;
-    }
+    if(typeof renderVenueAdminTools==="function")renderVenueAdminTools(true);
 }
 
 function drawGrid() {
@@ -821,9 +894,9 @@ function showMap(courtNum, venue=currentCenter) {
     const legacyOffice = mapContainer.querySelector('.office-marker');
     if (legacyOffice) legacyOffice.hidden = venue !== '국제';
     const mapNote = document.getElementById('mapNote');
-    if (mapNote) mapNote.textContent = venue === '국제' ? '선택한 코트 위치를 확인해 주세요.' : venue === '능동' ? '사진을 참고한 개략도입니다. 실제 거리·방향과 차이가 있을 수 있습니다.' : '사진을 참고한 개략도입니다. 코트 번호는 확정 후 안내합니다.';
+    if (mapNote) mapNote.textContent = venue === '국제' ? '선택한 코트 위치를 확인해 주세요.' : '사진 기준 개략도입니다. 코트 번호는 확정되었으며 실제 거리·방향과 차이가 있을 수 있습니다.';
     // 2. 제목 설정
-    document.getElementById('mapTitle').innerText = (venue === '국제' || venue === '능동') ? `[${venue}] ${courtNum}코트 위치` : `[${venue}] 시설 배치 안내`;
+    document.getElementById('mapTitle').innerText = centerData.pos?.[courtNum] ? `[${venue}] ${courtNum}코트 위치` : `[${venue}] 시설 배치 안내`;
 
     // 3. 빨간 박스 위치 잡기
     const box = document.getElementById('highlightBox');
@@ -837,7 +910,8 @@ function showMap(courtNum, venue=currentCenter) {
         box.style.left = posData[1] + "%";   // 왼쪽에서부터 거리
         box.style.width = posData[2] + "%";  // 너비
         box.style.height = posData[3] + "%"; // 높이
-        box.innerText = venue === "능동" ? String(courtNum) : courtNum + "코트";
+        box.innerText = (venue === '동부' || venue === '원도심') ? '' : venue === '능동' ? String(courtNum) : courtNum + '코트';
+        box.setAttribute("role", "img");
         box.setAttribute("aria-label", courtNum + "코트 위치");
     } else {
         // 좌표가 없으면(아직 설정 안함) 박스 숨김

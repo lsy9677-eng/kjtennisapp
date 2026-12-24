@@ -1,4 +1,4 @@
-﻿// Local source review at an intercepted origin. No request is sent to the live app or Firebase.
+// Local source review at an intercepted origin. No request is sent to the live app or Firebase.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -52,7 +52,7 @@ await page.setViewportSize({width:390,height:844});
 assert.equal(await page.locator('#calendarWrap').isVisible(),true);
 await page.click('#btnCalendarFold');assert.equal(await page.locator('#calendarWrap').evaluate(e=>e.classList.contains('folded')),true);
 await page.click('#btnCalendarFold');assert.equal(await page.locator('#calendarWrap').evaluate(e=>e.classList.contains('folded')),false);
-await page.evaluate(()=>{isAdmin=true;hasDeveloperAccess=()=>true;updateAdminUI();});
+await page.evaluate(()=>{currentUser={isAdmin:true,managedCenters:['국제','능동','동부','원도심']};isAdmin=true;hasDeveloperAccess=()=>true;isDeveloperAccount=()=>true;updateAdminUI();});
 assert.equal(await page.locator('#centerSel option').count(),4);
 for(const [id,count] of [['능동',8],['원도심',4],['동부',7]]){
  await page.evaluate(()=>{selected=[{c:8,t:10}];document.getElementById('btnMainBook').disabled=false;});
@@ -65,18 +65,29 @@ for(const [id,count] of [['능동',8],['원도심',4],['동부',7]]){
  assert.equal(await page.locator('#btnMainBook').isDisabled(),true);
  assert.equal(await page.locator('#bookingAdminPreview').evaluate(el=>el.hidden),false);
  assert.match(await page.locator('#centerSel option:checked').textContent(),/비공개/);
- await page.evaluate(()=>showMap(1));await page.waitForFunction(()=>document.getElementById('mapImg').complete&&document.getElementById('mapImg').naturalWidth>0);assert.equal(await page.locator('#mapEmpty').isVisible(),false);assert.equal(await page.locator('#highlightBox').isVisible(),id==='능동');await page.evaluate(()=>closeModal('modalMap'));
+ await page.evaluate(()=>showMap(1));await page.waitForFunction(()=>document.getElementById('mapImg').complete&&document.getElementById('mapImg').naturalWidth>0);assert.equal(await page.locator('#mapEmpty').isVisible(),false);assert.equal(await page.locator('#highlightBox').isVisible(),true);assert.equal(await page.locator('#highlightBox').getAttribute('aria-label'),'1코트 위치');if(id==='동부'||id==='원도심'){await page.waitForTimeout(400);await page.screenshot({path:path.join(output,'map-'+id+'.png')});}await page.evaluate(()=>closeModal('modalMap'));
  results.push({venue:id,courts:count,selectionReset:true,datePreserved:true});
 }
-await page.evaluate(()=>{centerVisibility=normalizeCenterVisibility({'능동':true});centerPublicationApprovals={'능동':true};isAdmin=false;updateAdminUI();});
+await page.evaluate(()=>{centerVisibility=normalizeCenterVisibility({'능동':true});centerPublicationApprovals={'능동':true};currentUser=null;isAdmin=false;updateAdminUI();});
 assert.deepEqual(await page.locator('#centerSel option').evaluateAll(es=>es.map(e=>e.value)),['국제','능동']);
 assert.equal(await page.evaluate(()=>currentCenter),'국제');
 await page.selectOption('#centerSel','능동');assert.equal(await page.locator('.head-court').count(),8);
 await page.evaluate(()=>{centerVisibility=normalizeCenterVisibility({});updateAdminUI();});
 assert.equal(await page.evaluate(()=>currentCenter),'국제');assert.equal(await page.locator('#centerSel option').count(),1);
+// Scope selectors in the settings modal are independent, with no live data changes.
+await page.evaluate(()=>{currentUser={isAdmin:true,managedCenters:['동부','원도심']};isDeveloperAccount=()=>false;hasDeveloperAccess=()=>false;updateAdminUI();renderVenueAdminTools(true);openModal('modalSet');});
+assert.deepEqual(await page.locator('#bulkVenue option').evaluateAll(es=>es.map(e=>e.value)),['동부','원도심']);
+assert.deepEqual(await page.locator('#rangeDeleteVenue option').evaluateAll(es=>es.map(e=>e.value)),['동부','원도심']);
+await page.selectOption('#bulkVenue','동부');assert.equal(await page.locator('#bulkCourts .chk-bulk-court').count(),7);
+await page.locator('#bulkCourts input[value="7"]').check();
+await page.selectOption('#bulkVenue','원도심');assert.equal(await page.locator('#bulkCourts .chk-bulk-court').count(),4);assert.equal(await page.locator('#bulkCourts .chk-bulk-court:checked').count(),0);
+await page.selectOption('#rangeDeleteVenue','동부');assert.equal(await page.locator('#bulkVenue').inputValue(),'원도심');assert.equal(await page.locator('#rangeDeleteVenue').inputValue(),'동부');
+assert.equal(await page.locator('#btnGlobalBackup').isVisible(),false);assert.equal(await page.locator('#btnGlobalRestore').isVisible(),false);
+await page.screenshot({path:path.join(output,'scoped-venue-tools.png'),fullPage:true});
+await page.evaluate(()=>{closeModal('modalSet');currentUser={isAdmin:true,managedCenters:['국제','능동','동부','원도심']};isDeveloperAccount=()=>true;hasDeveloperAccess=()=>true;updateAdminUI()});
 // Save only one chosen venue to an in-memory settings document; no Firebase write.
 const saved=await page.evaluate(async()=>{
- isAdmin=true;renderCenterVisibilitySettings();
+ currentUser={isAdmin:true,managedCenters:["국제","능동","동부","원도심"]};isAdmin=true;renderCenterVisibilitySettings();
  document.querySelector('[data-center-visibility="동부"]').checked=true;syncCenterVisibilityMaster();
  const captured=[];db.collection=()=>({doc:()=>({set:async data=>captured.push(data)})});
  loadConfig=async()=>{};window.confirm=()=>true;window.prompt=()=> '동부 공개';await saveSet();return captured[0];

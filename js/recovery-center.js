@@ -98,10 +98,11 @@
     return Promise.all(uniq.map(id=>db.collection(collectionName).doc(id).get()));
   }
 
-  async function backupReservationIds(ids, label, operation){
+  async function backupReservationIds(ids, label, operation, extra, scope){
     if(typeof isAdmin !== 'undefined' && !isAdmin) return null;
     if(window.__RECOVERY_RESTORING__) return null;
     const docs=await getDocsByIds('reservations',ids);
+    if(scope)docs.forEach(doc=>assertVenueRangeDeleteSnapshot(scope,doc));
     let items=await docsToItems('reservations',docs.filter(d=>d.exists));
 
     // 예약과 슬롯 잠금은 항상 한 묶음으로 보관합니다.
@@ -119,7 +120,7 @@
       }
     }
     if(!items.length) return null;
-    return writeRecoveryPoint(label || `예약 ${ids.length}건 삭제 전`, operation || 'RESERVATION_DELETE', items);
+    return writeRecoveryPoint(label || `예약 ${ids.length}건 삭제 전`, operation || 'RESERVATION_DELETE', items, extra);
   }
 
   async function backupCollectionIds(collectionName, ids, label, operation){

@@ -159,7 +159,7 @@ async function loadMonthlyStats() {
     box.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
             <div style="font-weight:800; color:#166534; font-size:1.1rem; display:flex; align-items:center; gap:8px;">
-                📊 ${m}월 매출 현황
+                📊 ${CENTERS[venue].name} · ${m}월 매출 현황
                 <input type="month" id="statsMonthPicker" value="${y}-${String(m).padStart(2,'0')}" onchange="loadMonthlyStats()" 
                        style="font-size:0.9rem; padding:4px; border:1px solid #bbf7d0; border-radius:6px; color:#166534;">
             </div>
@@ -562,6 +562,7 @@ function chkAdmin() {
 /* [수정] 설정창 열기 (월간 통계 영역 추가) */
 function openConf() {
     renderCenterVisibilitySettings();
+    if(typeof renderVenueAdminTools==="function")renderVenueAdminTools(true);
     const body = document.getElementById('tblBody'); 
     body.innerHTML = "";
     

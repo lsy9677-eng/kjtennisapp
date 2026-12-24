@@ -1056,6 +1056,9 @@ body.dark-mode #bookingInboxDirections button:not([aria-pressed="true"]){color:#
 </div>
 <div style="background:#fefce8; padding:15px; border-radius:12px; border:1px solid #fef08a; margin-bottom:15px;">
 <label style="font-weight:bold; color:#854d0e; display:block; margin-bottom:10px;">🏢 단체 대관 (기간/코트 일괄 예약)</label>
+<label for="bulkVenue" style="font-size:0.85rem;font-weight:700;">대관 대상 구장</label>
+<select id="bulkVenue" onchange="renderBulkVenueCourts()" style="width:100%;min-height:42px;padding:8px;margin:5px 0 10px;border:1px solid #cbd5e1;border-radius:6px;" aria-label="단체대관 대상 구장"></select>
+<p id="bulkVenueNote" style="font-size:0.75rem;color:#475569;margin-bottom:8px;">선택한 구장에만 적용됩니다.</p>
 <div style="display:flex; gap:5px; margin-bottom:8px;">
 <input id="bulkStart" style="flex:1; padding:8px; border:1px solid #cbd5e1; border-radius:6px;" type="date"/>
 <span style="line-height:35px;">~</span>
@@ -1077,17 +1080,20 @@ body.dark-mode #bookingInboxDirections button:not([aria-pressed="true"]){color:#
 </div>
 <input id="bulkUnitPrice" placeholder="시간당 요금 (입력 시 이 금액으로 고정)" style="width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:8px; margin-bottom:8px;" type="number"/>
 <input id="bulkLabel" placeholder="대관 명칭 (예: OO클럽 단체대관)" style="width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:8px; margin-bottom:10px;" type="text"/>
-<button class="btn-full bg-blue" onclick="doBulkReserve()" style="margin-top:0; font-size:0.85rem;">단체 대관 실행</button>
+<button id="btnVenueBulkReserve" class="btn-full bg-blue" onclick="doBulkReserve()" style="margin-top:0; font-size:0.85rem;">단체 대관 실행</button>
 </div>
 <div style="background:#fff1f2; padding:15px; border-radius:12px; border:1px solid #fecdd3;">
 <label style="font-weight:bold; color:#9f1239; display:block; margin-bottom:10px;">🗑️ 기간별 일괄 삭제 (주의!)</label>
+<label for="rangeDeleteVenue" style="font-size:0.85rem;font-weight:700;">삭제 대상 구장</label>
+<select id="rangeDeleteVenue" style="width:100%;min-height:42px;padding:8px;margin:5px 0 10px;border:1px solid #cbd5e1;border-radius:6px;" aria-label="기간별 삭제 대상 구장"></select>
 <div style="display:flex; gap:5px; margin-bottom:10px;">
 <input id="rangeDelStart" style="flex:1; padding:8px; border:1px solid #cbd5e1; border-radius:6px;" type="date"/>
 <span style="line-height:35px;">~</span>
 <input id="rangeDelEnd" style="flex:1; padding:8px; border:1px solid #cbd5e1; border-radius:6px;" type="date"/>
 </div>
-<p style="font-size:0.75rem; color:#e11d48; margin-bottom:10px;">* 해당 기간의 모든 일반 예약이 삭제됩니다.</p>
-<button class="btn-full bg-red" onclick="doRangeDelete()" style="margin-top:0; font-size:0.85rem;">해당 기간 예약 삭제</button>
+<p style="font-size:0.75rem; color:#9f1239; margin-bottom:8px;">* 선택한 구장의 기간 내 일반 예약만 삭제합니다. 정기예약과 구장 미지정 기록은 제외됩니다. 대상 건수 확인 및 복구점 생성 후 실행합니다.</p>
+<label style="display:flex;gap:6px;align-items:center;font-size:0.8rem;margin-bottom:10px;"><input id="rangeDeleteIncludeSpecial" type="checkbox">단체대관 및 예약불가 시간도 포함</label>
+<button id="btnVenueRangeDelete" class="btn-full bg-red" onclick="doRangeDelete()" style="margin-top:0; font-size:0.85rem;">해당 기간 예약 삭제</button>
 </div>
 <div style="background:#f0fdf4; padding:15px; border-radius:12px; border:1px solid #bbf7d0; margin-bottom:15px;">
 <label style="font-weight:bold; color:#15803d; display:block; margin-bottom:10px;">💾 데이터 백업 및 복구</label>
@@ -1096,8 +1102,8 @@ body.dark-mode #bookingInboxDirections button:not([aria-pressed="true"]){color:#
     </p>
 <button class="btn-full" onclick="openRecoveryCenter()" style="background:#0f766e; margin-top:0; margin-bottom:8px;">🛟 복구센터 열기</button>
 <div style="display:flex; gap:10px;">
-<button class="btn-full" onclick="backupData()" style="background:#16a34a; margin-top:0;">데이터 백업 (다운로드)</button>
-<button class="btn-full" onclick="document.getElementById('fileRestore').click()" style="background:#ca8a04; margin-top:0;">데이터 복구 (업로드)</button>
+<button id="btnGlobalBackup" class="btn-full" onclick="backupData()" style="background:#16a34a; margin-top:0;">전체 백업 (통합 관리자)</button>
+<button id="btnGlobalRestore" class="btn-full" onclick="document.getElementById('fileRestore').click()" style="background:#ca8a04; margin-top:0;">전체 복구 (통합 관리자)</button>
 </div>
 <input accept=".json" id="fileRestore" onchange="restoreData(this)" style="display:none;" type="file"/>
 </div>
@@ -1419,19 +1425,21 @@ body.dark-mode #bookingInboxDirections button:not([aria-pressed="true"]){color:#
         if (commits.length) await Promise.all(commits);
     }
 
-    async function deleteReservationsWithLocksByIds(reservationIds) {
+    async function deleteReservationsWithLocksByIds(reservationIds, scope = null) {
         if (!reservationIds || reservationIds.length === 0) return 0;
         const uniqueIds = [...new Set(reservationIds.filter(Boolean))];
         if (uniqueIds.length === 0) return 0;
 
         const docs = await Promise.all(uniqueIds.map(id => db.collection('reservations').doc(id).get()));
+        if(scope)docs.forEach(doc=>assertVenueRangeDeleteSnapshot(scope,doc));
 
         let recoveryId=null;
         // [복구센터 v1] 관리자 삭제 직전 예약 + slot_locks 자동 복구점 생성
         if (typeof isAdmin !== 'undefined' && isAdmin && !window.__RECOVERY_RESTORING__ && typeof recoveryBackupReservationsByIds === 'function') {
-            recoveryId=await recoveryBackupReservationsByIds(uniqueIds, window.__RECOVERY_LABEL__ || `예약 ${uniqueIds.length}건 삭제 전`, 'RESERVATION_DELETE');
+            recoveryId=await recoveryBackupReservationsByIds(uniqueIds, window.__RECOVERY_LABEL__ || `예약 ${uniqueIds.length}건 삭제 전`, 'RESERVATION_DELETE',scope?{center:scope.venue}:undefined,scope);
         }
 
+        if(scope&&!recoveryId)throw Error('삭제 전 복구점을 저장하지 못했습니다. 삭제를 중단합니다.');
         let count = 0;
         // Keep deletion, lock release, and notice grouping atomic. Very large
         // maintenance operations are committed in bounded blocks.
@@ -1440,6 +1448,7 @@ body.dark-mode #bookingInboxDirections button:not([aria-pressed="true"]){color:#
             const originals=active.slice(at,at+150);
             count+=await db.runTransaction(async tx=>{
                 const fresh=await Promise.all(originals.map(doc=>tx.get(doc.ref)));
+                if(scope)fresh.forEach(doc=>assertVenueRangeDeleteSnapshot(scope,doc));
                 if(fresh.some((doc,i)=>!doc.exists||doc.data().status!==originals[i].data().status||
                     reservationApprovalIdentity(doc.data())!==reservationApprovalIdentity(originals[i].data())))
                     throw Error('예약이 변경되었어요. 화면을 새로고침하고 다시 확인해 주세요.');
@@ -1451,6 +1460,7 @@ body.dark-mode #bookingInboxDirections button:not([aria-pressed="true"]){color:#
                 }
                 return fresh.length;
             });
+            if(scope){scope.deletedCount=count;for(const doc of originals){const d=doc.data();refreshAfterCourtMutation(d.center,d.date);}}
         }
         const changed = new Map();
         for (const doc of docs) {
@@ -1668,6 +1678,7 @@ function updateAdminUI() {
     sel.style.display = 'inline-block';
     txt.style.display = 'none';
     if (sel.value !== previousCenter) changeCenter();
+    if(typeof renderVenueAdminTools==='function')renderVenueAdminTools(false);
     updateBookingContext();
 
     // 3. 탭 메뉴 노출 여부 (관리자 전용)
@@ -3558,7 +3569,7 @@ function toggleDarkMode(forceValue) {
 
 // 1. 데이터 백업 (다운로드)
 async function backupData() {
-    if(!isAdmin) return;
+    if(!isAdmin || !canManageSharedAdministration()) return alert("전체 백업은 통합 관리 권한이 필요합니다.");
     if(!confirm("현재 데이터베이스의 모든 내용을 파일로 저장하시겠습니까?")) return;
 
     const btn = event && event.target ? event.target : document.querySelector('#fileRestore')?.previousElementSibling;
@@ -3614,7 +3625,7 @@ async function backupData() {
 
 // 2. 데이터 복구 (파일 업로드 및 DB 쓰기)
 async function restoreData(input) {
-    if(!isAdmin) return;
+    if(!isAdmin || !canManageSharedAdministration()) { input.value=""; return alert("전체 복구는 통합 관리 권한이 필요합니다."); }
     const file = input.files[0];
     if(!file) return;
 
@@ -3626,6 +3637,7 @@ async function restoreData(input) {
     const reader = new FileReader();
     reader.onload = async function(e) {
         try {
+            if(!isAdmin || !canManageSharedAdministration()) throw Error("전체 복구 권한이 변경되었습니다.");
             const data = JSON.parse(e.target.result);
             const collections = Object.keys(data).filter(key => key !== '_meta');
             

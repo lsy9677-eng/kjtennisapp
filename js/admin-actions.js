@@ -3,73 +3,159 @@
  * 관리자 예약/승인/취소/일괄처리 주변 저장 로직을 dev/index.dev.html에서 분리했습니다.
  * 주의: saveBook(), doPay(), loadDB() 핵심 예약/결제 함수는 아직 index.dev.html에 남겨 안정성을 유지합니다.
  */
-async function doBulkReserve() {
-    if(!isAdmin) return;
-    const startStr = document.getElementById('bulkStart').value;
-    const endStr = document.getElementById('bulkEnd').value;
-    const timeS = parseInt(document.getElementById('bulkTimeStart').value);
-    const timeE = parseInt(document.getElementById('bulkTimeEnd').value);
-    const label = document.getElementById('bulkLabel').value.trim();
-    const selectedCourts = Array.from(document.querySelectorAll('.chk-bulk-court:checked')).map(el => parseInt(el.value));
-    
-    // [추가] 입력된 금액 가져오기
-    const priceInput = document.getElementById('bulkUnitPrice').value;
-    const customPrice = priceInput ? parseInt(priceInput) : null;
+let venueAdminBusy = false;
 
-    if(!startStr || !endStr || selectedCourts.length === 0 || !label) return alert("날짜, 코트, 명칭을 모두 입력해주세요.");
-    if(!confirm("단체 대관을 진행하시겠습니까?")) return;
-
-    const startDate = new Date(startStr);
-    const endDate = new Date(endStr);
-    let currentBatch = db.batch();
-    let count = 0;
-    const totalBatches = [];
-
-    for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
-        const dateStr = d.toISOString().split('T')[0];
-        for (const court of selectedCourts) {
-            for (let t = timeS; t < timeE; t++) {
-                const ref = db.collection("reservations").doc(buildSlotLockId(currentCenter, dateStr, court, t));
-
-                const docData = {
-                    date: dateStr, court: court, time: t, name: label, phone: admPh,
-                    status: "BOOKED", uid: "ADMIN_BULK", at: new Date()
-                };
-                
-                // [핵심] 금액이 설정되어 있으면 저장
-                if (customPrice !== null) docData.customPrice = customPrice;
-
-                currentBatch.set(ref, docData);
-                if(slotLocksEnabled) {
-                    currentBatch.set(
-                        db.collection('slot_locks').doc(buildSlotLockId(currentCenter, dateStr, court, t)),
-                        {
-                            reservationId: ref.id,
-                            center: currentCenter,
-                            date: dateStr,
-                            court: court,
-                            time: t,
-                            status: 'BOOKED',
-                            name: label,
-                            phone: admPh,
-                            createdAt: new Date()
-                        }
-                    );
-                }
-
-                count++;
-                if (count % 400 === 0) {
-                    totalBatches.push(currentBatch.commit());
-                    currentBatch = db.batch();
-                }
-            }
-        }
+function renderBulkVenueCourts() {
+    const venue = document.getElementById('bulkVenue')?.value;
+    const box = document.getElementById('bulkCourts'), note = document.getElementById('bulkVenueNote');
+    if (!box) return;
+    const valid = isAdmin && canManageVenue(venue) && !!CENTERS[venue];
+    box.replaceChildren();
+    if (valid) for (let court=1; court<=CENTERS[venue].courts;court++) {
+        const label=document.createElement('label');
+        label.style.fontSize='0.8rem';
+        const input=document.createElement('input');
+        input.type='checkbox'; input.value=String(court);input.className='chk-bulk-court';input.disabled=venueAdminBusy;
+        input.setAttribute('aria-label', CENTERS[venue].name+' '+court+'코트');
+        label.append(input,document.createTextNode(' '+court+'코트'));
+        box.appendChild(label);
     }
-    totalBatches.push(currentBatch.commit());
-    await Promise.all(totalBatches);
-    refreshAfterCourtMutation(currentCenter);
-    alert(`단체 대관 ${count}건 완료!`);
-    closeModal('modalSet');
+    if(note)note.textContent=valid ? CENTERS[venue].name+' · '+CENTERS[venue].courts+'면 · 이 구장에만 적용' : '관리 가능한 구장을 선택하세요.';
+}
+
+function renderVenueAdminTools(resetFromHeader=false) {
+    const ids = isAdmin ? getManagedVenueIds() : [];
+    const preferred = ids.includes(currentCenter) ? currentCenter : (ids[0]||'');
+    const bulk=document.getElementById('bulkVenue');
+    const prior=bulk?.value;
+    for(const selectId of ['bulkVenue','rangeDeleteVenue']){
+        const control=document.getElementById(selectId);
+        if(!control)continue;
+        const previous=control.value;
+        control.replaceChildren(...ids.map(id=>{
+            const option=document.createElement('option');option.value=id;
+            option.textContent=CENTERS[id].name+' ('+CENTERS[id].courts+'면)'+(!isPublicCenter(id)?' · 비공개':'');
+            return option;
+        }));
+        const next=!resetFromHeader||venueAdminBusy ? previous : preferred;
+        control.value=ids.includes(next)?next:preferred;
+        control.disabled=venueAdminBusy||ids.length===0;
+    }
+    if(resetFromHeader&&!venueAdminBusy){
+        const special=document.getElementById('rangeDeleteIncludeSpecial');if(special)special.checked=false;
+    }
+    if(bulk&&(prior!==bulk.value||resetFromHeader||!document.querySelector('#bulkCourts .chk-bulk-court')))renderBulkVenueCourts();
+    for(const id of ['btnVenueBulkReserve','btnVenueRangeDelete']){
+        const button=document.getElementById(id);if(button)button.disabled=venueAdminBusy||ids.length===0;
+    }
+    for(const id of ['btnGlobalBackup','btnGlobalRestore']){
+        const button=document.getElementById(id);
+        if(button){const allowed=isAdmin&&canManageSharedAdministration();button.style.display=allowed?'':'none';button.disabled=!allowed;}
+    }
+}
+
+function setVenueAdminBusy(busy) {
+    venueAdminBusy=busy;
+    for(const id of ['bulkVenue','rangeDeleteVenue','btnVenueBulkReserve','btnVenueRangeDelete','rangeDeleteIncludeSpecial']){
+        const el=document.getElementById(id);if(el)el.disabled=busy;
+    }
+    for(const el of document.querySelectorAll('#bulkCourts .chk-bulk-court'))el.disabled=busy;
+    if(!busy)renderVenueAdminTools(false);
+}
+
+function assertVenueOperationActor(actor,venue) {
+    if(!isAdmin||!actor||auth.currentUser?.uid!==actor||!canManageVenue(venue)||!Object.prototype.hasOwnProperty.call(CENTERS,venue))
+        throw Error('선택한 구장의 관리 권한이 없거나 변경되었습니다. 다시 로그인 후 확인해 주세요.');
+}
+
+function venueOperationDates(start,end) {
+    const parse=value=>{
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw Error('시작일과 종료일을 선택해 주세요.');
+        const time=Date.parse(value+'T00:00:00Z');
+        if(!Number.isFinite(time)||new Date(time).toISOString().slice(0,10)!==value)throw Error('올바른 날짜를 입력해 주세요.');
+        return time;
+    };
+    const s=parse(start),e=parse(end);
+    if(s>e)throw Error('종료일은 시작일보다 빠를 수 없습니다.');
+    const days=(e-s)/86400000+1;
+    if(days>366)throw Error('한 번에 최대 366일까지 처리할 수 있습니다.');
+    return Array.from({length:days},(_,i)=>new Date(s+i*86400000).toISOString().slice(0,10));
+}
+
+function buildVenueBulkTargets({venue,start,end,courts,timeS,timeE,label,customPrice}) {
+    const dates=venueOperationDates(start,end);
+    if(!Object.prototype.hasOwnProperty.call(CENTERS,venue))throw Error('대상 구장을 선택해 주세요.');
+    if(!label||label.length>80)throw Error('대관 명칭을 80자 이내로 입력해 주세요.');
+    if(!courts.length||new Set(courts).size!==courts.length||courts.some(c=>!Number.isInteger(c)||c<1||c>CENTERS[venue].courts))
+        throw Error('선택한 구장의 코트를 확인해 주세요.');
+    if(!Number.isInteger(timeS)||!Number.isInteger(timeE)||timeS<6||timeE>22||timeS>=timeE)throw Error('시간 범위는 06시~22시 사이로 설정해 주세요.');
+    if(customPrice!==null&&(!Number.isSafeInteger(customPrice)||customPrice<0||customPrice>10000000))throw Error('시간당 요금을 0~10,000,000원 사이의 정수로 입력해 주세요.');
+    const total=dates.length*courts.length*(timeE-timeS);
+    if(total>5000)throw Error('한 번에 최대 5,000시간 대관 가능합니다. 기간을 나누어 실행해 주세요.');
+    return dates.map(date=>({date,slots:courts.flatMap(court=>Array.from({length:timeE-timeS},(_,i)=>{
+        const time=timeS+i;return {center:venue,date,court,time,id:buildSlotLockId(venue,date,court,time)};
+    }))}));
+}
+
+function assertBulkNoConflict(targets,reservations,recurring) {
+    const occupied=new Set(reservations.map(x=>buildSlotLockId(x.center,x.date,Number(x.court),Number(x.time))));
+    for(const day of targets)for(const slot of day.slots){
+        if(occupied.has(slot.id)||recurring.some(rule=>rule.center===slot.center&&Number(rule.court)===slot.court&&Number(rule.time)===slot.time&&recurringRuleMatchesDate(rule,slot.date)))
+            throw Error(slot.date+' '+slot.court+'코트 '+slot.time+'시에 기존 예약 또는 정기대관이 있습니다. 겹치는 시간은 덮어쓰지 않습니다.');
+    }
+}
+
+async function loadVenueRangeReservations(venue,start,end) {
+    return db.collection('reservations').where('center','==',venue).where('date','>=',start).where('date','<=',end).get({source:'server'});
+}
+
+async function doBulkReserve() {
+    if(venueAdminBusy)return;
+    const venue=document.getElementById('bulkVenue')?.value;
+    const actor=auth.currentUser?.uid;
+    let done=0,started=false;
+    try{
+        assertVenueOperationActor(actor,venue);
+        const start=document.getElementById('bulkStart').value,end=document.getElementById('bulkEnd').value;
+        const timeS=Number(document.getElementById('bulkTimeStart').value),timeE=Number(document.getElementById('bulkTimeEnd').value);
+        const label=document.getElementById('bulkLabel').value.trim();
+        const courts=Array.from(document.querySelectorAll('#bulkCourts .chk-bulk-court:checked'),el=>Number(el.value));
+        const priceValue=document.getElementById('bulkUnitPrice').value.trim(),customPrice=priceValue===''?null:Number(priceValue);
+        const targets=buildVenueBulkTargets({venue,start,end,courts,timeS,timeE,label,customPrice});
+        const total=targets.reduce((n,day)=>n+day.slots.length,0);
+        setVenueAdminBusy(true);started=true;
+        const [reservations,recurring]=await Promise.all([loadVenueRangeReservations(venue,start,end),db.collection('recurring').where('center','==',venue).get({source:'server'})]);
+        assertVenueOperationActor(actor,venue);
+        assertBulkNoConflict(targets,reservations.docs.map(d=>d.data()),recurring.docs.map(d=>d.data()));
+        if(!confirm(CENTERS[venue].name+' 단체 대관\n'+start+' ~ '+end+'\n코트: '+courts.join(', ')+'번 / '+timeS+'~'+timeE+'시\n총 '+total+'시간 · '+label+'\n해당 구장만 예약하며 기존 예약은 덮어쓰지 않습니다. 진행할까요?'))return;
+        const phone=getVenuePolicy(venue).adminPhone||'';
+        for(const day of targets){
+            assertVenueOperationActor(actor,venue);
+            // Recheck recurring and any non-canonical legacy reservations just before the date is committed.
+            const [latest,latestRecurring]=await Promise.all([loadVenueRangeReservations(venue,day.date,day.date),db.collection('recurring').where('center','==',venue).get({source:'server'})]);
+            assertVenueOperationActor(actor,venue);
+            assertBulkNoConflict([day],latest.docs.map(d=>d.data()),latestRecurring.docs.map(d=>d.data()));
+            done+=await db.runTransaction(async tx=>{
+                assertVenueOperationActor(actor,venue);
+                const refs=day.slots.map(s=>db.collection('reservations').doc(s.id));
+                const lockRefs=slotLocksEnabled?day.slots.map(s=>db.collection('slot_locks').doc(s.id)):[];
+                const snapshots=await Promise.all([...refs,...lockRefs].map(ref=>tx.get(ref)));
+                if(snapshots.some(d=>d.exists))throw Error(day.date+' 예약이 이미 등록되었거나 변경되었습니다. 중복을 방지하기 위해 중단합니다.');
+                assertVenueOperationActor(actor,venue);
+                day.slots.forEach((s,i)=>{
+                    const data={center:venue,date:s.date,court:s.court,time:s.time,name:label,phone,status:'BOOKED',uid:'ADMIN_BULK',at:new Date()};
+                    if(customPrice!==null)data.customPrice=customPrice;
+                    tx.set(refs[i],data);
+                    if(slotLocksEnabled)tx.set(lockRefs[i],{reservationId:s.id,center:venue,date:s.date,court:s.court,time:s.time,status:'BOOKED',name:label,phone,createdAt:new Date()});
+                });
+                return day.slots.length;
+            });
+            refreshAfterCourtMutation(venue,day.date);
+        }
+        alert(CENTERS[venue].name+' 단체 대관 '+done+'시간 완료!');
+        closeModal('modalSet');
+    }catch(err){alert('단체 대관 '+(done?'일부 완료 ('+done+'시간). 나머지는 중단: ':'중단: ')+err.message);}
+    finally{if(started)setVenueAdminBusy(false);}
 }
 
 function reservationApprovalIdentity(d) {
@@ -212,23 +298,48 @@ async function doGroupApprove() {
     }
 }
 
+function venueRangeDeleteStamp(data) {
+    return JSON.stringify(data,(_,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value);
+}
+
+function isVenueRangeDeleteCandidate(data,scope) {
+    if(!data||data.center!==scope.venue||typeof data.date!=='string'||data.date<scope.start||data.date>scope.end)return false;
+    const standard=['PENDING','BOOKED'].includes(data.status)&&data.uid!=='ADMIN_BULK';
+    return standard||(scope.includeSpecial===true&&(data.status==='BLOCKED'||(data.status==='BOOKED'&&data.uid==='ADMIN_BULK')));
+}
+
+function assertVenueRangeDeleteSnapshot(scope,doc) {
+    assertVenueOperationActor(scope.actor,scope.venue);
+    const data=doc.exists?doc.data():null;
+    if(!isVenueRangeDeleteCandidate(data,scope)||!scope.expected.has(doc.id)||scope.expected.get(doc.id)!==venueRangeDeleteStamp(data))
+        throw Error('삭제 대상이 변경되었거나 선택 구장·기간에 해당하지 않습니다. 다시 조회해 주세요.');
+}
+
 async function doRangeDelete() {
-    if(!isAdmin) return;
-    const startStr = document.getElementById('rangeDelStart').value;
-    const endStr = document.getElementById('rangeDelEnd').value;
-
-    if(!startStr || !endStr) return alert('날짜를 선택해주세요.');
-    if(!confirm('해당 기간의 모든 예약을 삭제하시겠습니까?')) return;
-
-    const snap = await db.collection('reservations').where('date', '>=', startStr).where('date', '<=', endStr).get();
-    if(snap.empty) return alert('삭제할 예약이 없습니다.');
-
-    const ids = snap.docs.map(doc => doc.id);
-    window.__RECOVERY_LABEL__ = `기간 일괄삭제 ${startStr}~${endStr} (${ids.length}건) 실행 전`;
-    let deletedCount = 0;
-    try { deletedCount = await deleteReservationsWithLocksByIds(ids); } finally { window.__RECOVERY_LABEL__ = ''; }
-    alert(`${deletedCount}건 삭제 완료!`);
-    closeModal('modalSet');
+    if(venueAdminBusy)return;
+    const venue=document.getElementById('rangeDeleteVenue')?.value,actor=auth.currentUser?.uid;
+    const start=document.getElementById('rangeDelStart').value,end=document.getElementById('rangeDelEnd').value;
+    const scope={venue,actor,start,end,includeSpecial:document.getElementById('rangeDeleteIncludeSpecial')?.checked===true,expected:new Map(),deletedCount:0};
+    let started=false;
+    try{
+        assertVenueOperationActor(actor,venue);venueOperationDates(start,end);
+        setVenueAdminBusy(true);started=true;
+        const snap=await loadVenueRangeReservations(venue,start,end);
+        assertVenueOperationActor(actor,venue);
+        const eligible=snap.docs.filter(doc=>isVenueRangeDeleteCandidate(doc.data(),scope));
+        if(!eligible.length)return alert(CENTERS[venue].name+'에 삭제 대상 예약이 없습니다.');
+        for(const doc of eligible)scope.expected.set(doc.id,venueRangeDeleteStamp(doc.data()));
+        const kinds=scope.includeSpecial?'일반 예약 + 단체대관 + 예약불가':'일반 예약만';
+        if(!confirm('⚠️ '+CENTERS[venue].name+' 기간별 예약 삭제\n'+start+' ~ '+end+'\n'+kinds+' '+eligible.length+'건\n정기예약, 다른 구장은 유지됩니다. 삭제 전 복구점을 저장합니다. 진행할까요?'))return;
+        assertVenueOperationActor(actor,venue);
+        window.__RECOVERY_LABEL__=CENTERS[venue].name+' 기간 일괄삭제 '+start+'~'+end+' ('+eligible.length+'건) 실행 전';
+        let count;
+        try{count=await deleteReservationsWithLocksByIds(eligible.map(doc=>doc.id),scope);}
+        finally{window.__RECOVERY_LABEL__='';}
+        alert(CENTERS[venue].name+' '+count+'건 삭제 완료!');
+        closeModal('modalSet');
+    }catch(err){alert('기간별 삭제 '+(scope.deletedCount?'일부 완료 ('+scope.deletedCount+'건). 나머지는 중단: ':'중단: ')+err.message);}
+    finally{if(started)setVenueAdminBusy(false);}
 }
 
 async function doBlock(isRecur) {
