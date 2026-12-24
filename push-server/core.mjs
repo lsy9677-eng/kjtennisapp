@@ -354,6 +354,39 @@ export function planApproval(group,key,settings){
 
 // Never copy the post's free text into a notification. Only accept exactly the booking
 // rows generated in the designated section; format fresh output from parsed fields.
+// Refund board routing must never widen private post read permissions.
+export const refundPublicVenue=(settings,center)=>knownVenue(center)&&(center==='국제'||
+    settings?.centerVisibility?.[center]===true&&settings?.centerPublicationApprovals?.[center]===true);
+export const refundBoardVenueAllowed=(settings,profile,center)=>knownVenue(center)&&(profile?.isAdmin===true||refundPublicVenue(settings,center));
+export function refundPostVenue(stub,privatePost){
+    // Legacy international requests predate venue metadata. Missing confidential
+    // records and explicitly malformed venue IDs are not guessed.
+    if(stub?.privateRefund===true&&!privatePost)return null;
+    const value=stub?.privateRefund===true?privatePost.center:(stub?.center??stub?.cancelCenter);
+    return value==null?'국제':knownVenue(value)?value:null;
+}
+const refundToken=(d)=>JSON.stringify([d?.requestId||'',d?.at?.seconds??null,d?.at?.nanoseconds??0,String(d?.ownerId||d?.uid||''),d?.status||'']);
+export function refundSelectedSlot(d,id,uid,owner,center,now){
+    if(!d||!knownVenue(center)||!validVenueSlotId(id)||d.center!==center||
+       !['PENDING','BOOKED','FIXED'].includes(d.status)||!slotOk(d,center)||
+       id!==[center,d.date,d.court,d.time].join('_')||!isoDate(d.date))return null;
+    const rowOwner=String(d.ownerId||d.uid||'');
+    if(rowOwner!==uid)return null;
+    const end=Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')+3600000;
+    if(!Number.isFinite(end)||end<=now)return null;
+    return {id,center,date:d.date,court:d.court,time:d.time,status:d.status,stamp:refundToken(d)};
+}
+export function validRefundSelection(selections,docs,slots,uid,owner,center,now){
+    if(!Array.isArray(selections)||!selections.length||selections.length>30||
+       selections.length!==docs.length||slots.length!==selections.length||
+       new Set(selections.map(s=>s?.id)).size!==selections.length)return false;
+    const expected=new Set(slots.map(s=>[s.center||'국제',s.date,s.court,s.time].join('_')));
+    return selections.every(s=>{
+        const d=docs.find(item=>item.id===s?.id);
+        const row=d&&refundSelectedSlot(d.data,s.id,uid,owner,center,now);
+        return row&&typeof s.stamp==='string'&&s.stamp===row.stamp&&expected.has(row.id);
+    });
+}
 export function refundBookingSlots(content){
     if(typeof content!=='string')return [];
     const lines=content.split(/\r?\n/);

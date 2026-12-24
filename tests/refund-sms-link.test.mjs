@@ -16,8 +16,8 @@ function prepareBoard(){
     const events=[], btn={innerText:'등록'};
     const c={document:{getElementById:id=>elements[id],querySelector:()=>btn},navigator:{userAgent:'Android'},
         bookingRefundPost:async(action,data)=>{events.push([action,data.postId,data]);return {saved:true,queued:true};},
-        editTargetId:null,auth:{currentUser:{uid:'member'}},currentUser:{uid:'member',name:'가상 예약자'},
-        currentCenter:'국제',APP_ENV:{isDevelopment:true},db:{collection:()=>({doc:()=>({id:postId})})},
+        currentBoardFilter:'all',editTargetId:null,auth:{currentUser:{uid:'member'}},currentUser:{uid:'member',name:'가상 예약자'},
+        currentCenter:'국제',CENTERS:{국제:{name:'국제테니스장',courts:8}},isAdmin:false,isPublicCenter:center=>center==='국제',canManageVenue:()=>false,APP_ENV:{isDevelopment:true},db:{collection:()=>({doc:()=>({id:postId})})},
         confirm:()=>true,alert:message=>events.push(['alert',message]),
         getAdminPhoneNumber:async()=> '010-1234-5678',devEffect:(_,uri)=>events.push(['sms',uri]),
         closeModal:id=>events.push(['close',id]),loadPosts:()=>{},window:{},console};

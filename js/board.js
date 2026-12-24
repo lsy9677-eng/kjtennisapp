@@ -10,8 +10,210 @@ let privateRefundSmsDraft=null;
 let refundFormSequence=0;
 let refundSessionUid=null;
 let refundAuthObserved=false;
+let refundBoardCenter='';
+let refundBoardCursors=[];
+let refundBoardAccessSnapshot='';
+let refundComposer=null;
+let refundComposerSequence=0;
+let refundCategoryWasActive=false;
+const refundCenterIds=()=>Object.keys(CENTERS);
+const refundCanPreview=center=>refundCenterIds().includes(center)&&canPreviewCenter(center,isAdmin);
+const refundCanCompose=center=>refundCenterIds().includes(center)&&
+    (isPublicCenter(center)||(isAdmin&&canManageVenue(center)));
+const refundCurrentUid=()=>auth.currentUser?.uid===currentUser?.uid?currentUser?.uid:null;
+
+function fillRefundVenueSelect(select,allowed,requested){
+    const centers=refundCenterIds().filter(allowed);
+    const selected=centers.includes(requested)?requested:centers.includes(currentCenter)?currentCenter:centers[0]||'';
+    select.replaceChildren(...centers.map(center=>{
+        const option=document.createElement('option');
+        option.value=center;option.textContent=CENTERS[center].name+
+            (!isPublicCenter(center)?' · 비공개':'')+(isAdmin&&!canManageVenue(center)?' · 조회 전용':'');
+        return option;
+    }));
+    select.value=selected;
+    return selected;
+}
+function renderRefundBoardVenueSelector(){
+    const row=document.getElementById('refundBoardVenueRow'),select=document.getElementById('refundBoardVenue');
+    if(!row||!select)return '';
+    row.hidden=currentBoardFilter!=='취소/환불';
+    row.style.display=row.hidden?'none':'flex';
+    refundBoardCenter=fillRefundVenueSelect(select,refundCanPreview,refundBoardCenter);
+    return refundBoardCenter;
+}
+function setRefundBoardVenue(center,reload=true){
+    if(!refundCanPreview(center))return;
+    refundBoardCenter=center;
+    renderRefundBoardVenueSelector();
+    if(reload&&currentBoardFilter==='취소/환불')loadPosts(false);
+}
+function syncRefundVenueAccess(){
+    const before=refundBoardCenter;
+    const snapshot=JSON.stringify([refundCurrentUid(),isAdmin,refundCenterIds().filter(refundCanPreview),isAdmin?refundCenterIds().filter(id=>canManageVenue(id)):[]]);
+    const changed=Boolean(refundBoardAccessSnapshot&&snapshot!==refundBoardAccessSnapshot);
+    refundBoardAccessSnapshot=snapshot;
+    renderRefundBoardVenueSelector();
+    if(changed)clearAdminRefundRows();
+    if((changed||before!==refundBoardCenter)&&currentBoardFilter==='취소/환불'&&document.getElementById('view-board')?.classList.contains('active'))loadPosts(false);
+    if(refundComposer&&(!refundCanCompose(refundComposer.center)||refundCurrentUid()!==refundComposer.uid)){
+        clearSecureRefundWrite();
+        if(document.getElementById('modalWrite')?.style.display==='flex')closeModal('modalWrite');
+    }
+}
+function clearRefundComposer(){
+    refundComposerSequence++;
+    refundComposer=null;
+    const picker=document.getElementById('refundComposePicker');if(picker)picker.hidden=true;
+    const body=document.getElementById('pstContent');if(body)body.readOnly=false;
+    for(const id of ['pstRefundBank','pstRefundNumber','pstRefundHolder','pstRefundNote']){const el=document.getElementById(id);if(el)el.value='';}
+    for(const id of ['refundComposeRows','refundComposeSelectionStatus','refundComposeAccountStatus'])document.getElementById(id)?.replaceChildren?.();
+    for(const id of ['refundComposeNoteRow','refundComposeAccount']){const el=document.getElementById(id);if(el)el.hidden=true;}
+}
+async function getRefundOwnReservationDocs(uid){
+    if(!uid||uid!==refundCurrentUid())return [];
+    const refs=await Promise.all(['uid','ownerId'].map(field=>db.collection('reservations').where(field,'==',uid).get({source:'server'})));
+    return [...new Map(refs.flatMap(s=>s.docs).map(d=>[d.id,d])).values()];
+}
+function refundCandidate(doc,uid,center,now=Date.now()){
+    const d=doc.data()||{};
+    if(d.center!==center||!['PENDING','BOOKED','FIXED'].includes(d.status)||
+       !/^\d{4}-\d{2}-\d{2}$/.test(d.date||'')||
+       !Number.isInteger(d.time)||d.time<0||d.time>23||!Number.isInteger(d.court)||
+       d.court<1||d.court>CENTERS[center]?.courts||doc.id!==[center,d.date,d.court,d.time].join('_'))return null;
+    const owner=String(d.ownerId||d.uid||'');
+    if(owner!==uid)return null;
+    const end=Date.parse(d.date+'T'+String(d.time).padStart(2,'0')+':00:00+09:00')+3600000;
+    if(!Number.isFinite(end)||end<=now)return null;
+    return {id:doc.id,center,date:d.date,court:d.court,time:d.time,status:d.status,
+        stamp:JSON.stringify([d.requestId||'',d.at?.seconds??null,d.at?.nanoseconds??0,owner,d.status])};
+}
+const refundSlotLabel=row=>row.date+' '+row.court+'코트 '+String(row.time).padStart(2,'0')+':00~'+String(row.time+1).padStart(2,'0')+':00';
+const refundSlotStatus=row=>({'PENDING':'가예약(입금 확인 전)','BOOKED':'확정 예약','FIXED':'정기 예약'})[row.status]||'예약 확인 필요';
+function selectedRefundComposeRows(){
+    if(!refundComposer)return [];
+    return refundComposer.rows.filter(row=>refundComposer.selected.has(row.id));
+}
+function refundComposeAccountFields(){
+    const get=id=>document.getElementById(id).value;
+    const values=[get('pstRefundBank'),get('pstRefundNumber'),get('pstRefundHolder')];
+    return values.some(v=>v.trim())?formatRefundAccountFields(...values):null;
+}
+function refreshRefundComposeBody(){
+    const draft=refundComposer;
+    if(!draft||draft.uid!==refundCurrentUid()||document.getElementById('pstCat').value!=='취소/환불')return;
+    const rows=selectedRefundComposeRows(),body=document.getElementById('pstContent');
+    const title=document.getElementById('pstTitle'), note=document.getElementById('pstRefundNote');
+    const chosen=rows.length>0;
+    document.getElementById('refundComposeNoteRow').hidden=!chosen;
+    document.getElementById('refundComposeAccount').hidden=!chosen;
+    document.getElementById('refundComposeSelectionStatus').textContent=chosen?
+        rows.length+'건 선택됨 · 등록 전 내용을 확인해 주세요.':'예정된 예약을 선택하거나 아래에 직접 문의를 작성할 수 있어요.';
+    if(!chosen){
+        if(body.readOnly){body.value=note.value;note.value='';body.readOnly=false;}
+        if(title.value===draft.generatedTitle)title.value='';
+        draft.generatedTitle='';
+        return;
+    }
+    if(!body.readOnly){
+        if(body.value.trim())note.value=body.value;
+        body.readOnly=true;
+    }
+    const generatedTitle='['+draft.center+' 취소/환불 요청] '+rows.length+'건';
+    if(!title.value.trim()||title.value===draft.generatedTitle)title.value=generatedTitle;
+    draft.generatedTitle=generatedTitle;
+    const account=refundComposeAccountFields();
+    const lines=['[예약 취소 요청]','신청자: '+(currentUser?.name||'회원'),'구장: '+CENTERS[draft.center].name,'','[취소 대상]',
+        ...rows.map(r=>'- '+r.center+' '+r.date+' '+r.court+'코트 '+r.time+':00'),'------------------',
+        ...rows.map(r=>refundSlotLabel(r)+' · '+refundSlotStatus(r))];
+    if(account?.text)lines.push('환불 계좌: '+account.text);
+    lines.push('','위 예약의 취소 및 해당되는 경우 환불을 요청합니다.');
+    if(note.value.trim())lines.push('','[추가 요청 내용]',note.value.trim());
+    body.value=lines.join('\n');
+}
+function renderRefundComposeRows(){
+    const draft=refundComposer,box=document.getElementById('refundComposeRows');
+    if(!draft||!box)return;
+    box.replaceChildren();
+    if(!draft.rows.length){
+        const p=document.createElement('p');p.className='board-field-help';
+        p.textContent='이 구장에 선택 가능한 내 예약이 없어요. 필요한 경우 아래에 직접 요청을 작성해 주세요.';
+        box.append(p);refreshRefundComposeBody();return;
+    }
+    for(const row of draft.rows){
+        const label=document.createElement('label');
+        label.style.cssText='display:flex;align-items:center;gap:9px;border:1px solid #cbd5e1;background:white;border-radius:8px;padding:9px;margin:6px 0;cursor:pointer';
+        const check=document.createElement('input');check.type='checkbox';check.checked=draft.selected.has(row.id);
+        check.style.cssText='width:20px;height:20px;flex:none';
+        const text=document.createElement('span');text.textContent=refundSlotLabel(row)+' · '+refundSlotStatus(row);
+        check.onchange=()=>{
+            if(refundComposer!==draft||draft.uid!==refundCurrentUid()||!refundCanCompose(draft.center))return;
+            if(check.checked){
+                if(draft.selected.size>=30){check.checked=false;alert('한 글에는 최대 30개 시간대를 선택할 수 있어요.');return;}
+                draft.selected.add(row.id);
+            }else draft.selected.delete(row.id);
+            refreshRefundComposeBody();
+        };
+        label.append(check,text);box.append(label);
+    }
+    refreshRefundComposeBody();
+}
+async function reloadRefundComposeReservations(){
+    const draft=refundComposer,box=document.getElementById('refundComposeRows');
+    if(!draft||!box||!draft.uid||draft.uid!==refundCurrentUid())return;
+    const seq=++refundComposerSequence;
+    draft.rows=[];draft.selected.clear();refreshRefundComposeBody();
+    box.textContent='내 예약을 확인하고 있어요…';
+    try{
+        const docs=await getRefundOwnReservationDocs(draft.uid);
+        if(refundComposer!==draft||seq!==refundComposerSequence||refundCurrentUid()!==draft.uid||
+           !refundCanCompose(draft.center)||document.getElementById('modalWrite')?.style.display!=='flex'||
+           document.getElementById('pstCat').disabled)return;
+        draft.rows=docs.map(doc=>refundCandidate(doc,draft.uid,draft.center)).filter(Boolean)
+            .sort((a,b)=>a.date.localeCompare(b.date)||a.time-b.time||a.court-b.court);
+        renderRefundComposeRows();
+    }catch(_){if(refundComposer===draft&&seq===refundComposerSequence)box.textContent='예약을 확인할 수 없어요. 새로고침 후 다시 시도해 주세요.';}
+}
+function changeRefundComposeVenue(center){
+    const draft=refundComposer;
+    if(!draft||!refundCanCompose(center))return;
+    if(draft.selected.size&&!confirm('다른 구장을 선택하면 선택한 예약이 해제됩니다. 계속할까요?')){
+        document.getElementById('pstRefundVenue').value=draft.center;return;
+    }
+    draft.center=center;draft.rows=[];draft.selected.clear();
+    void reloadRefundComposeReservations();
+}
+function openRefundComposer(){
+    const picker=document.getElementById('refundComposePicker');
+    if(!picker)return;
+    if(refundComposer)return;
+    const select=document.getElementById('pstRefundVenue');
+    const center=fillRefundVenueSelect(select,refundCanCompose,currentBoardFilter==='취소/환불'?refundBoardCenter:currentCenter);
+    const uid=refundCurrentUid();
+    refundComposer={uid,center,rows:[],selected:new Set(),generatedTitle:''};
+    picker.hidden=false;
+    if(!uid){document.getElementById('refundComposeRows').textContent='로그인하면 내 예약을 선택할 수 있어요.';return;}
+    watchRefundAccountSession(uid);
+    void reloadRefundComposeReservations();
+}
+async function prefillRefundComposeAccount(){
+    const draft=refundComposer,seq=refundComposerSequence, fields=['pstRefundBank','pstRefundNumber','pstRefundHolder'].map(id=>document.getElementById(id));
+    const before=fields.map(f=>f.value),status=document.getElementById('refundComposeAccountStatus');
+    if(!draft||!draft.uid||draft.uid!==refundCurrentUid())return;
+    if(before.some(v=>v.trim())&&!confirm('입력한 환불계좌를 이전 계좌로 바꿀까요?'))return;
+    status.textContent='이전 환불계좌 확인 중…';
+    try{
+        const res=await bookingRefundPost('lastRefundAccount',{});
+        if(refundComposer!==draft||seq!==refundComposerSequence||draft.uid!==refundCurrentUid()||fields.some((f,i)=>f.value!==before[i]))return;
+        const a=res?.account&&formatRefundAccountFields(res.account.bank,res.account.number,res.account.holder);
+        if(!a?.text){status.textContent='저장된 이전 계좌가 없어요.';return;}
+        [fields[0].value,fields[1].value,fields[2].value]=[a.fields.bank,a.fields.number,a.fields.holder];
+        status.textContent='이전 계좌를 불러왔어요. 맞는지 확인해 주세요.';refreshRefundComposeBody();
+    }catch(_){if(refundComposer===draft&&seq===refundComposerSequence)status.textContent='이전 계좌를 확인할 수 없어요. 직접 입력해 주세요.';}
+}
 
 function clearSecureRefundWrite() {
+    clearRefundComposer();refundCategoryWasActive=false;
     if(!privateRefundSmsDraft&&document.getElementById('pstCat')?.value!=='취소/환불')return;
     const body=document.getElementById('pstContent');
     if(body)body.value='';
@@ -139,11 +341,12 @@ function refundRequestSms(postId, name, slots=[],center='국제') {
 
 
 // ===== openWrite =====
-function openWrite() {
+function openWrite(suppressRefund=false) {
     // [추가] 새 글 작성 모드로 초기화
     editTargetId = null;
     privateRefundDraftId=null;
     privateRefundSmsDraft=null;
+    clearRefundComposer();refundCategoryWasActive=false;
     document.getElementById('pstCat').disabled=false;
     document.querySelector('#modalWrite .modal-head').innerText = "글쓰기";
     document.querySelector('#modalWrite .btn-full').innerText = "등록";
@@ -159,7 +362,7 @@ function openWrite() {
     document.getElementById('chkNotice').checked = false;
     
     // 입력창 비우기
-    document.getElementById('pstCat').value = "기타";
+    document.getElementById('pstCat').value = !suppressRefund&&currentBoardFilter==='취소/환불'?'취소/환불':'기타';
     document.getElementById('pstTitle').value = "";
     document.getElementById('pstFile').value = "";
     document.getElementById('pstContent').value = "";
@@ -167,13 +370,24 @@ function openWrite() {
     
     if(currentUser) document.getElementById('pstAuthor').value = currentUser.name;
     else document.getElementById('pstAuthor').value = "";
-    toggleFileBox();
     openModal('modalWrite');
+    toggleFileBox();
 }
 
 // ===== savePost =====
 async function savePost() {
     const cat = document.getElementById('pstCat').value;
+    const picker=cat==='취소/환불'&&!editTargetId?refundComposer:null;
+    const selectedRows=picker?selectedRefundComposeRows():[];
+    if(picker){
+        if(!picker.uid||picker.uid!==refundCurrentUid()||!refundCanCompose(picker.center))return alert('다시 로그인하고 구장과 예약을 선택해 주세요.');
+        if(selectedRows.length){
+            const account=refundComposeAccountFields();
+            if(account?.field)return alert(account.message);
+            if(!account&&selectedRows.some(r=>r.status!=='PENDING')&&!confirm('환불계좌가 입력되지 않았어요. 우선 취소/환불 요청만 등록할까요?'))return;
+            refreshRefundComposeBody();
+        }
+    }
     const title = document.getElementById('pstTitle').value.trim();
     const author = document.getElementById('pstAuthor').value.trim();
     const content = document.getElementById('pstContent').value.trim();
@@ -190,6 +404,7 @@ async function savePost() {
     if(!title || !author || !content) return alert("제목, 작성자, 내용은 필수입니다.");
     const privateRefundEdit=Boolean(editTargetId&&currPost?.privateRefund);
     const privateRefundNew=!editTargetId&&cat==='취소/환불';
+    if(privateRefundNew&&selectedRows.length&&!confirm(picker.center+' '+selectedRows.length+'개 예약의 취소/환불 요청글을 등록할까요?\n등록은 요청 접수이며 예약을 자동 취소하거나 송금하지 않습니다.'))return;
     if(!editTargetId && !pwd && !privateRefundNew) return alert("비밀번호를 입력해주세요.");
 
     const btn = document.querySelector('#modalWrite .btn-full'); 
@@ -199,8 +414,9 @@ async function savePost() {
 
     try {
         if(privateRefundEdit||privateRefundNew){
-            const draftCenter=privateRefundSmsDraft?.center;
+            const draftCenter=privateRefundEdit?currPost?.center:(picker?.center||privateRefundSmsDraft?.center);
             const center=['국제','능동','동부','원도심'].includes(draftCenter)?draftCenter:currentCenter;
+            if(privateRefundNew&&!refundCanCompose(center))return alert('현재 이용 가능한 구장을 선택해 주세요.');
             const international=center==='국제';
             if(!editTargetId&&!privateRefundDraftId)privateRefundDraftId=db.collection('posts').doc().id;
             const postId=editTargetId||privateRefundDraftId;
@@ -211,10 +427,11 @@ async function savePost() {
             watchRefundAccountSession(uid);
             const parsedSlots=parseRefundBookingSlots(content);
             const fallbackSlots=parsedSlots.length?parsedSlots:draft?.slots||[];
-            const refundAccount=draft?.account;
+            const refundAccount=picker&&selectedRows.length?refundComposeAccountFields():draft?.account;
             const retainAccount=privateRefundNew&&refundAccount&&readRefundAccount(content)===refundAccount.text;
             const result=await bookingRefundPost('saveRefundPost',{postId,
-                edit:privateRefundEdit,title,content,international,center,...(retainAccount?{refundAccount:refundAccount.fields}:{})});
+                edit:privateRefundEdit,title,content,international,center,...(retainAccount?{refundAccount:refundAccount.fields}:{}),
+                ...(selectedRows.length?{reservationSelections:selectedRows.map(row=>({id:row.id,stamp:row.stamp}))}:{})});
             if(auth.currentUser?.uid!==uid||(privateRefundNew&&privateRefundDraftId!==postId))return;
             if(result?.saved!==true)throw Error('게시글 저장을 확인하지 못했어요. 다시 시도해 주세요.');
             privateRefundDraftId=null;
@@ -224,6 +441,7 @@ async function savePost() {
                 if(body)body.value='';
             }
             closeModal('modalWrite');
+            if(privateRefundNew&&currentBoardFilter==='취소/환불')setRefundBoardVenue(center,false);
             loadPosts();
             if(privateRefundNew){
                 try{
@@ -358,6 +576,7 @@ function openEditForm() {
 // ===== filterBoard =====
 function filterBoard(cat, btn) {
     currentBoardFilter = cat;
+    if(cat==='취소/환불')refundBoardCenter=currentCenter;
 
     // 버튼 스타일 변경
     document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
@@ -374,10 +593,12 @@ function loadPosts(isPageMove = false) {
 
     const loadSeq = ++boardLoadSeq;
     const activeFilter = currentBoardFilter;
+    renderRefundBoardVenueSelector();
 
     if (!isPageMove) {
         boardCurrentPage = 1;
         boardPageSnapshots = [];
+        refundBoardCursors=[];
     }
 
     fixedNoticeIds.clear();
@@ -434,6 +655,7 @@ function loadPosts(isPageMove = false) {
 
 // ===== fetchNormalPosts =====
 function fetchNormalPosts(list, loadSeq, activeFilter, noticeFailed = false) {
+    if(activeFilter==='취소/환불')return fetchRefundVenuePosts(list,loadSeq,noticeFailed);
     let query = db.collection("posts");
 
     if (activeFilter !== 'all') {
@@ -480,6 +702,53 @@ function fetchNormalPosts(list, loadSeq, activeFilter, noticeFailed = false) {
     });
 }
 
+async function fetchRefundVenuePosts(list,loadSeq,noticeFailed){
+    const center=refundBoardCenter,viewer=refundCurrentUid(),page=boardCurrentPage;
+    const current=()=>loadSeq===boardLoadSeq&&currentBoardFilter==='취소/환불'&&center===refundBoardCenter&&
+        viewer===refundCurrentUid()&&refundCanPreview(center);
+    const ready=()=>{
+        list.querySelectorAll('.app-list-state').forEach(state=>state.remove());
+        list.setAttribute('aria-busy','false');list.dataset.listState='ready';
+    };
+    if(!viewer||!refundCanPreview(center)){
+        ready();updateBoardPageUI(0);
+        renderListState(list,{kind:'empty',title:'로그인 후 구장별 요청글을 확인할 수 있어요',detail:'내 예약에서 취소 및 환불을 요청할 수 있습니다.',append:fixedNoticeIds.size>0});
+        return;
+    }
+    try{
+        const result=await bookingRefundPost('refundBoardPage',{center,size:boardPageSize,cursor:page>1?refundBoardCursors[page-2]||null:null});
+        if(!current())return;
+        ready();
+        refundBoardCursors[page-1]=result.next||null;
+        const cards=new Map();let count=0;
+        for(const row of result.rows||[]){
+            if(fixedNoticeIds.has(row.id))continue;
+            const p={id:row.id,category:'취소/환불',title:'취소/환불 요청',author:'회원',at:row.at,privateRefund:row.privateRefund===true,center};
+            const card=renderOnePost({id:row.id,data:()=>p},list,false);
+            if(p.privateRefund===true&&isAdmin&&canManageVenue(center))cards.set(row.id,card);
+            if(!p.privateRefund)card.onclick=async()=>{
+                try{
+                    const doc=await db.collection('posts').doc(row.id).get();
+                    if(!current()||!doc.exists)return;
+                    const actual=doc.data();
+                    if(actual.category!=='취소/환불'||actual.privateRefund===true||(actual.center??actual.cancelCenter??'국제')!==center)return;
+                    // The older password-based post uses its original access path.
+                    // An unassigned administrator may not open it by the admin bypass.
+                    if(isAdmin&&!canManageVenue(center))return alert('담당 구장의 요청 글만 관리할 수 있어요.');
+                    await checkSecretAndShow(doc.id,actual,true);
+                }catch(_){if(current())alert('요청 글을 확인하지 못했어요.');}
+            };
+            count++;
+        }
+        if(noticeFailed)renderListState(list,{kind:'error',title:'공지사항을 불러오지 못했어요',detail:'아래 요청글은 확인할 수 있어요.',actionLabel:'다시 불러오기',action:()=>loadPosts(true),append:true});
+        if(count===0&&!fixedNoticeIds.size)renderListState(list,{kind:'empty',title:'이 구장의 요청글이 없어요',detail:result.next?'이전 요청글은 다음 페이지에 있을 수 있어요.':'필요한 경우 취소/환불 글을 작성해 주세요.',actionLabel:'요청 작성',action:()=>openWrite(),append:noticeFailed});
+        updateBoardPageUI(result.next?boardPageSize:0);
+        void fillAdminRefundRows(list,loadSeq,cards);
+    }catch(err){
+        if(!current())return;ready();updateBoardPageUI(0);
+        renderListState(list,{kind:'error',title:'구장별 요청글을 불러오지 못했어요',detail:'다시 불러와 주세요.',actionLabel:'다시 불러오기',action:()=>loadPosts(true),append:fixedNoticeIds.size>0});
+    }
+}
 const refundStatusSaving = new Set();
 
 function refundStatusLabel(completed) {
@@ -598,6 +867,18 @@ function renderRefundAdminControls(id, post) {
     };
 }
 
+// Always show the original recorded date and time in Korean local time.
+function formatBoardTimestamp(value){
+    if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value))return value+' (시각 미기록)';
+    let date;
+    if(value instanceof Date)date=value;
+    else if(value&&typeof value.toDate==='function')date=value.toDate();
+    else if(value&&Number.isFinite(value.seconds))date=new Date(value.seconds*1000+(Number(value.nanoseconds)||0)/1000000);
+    else if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value))date=new Date(value);
+    if(!date||!Number.isFinite(date.getTime()))return '작성 시각 미기록';
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(date).map(p=>[p.type,p.value]));
+    return parts.year+'-'+parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute+':'+parts.second;
+}
 // ===== renderOnePost =====
 function renderOnePost(doc, listElement, isFixedNotice) {
     const p = { id: doc.id, ...doc.data() };
@@ -613,6 +894,7 @@ function renderOnePost(doc, listElement, isFixedNotice) {
         badgeText = "공지";
     } else if (p.category === "취소/환불") {
         badgeClass = "cat-cancel";
+        if(refundCenterIds().includes(p.center))badgeText=p.center+' · 취소/환불';
     } else if (p.category === "단체대관") {
         badgeClass = "cat-etc"; // 노란색 계열 (혹은 원하시는 색상)
     }
@@ -632,17 +914,7 @@ function renderOnePost(doc, listElement, isFixedNotice) {
         displayTitle = "🔒 " + p.title;
     }
 
-    // 날짜 포맷
-    let dateStr = "";
-    if(p.at && p.at.seconds) {
-        const d = new Date(p.at.seconds*1000);
-        const today = new Date();
-        if(d.toDateString() === today.toDateString()) {
-            dateStr = d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-        } else {
-            dateStr = d.toLocaleDateString();
-        }
-    }
+    const dateStr=formatBoardTimestamp(p.at);
 
     const div = document.createElement('div');
     div.className = cardClass;
@@ -758,7 +1030,7 @@ function renderFilteredPosts() {
             </div>
             <div style="font-size:0.8rem;color:#94a3b8; display:flex; justify-content:space-between;">
                 <span>${p.author}</span>
-                <span>${new Date(p.at.seconds*1000).toLocaleDateString()}</span>
+                <span>${formatBoardTimestamp(p.at)}</span>
             </div>`;
         div.onclick = () => showPost(p.id, p);
         list.appendChild(div);
@@ -774,7 +1046,7 @@ function renderPostItem(container, id, d, isNotice) {
         if(isNotice) titleHtml = `<span class="notice-badge">공지</span> ` + titleHtml;
         
         div.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">${titleHtml}</div>
-                         <div style="font-size:0.8rem;color:#94a3b8;">${d.author}</div>`;
+                         <div style="font-size:0.8rem;color:#94a3b8;">${d.author} · ${formatBoardTimestamp(d.at)}</div>`;
         div.onclick = () => showPost(id, d);
         container.appendChild(div);
     }
@@ -1186,9 +1458,10 @@ async function showBoardCommentContact(postId){
 // ===== showPost =====
 function showPost(id, d) {
     currPostId = id; currPost = d;
-    document.getElementById('vTitle').innerText = d.title;
+    document.getElementById('vTitle').innerText = d.privateRefund&&refundCenterIds().includes(d.center)?'['+d.center+'] '+d.title:d.title;
     setBoardAuthorTrigger(document.getElementById('vAuthor'),id,d.author||'작성자 미표시');
     document.getElementById('vContent').innerText = d.content;
+    const time=document.getElementById('vPostTime');if(time)time.textContent=formatBoardTimestamp(d.at);
     renderRefundAdminControls(id,d);
     const copy=document.getElementById('copyRefundAccount');
     const copyStatus=document.getElementById('copyRefundStatus');
@@ -1266,7 +1539,7 @@ function loadComments() {
         snap.forEach(doc => {
             const comment=doc.data(),row=document.createElement('div');row.className='cmt-item';
             const body=document.createElement('div'),name=document.createElement('div'),text=document.createElement('div');
-            name.className='cmt-info';name.textContent=comment.name;
+            name.className='cmt-info';name.textContent=comment.name+' · '+formatBoardTimestamp(comment.at);
             text.className='cmt-txt';text.textContent=comment.text;
             body.append(name,text);
             const remove=document.createElement('button');remove.type='button';remove.className='cmt-del';remove.textContent='삭제';remove.onclick=()=>deleteComment(doc.id,comment.pwd);
@@ -1483,7 +1756,7 @@ ${detailsTxt}
 
     // 4. 모달 전환 (환불 모달 닫기 -> 글쓰기 모달 열기)
     closeModal('modalRefund');
-    openWrite(); // 글쓰기 창 열기 (초기화됨)
+    openWrite(true); // 기존 내 예약 흐름: 별도 선택기 없이 초기화
     privateRefundSmsDraft={
         uid:currentUser?.uid,center:tempCancelTargets[0]?.center||currentCenter,
         slots:tempCancelTargets.map(t=>({date:String(t.date||''),court:Number(t.court),time:Number(t.time)})),
@@ -1543,6 +1816,15 @@ function toggleFileBox() {
     const cat = document.getElementById('pstCat').value;
     const pwd = document.getElementById('pstPwd');
     if(pwd?.parentElement)pwd.parentElement.hidden=cat==='취소/환불';
+    if(cat==='취소/환불'){
+        refundCategoryWasActive=true;
+        if(!editTargetId&&!document.getElementById('pstCat').disabled)openRefundComposer();
+    }else if(refundCategoryWasActive){
+        // Never carry a private refund body or account to a non-refund post.
+        clearSecureRefundWrite();
+        document.getElementById('pstContent').value='';
+        document.getElementById('pstTitle').value='';
+    }
     const fileRow = document.getElementById('fileUploadRow');
     
     // '단체대관'일 때만 보이고, 나머지는 숨김

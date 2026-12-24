@@ -1,12 +1,12 @@
 import {initializeApp} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
-import {FieldValue,Timestamp,getFirestore} from 'firebase-admin/firestore';
+import {FieldPath,FieldValue,Timestamp,getFirestore} from 'firebase-admin/firestore';
 import {getMessaging} from 'firebase-admin/messaging';
 import {defineBoolean,defineString} from 'firebase-functions/params';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {onDocumentWritten,onDocumentCreated} from 'firebase-functions/v2/firestore';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
-import {bankForVenue,bankForReceivedNotice,knownVenue,venueName,validVenueSlotId,venueForSlotId,managedVenueIds,effectiveExpiryPolicy,idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,depositReportKey,depositReportGroup,planDepositNotices,depositReportApproval,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval,activeDepositReports,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from './core.mjs';
+import {bankForVenue,bankForReceivedNotice,knownVenue,venueName,validVenueSlotId,venueForSlotId,managedVenueIds,effectiveExpiryPolicy,idHash,normalizeSettings,changeSettings,pendingGroup,planNotices,safeLine,cancellationSlot,depositReportKey,depositReportGroup,planDepositNotices,depositReportApproval,depositReviewCandidates,depositReviewDeadline,depositReviewRows,depositReviewApproval,activeDepositReports,expiryCancellation,adminProcessingEnabled,parseQuietHours,quietHoursFrom,isQuietAt,planCancellation,planGroupedCancellation,approvalTarget,approvalStamp,approvedSlot,planApproval,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount,refundPublicVenue,refundBoardVenueAllowed,refundPostVenue,validRefundSelection} from './core.mjs';
 initializeApp();
 const db=getFirestore();
 const region='asia-northeast3';
@@ -232,6 +232,43 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         }
         return {account:null};
     }
+    case 'refundBoardPage': {
+        const {center,cursor}=data;
+        const size=[20,50,100].includes(data.size)?data.size:20;
+        const [profileSnap,globalSnap]=await db.getAll(db.collection('users').doc(uid),db.collection('settings').doc('global'));
+        if(!profileSnap.exists||!refundBoardVenueAllowed(globalSnap.data(),profileSnap.data(),center))
+            throw new HttpsError('permission-denied','이 구장의 취소/환불 게시판을 이용할 수 없어요.');
+        let after=cursor??null;
+        const dateOnly=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v);
+        const validCursor=c=>c&&(dateOnly(c.dateOnly)||(Number.isInteger(c.seconds)&&c.seconds>=0&&Number.isInteger(c.nanoseconds)&&c.nanoseconds>=0&&c.nanoseconds<1e9))&&typeof c.id==='string'&&c.id.length>0&&c.id.length<=1500&&!c.id.includes('/');
+        if(after&&!validCursor(after))throw new HttpsError('invalid-argument','게시판을 새로고침해 주세요.');
+        const rows=[];
+        let next=null;
+        // Bounded scan uses the existing category/at index and checks only the
+        // private venue field. No account, name, text or UID crosses this API.
+        // Cursor tracks the last scanned document, not only the last match.
+        for(let round=0;round<4;round++){
+            let q=publicPosts.where('category','==','취소/환불').orderBy('at','desc').orderBy(FieldPath.documentId(),'desc').limit(100);
+            if(after)q=q.startAfter(after.dateOnly||new Timestamp(after.seconds,after.nanoseconds),after.id);
+            const snap=await q.select('privateRefund','center','cancelCenter','at','isNotice').get();
+            if(snap.empty){next=null;break;}
+            const ids=snap.docs.filter(d=>d.data().privateRefund===true&&postIdOk(d.id)).map(d=>refundPosts.doc(d.id));
+            const privateDocs=ids.length?await db.getAll(...ids,{fieldMask:['center']}):[];
+            const privateMap=new Map(privateDocs.filter(d=>d.exists).map(d=>[d.id,d.data()]));
+            for(const d of snap.docs){
+                const p=d.data();
+                after=dateOnly(p.at)?{id:d.id,dateOnly:p.at}:{id:d.id,seconds:p.at?.seconds,nanoseconds:p.at?.nanoseconds??0};
+                if(!validCursor(after))throw new HttpsError('failed-precondition','게시글 날짜를 확인할 수 없어요.');
+                if(p.isNotice!==true&&refundPostVenue(p,privateMap.get(d.id))===center)
+                    rows.push({id:d.id,at:after.dateOnly||{seconds:after.seconds,nanoseconds:after.nanoseconds},privateRefund:p.privateRefund===true});
+                if(rows.length===size)break;
+            }
+            const complete=after.id===snap.docs.at(-1).id&&snap.size<100;
+            next=complete?null:after;
+            if(rows.length===size||complete)break;
+        }
+        return {rows,next};
+    }
     case 'saveRefundPost': {
         const {postId}=data, edit=data.edit===true;
         const title=typeof data.title==='string'?data.title.trim():'';
@@ -245,6 +282,8 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             const existing=(await tx.get(priv)).data();
             if(edit){
                 if(existing?.uid!==uid)throw new HttpsError('permission-denied','작성자만 본문과 환불 계좌를 수정할 수 있어요.');
+                if(slots.some(slot=>slot.center&&slot.center!==(existing.center||'국제')))
+                    throw new HttpsError('invalid-argument','다른 구장에 대한 요청은 새 글로 등록해 주세요.');
                 tx.update(priv,{title,content,refundAccount});
                 return {saved:true,queued:false,slots};
             }
@@ -256,7 +295,21 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
             const center=slotCenters[0]||data.center||'국제';
             if(!knownVenue(center)||slotCenters.length>1||(data.center&&data.center!==center))throw new HttpsError('invalid-argument','구장별로 나누어 환불 요청을 작성해 주세요.');
             const intl=center==='국제';
+            const global=(await tx.get(db.collection('settings').doc('global'))).data();
+            if(!refundPublicVenue(global,center)&&!managedVenueIds(owner,uid===await developerUid()).includes(center))
+                throw new HttpsError('permission-denied','현재 이용할 수 있는 구장을 선택해 주세요.');
             const now=Date.now();
+            // New board picker binds the chosen schedule to the authenticated
+            // user's actual active reservation snapshot. Legacy manually typed
+            // requests remain supported as free-form private correspondence.
+            if(data.reservationSelections!==undefined){
+                const chosen=data.reservationSelections;
+                if(!Array.isArray(chosen)||!chosen.length||chosen.length>30||!chosen.every(s=>validVenueSlotId(s?.id)))
+                    throw new HttpsError('invalid-argument','취소할 예약을 다시 선택해 주세요.');
+                const docs=await tx.getAll(...chosen.map(s=>db.collection('reservations').doc(s.id)));
+                if(!validRefundSelection(chosen,docs.map(d=>({id:d.id,data:d.data()})),slots,uid,owner,center,now))
+                    throw new HttpsError('failed-precondition','예약 정보가 바뀌었어요. 내 예약을 다시 불러와 선택해 주세요.');
+            }
             const cfg=ready()?normalizeSettings((await tx.get(settingsRef)).data()):null;
             const memberOn=cfg?.member&&cfg.memberSince<=now;
             const adminOn=cfg?.admin&&cfg.adminSince<=now;
@@ -329,7 +382,7 @@ export const bookingPushSettings = onCall({...opt,cors:[APP.slice(0,-1)]},async 
         const admin=post&&withinScope(await adminScope(uid),[post.center||'국제']);
         if(!post||(post.uid!==uid&&!admin))throw new HttpsError('not-found','이 계정에서 열 수 있는 게시글이 아닙니다.');
         return {title:post.title,content:post.content,author:post.author,category:'취소/환불',privateRefund:true,
-            own:post.uid===uid,canCopyRefund:admin===true,...(admin?{refundCompleted:post.refundCompleted===true}:{})};
+            center:post.center||'국제',at:Number.isFinite(post.at?.seconds)?{seconds:post.at.seconds,nanoseconds:post.at.nanoseconds??0}:typeof post.at==='string'?post.at:null,own:post.uid===uid,canCopyRefund:admin===true,...(admin?{refundCompleted:post.refundCompleted===true}:{})};
     }
     case 'deleteRefundPost': {
         if(!postIdOk(data.postId))throw new HttpsError('invalid-argument','유효하지 않은 게시글입니다.');

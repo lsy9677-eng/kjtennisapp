@@ -483,6 +483,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
             }
             $('bookingNoticeDetail').close();
             currentBoardFilter='취소/환불';
+            if(typeof setRefundBoardVenue==='function')setRefundBoardVenue(post.center||'국제',false);
             const filter=$('boardRefundFilter');
             document.querySelectorAll('.filter-btn').forEach(el=>el.classList.toggle('active',el===filter));
             goTab('board');
@@ -606,6 +607,7 @@ body.dark-mode .booking-inbox-item[data-read-state="unread"] .booking-inbox-stat
                     const filter=$('boardRefundFilter');
                     if(filter){
                         currentBoardFilter='취소/환불';
+                        if(typeof setRefundBoardVenue==='function')setRefundBoardVenue(post?.center||notice.center||'국제',false);
                         document.querySelectorAll('.filter-btn').forEach(el=>el.classList.toggle('active',el===filter));
                     }
                     goTab('board');

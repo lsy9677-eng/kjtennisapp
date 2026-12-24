@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {knownVenue,managedVenueIds,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount} from '../push-server/core.mjs';
+import {knownVenue,managedVenueIds,refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount,refundPublicVenue,refundBoardVenueAllowed,refundPostVenue,validRefundSelection,validVenueSlotId,refundSelectedSlot} from '../push-server/core.mjs';
 const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
 const server=read('push-server/index.mjs');
 const board=read('js/board.js');
@@ -25,6 +25,7 @@ function backend(activate=true){
     const ref=(prefix,id)=>({id, key:prefix+'/'+id, get:async()=>snap(prefix+'/'+id)});
     const snap=key=>({exists:data.has(key), data:()=>data.get(key)});
     const tx={
+        getAll:async(...args)=>args.map(ref=>({id:ref.id,...snap(ref.key)})),
         get:async a=>a==='admin-query'?{docs:[{id:'admin'}]}:a==='settings'?{data:()=>({member:activate,admin:activate,memberSince:0,adminSince:0})}:snap(a.key),
         create:(r,d)=>{assert(!data.has(r.key));data.set(r.key,d);},
         set:(r,d)=>data.set(r.key,d),
@@ -34,7 +35,7 @@ function backend(activate=true){
     const collection=name=>({doc:id=>ref(name,id),where:()=> 'admin-query'});
     const context={
         knownVenue,developerUid:async()=>'owner',venueName:c=>c,managedVenueIds,withinScope:(scope,centers)=>centers.every(c=>scope.includes(c)),adminScope:async uid=>managedVenueIds(data.get('users/'+uid)),scopedAdminDocs:async(docs,centers)=>docs.filter(d=>centers.every(c=>managedVenueIds(data.get('users/'+d.id)).includes(c))),
-        refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount,
+        refundBookingSlots,refundBookingSummary,verifiedRefundAccount,readPriorRefundAccount,refundPublicVenue,refundBoardVenueAllowed,refundPostVenue,validRefundSelection,validVenueSlotId,
         postIdOk:id=>/^[A-Za-z0-9]{20}$/.test(id),refundAccountPointers:collection('pointers'),refundPosts:{...collection('private'),where:checkedHistory},publicPosts:collection('posts'),
         db:{collection,runTransaction:async fn=>fn(tx),getAll:async(...args)=>{
             const options=args.pop();

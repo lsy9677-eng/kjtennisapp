@@ -533,6 +533,10 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <button class="filter-btn" onclick="filterBoard('단체대관', this)">단체대관</button>
 <button class="filter-btn" onclick="filterBoard('기타', this)">기타문의</button>
 </div>
+<div id="refundBoardVenueRow" hidden style="padding:6px 12px;background:#f1f5f9;align-items:center;gap:8px">
+<label for="refundBoardVenue" style="font-weight:700;font-size:.85rem">취소/환불 구장</label>
+<select id="refundBoardVenue" onchange="setRefundBoardVenue(this.value)" style="flex:1;min-width:0;min-height:38px;border:1px solid #cbd5e1;border-radius:8px;padding:6px;background:white;color:#172238"></select>
+</div>
 <div class="pagination-bar" id="boardPageBar" style="display:flex; justify-content:space-between; align-items:center; background:#f8fafc; padding:8px 12px; border-bottom:1px solid #e2e8f0;">
 <select id="selBoardPageSize" onchange="changeBoardPageSize()" style="padding:6px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem;">
 <option value="20">20개씩</option>
@@ -880,6 +884,22 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <div class="board-form-row">
 <div class="inp-row"><label for="pstCat">문의 유형</label><select id="pstCat" onchange="toggleFileBox()"><option value="단체대관">단체대관 문의/신청</option><option value="취소/환불">취소/환불 문의</option><option value="기타">기타 문의</option><option value="자유" hidden>기존 자유게시글</option><option value="공지" hidden>기존 공지사항</option></select></div>
 <div class="inp-row"><label for="pstAuthor">작성자</label><input id="pstAuthor" type="text" autocomplete="name"/></div></div>
+<section id="refundComposePicker" hidden style="border:1px solid #b9ccdc;border-radius:12px;padding:12px;margin-bottom:10px;background:#f5f9fc;color:#173c60">
+  <div class="inp-row"><label for="pstRefundVenue">예약 구장</label><select id="pstRefundVenue" onchange="changeRefundComposeVenue(this.value)"></select></div>
+  <strong>취소 요청할 내 예약 선택</strong><p class="board-field-help">선택하면 날짜·코트·시간·예약 상태가 자동으로 입력됩니다. 예약 취소 또는 송금이 바로 실행되지는 않습니다.</p>
+  <div id="refundComposeRows" aria-live="polite" style="max-height:220px;overflow:auto"></div>
+  <div id="refundComposeSelectionStatus" class="board-field-help" role="status"></div>
+  <button type="button" class="btn-sm bg-gray" onclick="reloadRefundComposeReservations()">내 예약 새로고침</button>
+  <div id="refundComposeAccount" hidden>
+    <p class="board-field-help">환불을 받으려면 계좌 정보를 입력해 주세요. 작성자와 담당 관리자만 확인할 수 있습니다.</p>
+    <button type="button" class="btn-sm bg-gray" onclick="prefillRefundComposeAccount()">이전 환불계좌 불러오기</button>
+    <div class="inp-row"><label for="pstRefundBank">은행</label><input id="pstRefundBank" autocomplete="off" oninput="refreshRefundComposeBody()"/></div>
+    <div class="inp-row"><label for="pstRefundNumber">계좌번호</label><input id="pstRefundNumber" inputmode="numeric" autocomplete="off" oninput="refreshRefundComposeBody()"/></div>
+    <div class="inp-row"><label for="pstRefundHolder">예금주</label><input id="pstRefundHolder" autocomplete="off" oninput="refreshRefundComposeBody()"/></div>
+    <p class="board-field-help" id="refundComposeAccountStatus" role="status"></p>
+  </div>
+  <div id="refundComposeNoteRow" hidden class="inp-row"><label for="pstRefundNote">추가 요청 내용</label><textarea id="pstRefundNote" rows="2" oninput="refreshRefundComposeBody()" placeholder="취소 사유나 환불 관련 요청을 추가할 수 있어요"></textarea></div>
+</section>
 <div class="inp-row"><label for="pstTitle">제목</label><input id="pstTitle" type="text" placeholder="문의 내용을 간단하게 적어 주세요"/></div>
 <div class="inp-row"><label for="pstContent">내용</label><textarea id="pstContent" rows="6" placeholder="확인이 필요한 내용을 자세히 남겨 주세요"></textarea></div>
 <div class="inp-row board-attachment-input" id="fileUploadRow" style="display:none"><label for="pstFile">첨부파일</label><p>신청서 등 문의에 필요한 파일을 첨부해 주세요.</p><input id="pstFile" type="file"/></div>
@@ -890,7 +910,7 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <div class="modal-win" style="max-height:90vh;">
 <span class="modal-close" onclick="closeModal('modalView')">×</span>
 <div class="modal-head" id="vTitle" style="font-size:1.1rem; border-bottom:1px solid #eee; padding-bottom:15px; margin-bottom:15px;"></div>
-<div class="board-post-meta" style="color:#64748b; font-size:0.85rem; margin-bottom:15px; text-align:right;">작성자: <span id="vAuthor"></span></div>
+<div class="board-post-meta" style="color:#64748b; font-size:0.85rem; margin-bottom:15px; text-align:right;">작성자: <span id="vAuthor"></span><br><time id="vPostTime"></time></div>
 <div id="vContent" style="background:#f8fafc; padding:16px; border-radius:12px; min-height:100px; font-size:0.95rem; line-height:1.6; border:1px solid #f1f5f9;"></div>
 <button type="button" class="btn-sm bg-gray" id="copyRefundAccount" style="margin-top:8px" hidden>환불계좌 복사</button>
 <p id="copyRefundStatus" role="status"></p>
@@ -1704,6 +1724,7 @@ function updateAdminUI() {
     if (sel.value !== previousCenter) changeCenter();
     else renderVenueButtons();
     syncVenuePreviewAccess();
+    if(typeof syncRefundVenueAccess==='function')syncRefundVenueAccess();
     if(typeof renderVenueAdminTools==='function')renderVenueAdminTools(false);
     updateBookingContext();
 
