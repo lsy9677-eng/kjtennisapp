@@ -15,10 +15,23 @@ function getVenuePolicy(center) {
     const id = center || (typeof currentCenter !== 'undefined' ? currentCenter : '');
     const entry = window.venuePolicies && Object.prototype.hasOwnProperty.call(window.venuePolicies,id)
         ? window.venuePolicies[id] : null;
-    if (!entry || entry.mode !== 'custom') return global;
-    const valid = validateVenuePolicy(entry);
-    if (!valid) throw new Error('구장별 운영 설정이 올바르지 않습니다. 관리자에게 문의해 주세요.');
-    return { ...global, ...entry, prices: Array.from({length:4}, (_,i) => entry.prices.slice(i*2,i*2+2)) };
+    let policy=global;
+    if (entry?.mode === 'custom') {
+        if (!validateVenuePolicy(entry)) throw new Error('구장별 운영 설정이 올바르지 않습니다. 관리자에게 문의해 주세요.');
+        policy={ ...global, ...entry, prices: Array.from({length:4}, (_,i) => entry.prices.slice(i*2,i*2+2)) };
+    }
+    // Separate account routing from shared/custom pricing and operating hours.
+    const accountMap=window.venueBankAccounts;
+    const account=accountMap && Object.prototype.hasOwnProperty.call(accountMap,id)?accountMap[id]:null;
+    if (account && validVenueBankAccount(account)) return {...policy,bankName:account.bankName,bankAccount:account.bankAccount};
+    // Never fall back to the international account for another venue.
+    if (account || (id !== '국제' && policy.mode !== 'custom')) return {...policy,bankName:'입금계좌 설정 확인 필요',bankAccount:''};
+    return policy;
+}
+function validVenueBankAccount(account) {
+    return !!account && typeof account.bankName==='string' && account.bankName.trim().length>0 && account.bankName.length<=120 &&
+        typeof account.bankAccount==='string' && /^[0-9-]{8,30}$/.test(account.bankAccount) &&
+        account.bankAccount.replace(/-/g,'').length>=8;
 }
 function validateVenuePolicy(policy) {
     if (!policy || policy.mode === 'shared') return !!policy && policy.mode === 'shared';
@@ -111,6 +124,11 @@ function renderVenuePolicySettings() {
             field('vpDayHour','주간 시작 시각 (0~23)',policy.dayStartHour,'number');
             field('vpNightHour','야간 시작 시각 (0~23)',policy.nightStartHour,'number');
             field('vpBank','입금 은행명',policy.bankName);field('vpAccount','입금 계좌번호',policy.bankAccount);
+            if (window.venueBankAccounts?.[centerEl.value]) {
+                document.getElementById('vpBank').readOnly=true;
+                document.getElementById('vpAccount').readOnly=true;
+                const note=document.createElement('p');note.textContent='입금계좌는 별도의 구장별 계좌 설정을 사용합니다.';fields.append(note);
+            }
             field('vpPhone','관리자 연락처',policy.adminPhone);
             field('vpCard','공통 카드결제 시스템 이용',policy.useCardPay,'checkbox');
             const hint=document.createElement('p');hint.textContent='별도 설정은 입력한 구장 요금으로 적용합니다. 공통 계절별 요금은 적용하지 않습니다.';
@@ -147,4 +165,39 @@ function renderVenuePolicySettings() {
         finally {save.disabled=false;}
     };
     refresh();
+    renderVenueBankAccountSettings(panel);
+}
+function renderVenueBankAccountSettings(anchor) {
+    let panel=document.getElementById('venueBankAccountPanel');
+    const allowed=typeof canManageSharedAdministration==='function'&&canManageSharedAdministration();
+    if(!panel&&allowed){
+        panel=document.createElement('section');panel.id='venueBankAccountPanel';panel.className='center-settings-panel';
+        panel.innerHTML='<h3>구장별 입금계좌</h3><p>요금과 운영시간은 변경하지 않고 구장별 계좌만 따로 저장합니다. 예금주까지 은행명에 표시합니다.</p><div class="inp-row"><label for="vbaCenter">대상 구장</label><select id="vbaCenter"></select></div><div class="inp-row"><label for="vbaBank">은행 / 예금주</label><input id="vbaBank" maxlength="120"></div><div class="inp-row"><label for="vbaAccount">계좌번호</label><input id="vbaAccount" maxlength="30" inputmode="tel"></div><p id="vbaStatus" role="status"></p><button type="button" class="btn-full bg-blue" id="vbaSave">구장 계좌 저장</button>';
+        anchor.after(panel);
+    }
+    if(!panel)return;
+    panel.hidden=!allowed;if(!allowed)return;
+    const sel=document.getElementById('vbaCenter'), bank=document.getElementById('vbaBank'), acc=document.getElementById('vbaAccount'), save=document.getElementById('vbaSave'),status=document.getElementById('vbaStatus');
+    const previous=sel.value;
+    sel.replaceChildren(...Object.keys(CENTERS).map(id=>{const o=document.createElement('option');o.value=id;o.textContent=CENTERS[id].name;return o;}));
+    sel.value=Object.keys(CENTERS).includes(previous)?previous:currentCenter;
+    const refresh=()=>{const p=getVenuePolicy(sel.value);bank.value=p.bankAccount?p.bankName:'';acc.value=p.bankAccount;status.textContent='';};
+    sel.onchange=refresh;refresh();
+    save.onclick=async()=>{
+        if(!canManageSharedAdministration())return;
+        const id=sel.value, candidate={bankName:bank.value.trim(),bankAccount:acc.value.trim()};
+        if(!validVenueBankAccount(candidate)){status.textContent='은행, 예금주 및 계좌번호를 확인해 주세요.';return;}
+        if(!confirm(CENTERS[id].name+' 입금계좌를 '+candidate.bankName+' '+candidate.bankAccount+' 으로 변경하시겠습니까?'))return;
+        save.disabled=true;sel.disabled=true;status.textContent='저장 중…';
+        try{
+            const ref=db.collection('settings').doc('global');
+            await db.runTransaction(async tx=>{
+                const snap=await tx.get(ref), map=snap.data()?.venueBankAccounts||{};
+                if(Object.entries(map).some(([other,a])=>other!==id&&a?.bankAccount?.replace(/-/g,'')===candidate.bankAccount.replace(/-/g,'')))throw new Error('다른 구장에 등록된 계좌입니다.');
+                tx.update(ref,new firebase.firestore.FieldPath('venueBankAccounts',id),candidate);
+            });
+            await loadConfig(true);syncVenuePaymentDisplay();status.textContent='저장 완료';
+        }catch(err){status.textContent='저장 실패: '+err.message;}
+        finally{save.disabled=false;sel.disabled=false;}
+    };
 }

@@ -86,11 +86,61 @@ const CONFIRMED_VENUE_MAPS = {
 if(typeof CENTERS==="object"&&CENTERS)for(const [venue,map] of Object.entries(CONFIRMED_VENUE_MAPS))if(CENTERS[venue])Object.assign(CENTERS[venue],map);
 /* CONFIRMED_VENUE_MAPS_END */
 
+// Preference is isolated by account on this browser. A temporarily unavailable
+// favorite never exposes a closed venue or another administrator's venue.
+let venuePreferenceScope = null;
+let venuePreferenceApplied = false;
+function currentVenuePreferenceKey() {
+    return 'tenniskj.favoriteVenue.v1:' + (typeof currentUser !== 'undefined' && currentUser?.uid ? currentUser.uid : 'guest');
+}
+function readFavoriteVenue() {
+    try { return localStorage.getItem(currentVenuePreferenceKey()) || ''; } catch (_) { return ''; }
+}
+function resolveVenueSelection(available, previous) {
+    const scope = currentVenuePreferenceKey();
+    if (scope !== venuePreferenceScope) { venuePreferenceScope=scope; venuePreferenceApplied=false; }
+    const favorite=readFavoriteVenue();
+    if (!venuePreferenceApplied && available.includes(favorite)) {
+        venuePreferenceApplied=true;
+        return favorite;
+    }
+    return available.includes(previous) ? previous : (available[0] || '');
+}
+function setFavoriteVenue() {
+    if (!canSelectCenter(currentCenter,isAdmin)) return;
+    try {
+        if (readFavoriteVenue() === currentCenter) localStorage.removeItem(currentVenuePreferenceKey());
+        else localStorage.setItem(currentVenuePreferenceKey(),currentCenter);
+        venuePreferenceApplied=true;
+        renderVenueButtons();
+    } catch (_) { alert('이 기기에 기본 구장을 저장할 수 없습니다.'); }
+}
+function renderVenueButtons() {
+    const list=document.getElementById('venueButtons');
+    if(!list || typeof list.replaceChildren!=='function') return;
+    const favorite=readFavoriteVenue();
+    const available=Object.keys(CENTERS).filter(id=>canSelectCenter(id,isAdmin));
+    const labels={'국제':'국제','능동':'능동','동부':'동부','원도심':'원도심'};
+    list.replaceChildren(...available.map(id=>{
+        const btn=document.createElement('button');btn.type='button';btn.dataset.venue=id;
+        btn.setAttribute('aria-pressed',String(id===currentCenter));
+        btn.setAttribute('aria-label',CENTERS[id].name+' '+CENTERS[id].courts+'면'+(id===currentCenter?' 선택됨':'')+(id===favorite?' 기본 구장':'')+(!isPublicCenter(id)?' 비공개':''));
+        btn.textContent=(id===currentCenter?'✓ ':'')+(labels[id]||id)+(id===favorite?' ★':'');
+        const meta=document.createElement('small');meta.textContent=CENTERS[id].courts+'면'+(!isPublicCenter(id)?' · 비공개':'');btn.append(meta);
+        btn.onclick=()=>{if(!canSelectCenter(id,isAdmin))return;venuePreferenceApplied=true;if(currentCenter!==id){document.getElementById('centerSel').value=id;changeCenter();}};
+        return btn;
+    }));
+    const status=document.getElementById('venueFavoriteStatus');
+    const action=document.getElementById('btnFavoriteVenue');
+    if(status)status.textContent=available.includes(favorite)?'★ 기본: '+favorite+' (이 기기)':favorite?'기본 구장을 현재 이용할 수 없습니다.':'자주 쓰는 구장을 기본으로 저장하세요.';
+    if(action){action.disabled=!available.includes(currentCenter);action.textContent=favorite===currentCenter?'★ 기본 해제':'☆ '+currentCenter+' 기본 설정';}
+}
 function changeCenter() {
     const requestedCenter = document.getElementById('centerSel').value;
     currentCenter = canSelectCenter(requestedCenter, isAdmin) ? requestedCenter :
         (Object.keys(CENTERS).find(id => canSelectCenter(id, isAdmin)) || '국제');
     document.getElementById('centerSel').value = currentCenter;
+    renderVenueButtons();
     stopMemberCancelSelection();
     // Never carry a time/court selection into a different venue.
     selected = [];

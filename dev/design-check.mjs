@@ -54,6 +54,26 @@ await page.click('#btnCalendarFold');assert.equal(await page.locator('#calendarW
 await page.click('#btnCalendarFold');assert.equal(await page.locator('#calendarWrap').evaluate(e=>e.classList.contains('folded')),false);
 await page.evaluate(()=>{currentUser={isAdmin:true,managedCenters:['국제','능동','동부','원도심']};isAdmin=true;hasDeveloperAccess=()=>true;isDeveloperAccount=()=>true;updateAdminUI();});
 assert.equal(await page.locator('#centerSel option').count(),4);
+assert.equal(await page.locator('#venueButtons button').count(),4);
+await page.locator('#venueButtons [data-venue="능동"]').click();
+assert.equal(await page.locator('#venueButtons [data-venue="능동"]').getAttribute('aria-pressed'),'true');
+await page.click('#btnFavoriteVenue');
+assert.match(await page.locator('#venueFavoriteStatus').textContent(),/능동/);
+await page.locator('#venueButtons [data-venue="동부"]').click();
+assert.equal(await page.evaluate(()=>currentCenter),'동부');
+await page.evaluate(()=>{venuePreferenceApplied=false;updateAdminUI();});
+assert.equal(await page.evaluate(()=>currentCenter),'능동');
+await page.setViewportSize({width:360,height:780});
+assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),360);
+await page.screenshot({path:path.join(output,'favorite-venues.png')});
+await page.click('#btnFavoriteVenue'); // clear this test preference
+await page.setViewportSize({width:390,height:844});
+await page.evaluate(()=>{window.venueBankAccounts={국제:{bankName:'테스트 은행',bankAccount:'111-111-111'},능동:{bankName:'테스트 은행',bankAccount:'222-222-222'},동부:{bankName:'테스트 은행',bankAccount:'333-333-333'},원도심:{bankName:'테스트 은행',bankAccount:'444-444-444'}};});
+for(const [id,account] of [['국제','111-111-111'],['능동','222-222-222'],['동부','333-333-333'],['원도심','444-444-444']]){
+ await page.locator('#venueButtons [data-venue="'+id+'"]').click();
+ assert.equal(await page.locator('#dispAcc').textContent(),account);
+}
+
 for(const [id,count] of [['능동',8],['원도심',4],['동부',7]]){
  await page.evaluate(()=>{selected=[{c:8,t:10}];document.getElementById('btnMainBook').disabled=false;});
  const previousDate=await page.locator('#hiddenDate').inputValue();

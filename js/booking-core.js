@@ -432,10 +432,13 @@ function openBook() {
         // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
         
         if(currentPayMethod === 'TRANSFER') {
+            try { await loadConfig(true); } catch (_) { return alert('입금계좌를 확인할 수 없습니다. 연결을 확인하고 다시 시도해 주세요.'); }
+            if(!unchanged())return alert('입금계좌 또는 이용료가 변경되었습니다. 다시 확인해 주세요.');
             const expiryTerms = await loadTransferExpiryTerms({center:initialCenter});
             if(!unchanged())return alert('예약 구장 또는 이용료가 변경되었습니다. 다시 확인해 주세요.');
             const expiryNotice = expiryTerms ? formatTransferExpiryNotice(expiryTerms.minutes) : expiryTerms === undefined ? '\n\n승인 기한을 확인하지 못했습니다. 기한을 확인하려면 취소 후 다시 시도해 주세요. 지금 신청하면 이 가예약에는 자동취소가 적용되지 않습니다.' : '';
             const venuePolicy=typeof getVenuePolicy==='function'?getVenuePolicy(currentCenter):{bankName,bankAccount};
+            if(!venuePolicy.bankAccount)return alert('이 구장의 입금계좌가 아직 확인되지 않았습니다. 관리자에게 문의해 주세요.');
             const confirmMsg = `📅 ${date}\n${summary}\n\n💰 ${amt.toLocaleString()}원${expiryNotice}\n\n${venuePolicy.bankName} ${venuePolicy.bankAccount}\n가예약을 신청하시겠습니까?`;
             if(!confirm(confirmMsg)) return;
 
@@ -592,6 +595,8 @@ async function saveBook(uid, expiryTerms = null, expiryLookupUnavailable = false
 
 async function performBookingSave(uid, expiryTerms, expiryLookupUnavailable) {
     const bookingCenter = currentCenter;
+    const receiptAccount = uid==='TRANSFER'&&!isAdmin ? getVenuePolicy(bookingCenter) : null;
+    if(receiptAccount&&!receiptAccount.bankAccount)return alert('이 구장의 입금계좌가 아직 확인되지 않았습니다.');
     if(isAdmin&&typeof canManageVenue==='function'&&!canManageVenue(bookingCenter))return alert('담당 구장만 관리할 수 있습니다.');
     if (!bookingVenueCourts(bookingCenter) || (!isAdmin && typeof isPublicCenter==='function' && !isPublicCenter(bookingCenter))) {
         alert('현재 예약할 수 없는 구장입니다. 구장 공개 상태를 다시 확인해 주세요.'); return;
@@ -777,7 +782,7 @@ async function performBookingSave(uid, expiryTerms, expiryLookupUnavailable) {
         }
         if (document.getElementById('macroMonitorBox') && document.getElementById('macroMonitorBox').style.display !== 'none') loadMacroMonitor();
         const expiryMinutes = bookingResultExpiryMinutes({isAdmin, uid, center:bookingCenter, expiryTerms});
-        showSuccessAnimation(expiryMinutes, stagedTransfer);
+        showSuccessAnimation(expiryMinutes, stagedTransfer, receiptAccount);
         if (expiryLookupUnavailable && !isAdmin && uid === "TRANSFER" && bookingVenueCourts(bookingCenter)>0) {
             showExpiryLookupWarningInReceipt();
         }

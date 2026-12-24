@@ -34,3 +34,18 @@ test('malformed custom settings fail closed, never use another venue account',()
     assert.equal(context.validateVenuePolicy({...custom, prices:[1]}),false);
     assert.equal(context.validateVenuePolicy({...custom, dayStartHour:23}),false);
 });
+
+test('separate venue accounts preserve shared prices, contact, and payment settings',()=>{
+    context.window.venuePolicies={};
+    context.window.venueBankAccounts={국제:{bankName:'은행 A',bankAccount:'111-111-111'},능동:{bankName:'은행 B',bankAccount:'222-222-222'},동부:{bankName:'은행 C',bankAccount:'333-333-333'},원도심:{bankName:'은행 D',bankAccount:'444-444-444'}};
+    for (const [id,number] of [['국제','111-111-111'],['능동','222-222-222'],['동부','333-333-333'],['원도심','444-444-444']]) {
+        const p=context.getVenuePolicy(id);
+        assert.equal(p.mode,'shared');assert.equal(p.bankAccount,number);assert.equal(p.adminPhone,'공통 연락처');assert.equal(p.useCardPay,true);assert.equal(p.prices[0][0],1);
+    }
+    context.window.venuePolicies={동부:custom};assert.equal(context.getVenuePolicy('동부').bankAccount,'333-333-333');assert.equal(context.getVenuePolicy('동부').prices[0][0],100);
+    delete context.window.venueBankAccounts.능동;
+    assert.equal(context.getVenuePolicy('능동').bankAccount,'');
+    context.window.venueBankAccounts.능동={bankName:'잘못된 계좌',bankAccount:'!invalid'};
+    assert.equal(context.getVenuePolicy('능동').bankAccount,'');
+    assert.equal(context.getVenuePolicy('국제').bankAccount,'111-111-111');
+});

@@ -8,7 +8,7 @@ function fixture(enabled) {
     const node=()=>({style:{},classList:{toggle(){}},innerText:'1000',value:'2030-11-04'});
     const nodes=Object.fromEntries(['mthPay','mthTransfer','transferInfo','txtPrice','hiddenDate','btnDoPay'].map(id=>[id,node()]));
     const c={currentCenter:'국제',useCardPay:enabled,currentPayMethod:'PAY',isAdmin:false,currentUser:{name:'가상',phone:'000'},selected:[{c:1,t:10}],bankName:'가상은행',bankAccount:'DEV-ONLY',
-        document:{getElementById:id=>nodes[id]||null},isAutomationPolicyEnabled:()=>false,confirm:()=>true,alert(){},
+        loadConfig:async()=>{},document:{getElementById:id=>nodes[id]||null},isAutomationPolicyEnabled:()=>false,confirm:()=>true,alert(){},
         fetch:async()=>{calls.verify++;return {json:async()=>({success:true})};},IMP:{request_pay(options,callback){calls.pg++;callback({success:true,imp_uid:'dev-only'});}}};
     c.window=c;vm.createContext(c);vm.runInContext(source,c);
     c.isBookingPriceReady=()=>true;c.saveBook=uid=>calls.saved.push(uid);vm.runInContext('_recaptchaToken="synthetic"',c);
@@ -46,6 +46,6 @@ test('card disabled: transfer verification failure still prevents reservation sa
 test('duplicate transfer clicks verify and save only once while the first verification is pending',async()=>{
     const {c,calls,nodes}=fixture(false);c.setPayMethod('TRANSFER');let release;
     c.fetch=async()=>{calls.verify++;await new Promise(resolve=>{release=resolve;});return {json:async()=>({success:true})};};
-    const first=c.doPay();await c.doPay();assert.equal(calls.verify,1);assert.equal(nodes.btnDoPay.disabled,true);
+    const first=c.doPay();await c.doPay();for(let i=0;i<10&&!release;i++)await Promise.resolve();assert.equal(calls.verify,1);assert.equal(nodes.btnDoPay.disabled,true);
     release();await first;assert.deepEqual(calls.saved,['TRANSFER']);assert.equal(nodes.btnDoPay.disabled,false);
 });

@@ -9,7 +9,7 @@ function fixture({failBefore=0,loseCommit=false,monitorFailure=false,existing}={
     let attempts=0;
     const nodes=Object.fromEntries(['hiddenDate','txtPrice','bkName','bkPhone','btnDoPay'].map(id=>[id,{value:'2030-11-04',innerText:'1000',style:{}}]));
     const c={Date,Math,Map,Number,String,Array,console:{warn(){},error(){}},
-        isAdmin:false,currentCenter:'국제',currentUser:{name:'가상회원',phone:'000',uid:'synthetic-user'},auth:{currentUser:{uid:'synthetic-user'}},selected:[{c:2,t:10},{c:2,t:11}],
+        getVenuePolicy:()=>({bankName:'테스트은행',bankAccount:'111-111-111'}),isAdmin:false,currentCenter:'국제',currentUser:{name:'가상회원',phone:'000',uid:'synthetic-user'},auth:{currentUser:{uid:'synthetic-user'}},selected:[{c:2,t:10},{c:2,t:11}],
         document:{getElementById:id=>nodes[id]||null},navigator:{userAgent:'synthetic'},
         firebase:{firestore:{FieldValue:{serverTimestamp:()=>0}}},
         setTimeout(fn,ms){waits.push(ms);if(ms>=1000)queueMicrotask(fn);return 1;},
