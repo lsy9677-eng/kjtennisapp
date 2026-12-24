@@ -115,6 +115,28 @@ for(const [id,count] of [['능동',8],['원도심',4],['동부',7]]){
  await page.evaluate(()=>showMap(1));await page.waitForFunction(()=>document.getElementById('mapImg').complete&&document.getElementById('mapImg').naturalWidth>0);assert.equal(await page.locator('#mapEmpty').isVisible(),false);assert.equal(await page.locator('#highlightBox').isVisible(),true);assert.equal(await page.locator('#highlightBox').getAttribute('aria-label'),'1코트 위치');if(id==='동부'||id==='원도심'){await page.waitForTimeout(400);await page.screenshot({path:path.join(output,'map-'+id+'.png')});}await page.evaluate(()=>closeModal('modalMap'));
  results.push({venue:id,courts:count,selectionReset:true,datePreserved:true});
 }
+// Verified numbered facility maps: preserve all actual court IDs; no live reservation or member data.
+for(const [width,height] of [[360,780],[820,900]]){
+ await page.setViewportSize({width,height});
+ await page.evaluate(()=>showMap(4,'국제'));
+ await page.waitForFunction(()=>document.getElementById('mapImg').complete&&document.getElementById('mapImg').naturalWidth>0);
+ const markers=page.locator('#modalMap .map-court-number');
+ assert.deepEqual(await markers.allTextContents(),['1','2','3','4','5','6','7','8']);
+ const selected=await page.evaluate(()=>{const b=document.getElementById('highlightBox').getBoundingClientRect(),m=document.querySelector('.map-court-number[data-court="4"]').getBoundingClientRect();return Math.abs((b.left+b.width/2)-(m.left+m.width/2))<1&&Math.abs((b.top+b.height/2)-(m.top+m.height/2))<1;});
+ assert.equal(selected,true);
+ assert.equal(await page.locator('#highlightBox').textContent(),'');
+ await page.waitForTimeout(400);
+ await page.screenshot({path:path.join(output,'map-international-'+width+'.png')});
+ await page.evaluate(()=>showMap(4,'능동'));
+ await page.waitForFunction(()=>document.getElementById('mapImg').complete&&document.getElementById('mapImg').naturalWidth>0);
+ assert.equal(await page.locator('#modalMap .map-court-number-layer').isVisible(),false);
+ assert.equal(await page.locator('#highlightBox').textContent(),'');
+ assert.match(await page.locator('#mapImg').getAttribute('src'),/neungdong-map\.svg\?v=court-numbers/);
+ await page.waitForTimeout(400);
+ await page.screenshot({path:path.join(output,'map-neungdong-'+width+'.png')});
+ await page.evaluate(()=>closeModal('modalMap'));
+}
+await page.setViewportSize({width:360,height:780});
 await page.evaluate(()=>{centerVisibility=normalizeCenterVisibility({'능동':true});centerPublicationApprovals={'능동':true};currentUser=null;isAdmin=false;updateAdminUI();});
 assert.deepEqual(await page.locator('#centerSel option').evaluateAll(es=>es.map(e=>e.value)),['국제','능동']);
 assert.equal(await page.evaluate(()=>currentCenter),'국제');

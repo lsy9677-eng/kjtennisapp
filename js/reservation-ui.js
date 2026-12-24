@@ -6,6 +6,8 @@
 
 /* CONFIRMED_VENUE_MAPS_START: confirmed court geography, separate from authentication/configuration. */
 const CONFIRMED_VENUE_MAPS = {
+  "국제": {"pos":{"1":[77.36111,62.34375,16.25,13.88889],"2":[57.5,62.34375,16.25,13.61111],"3":[77.08333,36.5625,15.78125,14.02778],"4":[57.22222,36.5625,15.78125,13.75],"5":[27.22222,62.34375,16.25,13.88889],"6":[7.08333,62.34375,16.25,14.02778],"7":[27.36111,36.5625,15.78125,13.75],"8":[7.36111,36.5625,15.78125,13.88889]}},
+  "능동": {"img":"assets/neungdong-map.svg?v=court-numbers-20261224"},
   "동부": {
     "img": "assets/dongbu-map.svg?v=court-20261224",
     "pos": {
@@ -953,6 +955,30 @@ function paint(d, id, coll) {
     el.innerHTML = `<div class="orb ${statusClass}">${txt}</div>`;
 }
 
+// Draw upright labels on the existing International photo (do not alter the photo).
+function renderInternationalMapNumbers(mapContainer,centerData,venue){
+    let layer=mapContainer.querySelector('.map-court-number-layer');
+    if(!layer){
+        layer=document.createElement('div');
+        layer.className='map-court-number-layer';
+        layer.setAttribute('aria-hidden','true');
+        mapContainer.appendChild(layer);
+    }
+    layer.replaceChildren();
+    layer.hidden=venue!=='국제';
+    if(layer.hidden)return;
+    for(const [number,pos] of Object.entries(centerData.pos||{})){
+        if(!Array.isArray(pos)||pos.length!==4)continue;
+        const [top,left,width,height]=pos;
+        const badge=document.createElement('span');
+        badge.className='map-court-number';
+        badge.dataset.court=number;
+        badge.style.left=(left+width/2)+'%';
+        badge.style.top=(top+height/2)+'%';
+        badge.textContent=number;
+        layer.appendChild(badge);
+    }
+}
 function showMap(courtNum, venue=currentCenter) {
     const centerData = Object.prototype.hasOwnProperty.call(CENTERS,venue)?CENTERS[venue]:null;
     if(!centerData)return; // 현재 지점 정보 가져오기
@@ -972,6 +998,7 @@ function showMap(courtNum, venue=currentCenter) {
         mapEmpty.hidden = false;
     };
     imgEl.alt = centerData.name + " 배치도";
+    renderInternationalMapNumbers(mapContainer,centerData,venue);
 
     const legacyOffice = mapContainer.querySelector('.office-marker');
     if (legacyOffice) legacyOffice.hidden = venue !== '국제';
@@ -992,7 +1019,7 @@ function showMap(courtNum, venue=currentCenter) {
         box.style.left = posData[1] + "%";   // 왼쪽에서부터 거리
         box.style.width = posData[2] + "%";  // 너비
         box.style.height = posData[3] + "%"; // 높이
-        box.innerText = (venue === '동부' || venue === '원도심') ? '' : venue === '능동' ? String(courtNum) : courtNum + '코트';
+        box.innerText = ''; // All maps now show independent, consistently styled numbers.
         box.setAttribute("role", "img");
         box.setAttribute("aria-label", courtNum + "코트 위치");
     } else {

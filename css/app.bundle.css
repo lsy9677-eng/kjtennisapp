@@ -5444,3 +5444,8 @@ body.dark-mode #mobileBottomNav button.active {
  }
  body #view-res #btnRefreshReservations:disabled{opacity:.7;cursor:wait;}
 }
+
+/* Consistent circular court labels on the original International photo. */
+#modalMap .map-court-number-layer{position:absolute;inset:0;pointer-events:none;z-index:9;}
+#modalMap .map-court-number-layer[hidden]{display:none!important;}
+#modalMap .map-court-number{position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;width:clamp(20px,5.78%,30px);aspect-ratio:1;border:1.7px solid #243e36;border-radius:50%;background:#fff;color:#243e36;font-size:clamp(12px,2.9vw,17px);font-weight:800;line-height:1;box-sizing:border-box;}
