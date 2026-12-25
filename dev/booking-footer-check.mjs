@@ -35,19 +35,23 @@ await page.evaluate(()=>{
  Object.defineProperty(auth,'currentUser',{value:{uid:'fixture-manager'},configurable:true});
  currentUser={uid:'fixture-manager',name:'가상 관리자',phone:'000',isAdmin:true,managedCenters:['국제','능동','동부','원도심']};isAdmin=true;
  auth.onAuthStateChanged=()=>()=>{};loadDB=async()=>{};scheduleLoadDB=()=>{};loadCourtGridOnce=async()=>{};currentCenter='국제';document.getElementById('btnLogin').style.display='none';document.getElementById('btnOut').style.display='inline-block';document.getElementById('btnSet').style.display='inline-block';
- updateAdminUI(); document.getElementById('weatherBanner').style.display='flex';
+ updateAdminUI(); drawGrid(); document.getElementById('weatherBanner').style.display='flex';
  window.fixtureBookingClicks=0;openBook=()=>window.fixtureBookingClicks++;
 });
 for(const [width,height] of [[320,568],[360,640],[360,740],[390,780],[412,832],[820,850]]) {
  await page.setViewportSize({width,height});
- for(const folded of [false,true]) for(const count of [0,2,6]) {
-  await page.evaluate(({folded,count})=>{
+ for(const folded of [false,true]) for(const count of [0,2,6]) for(const weather of [false,true]) {
+  await page.evaluate(({folded,count,weather})=>{
    document.getElementById('calendarWrap').classList.toggle('folded',folded);
-   document.getElementById('weatherBanner').style.display='flex';
+   document.getElementById('weatherBanner').style.display=weather?'flex':'none';
    selected=Array.from({length:count},(_,i)=>({c:i<3?7:8,t:18+i%3}));bookingSelectionDate='2099-12-25';updateSelectionSummary();
    document.getElementById('btnMainBook').disabled=!count;
-  },{folded,count});
-  const bounds=await page.evaluate(()=>{const btn=document.getElementById('btnMainBook'),bar=document.getElementById('mobileBookingBar'),nav=document.getElementById('mobileBottomNav'),grid=document.getElementById('gridArea');const b=btn.getBoundingClientRect(),f=bar.getBoundingClientRect(),n=nav.getBoundingClientRect(),g=grid.getBoundingClientRect();return {buttonTop:b.top,buttonBottom:b.bottom,navTop:n.top,footerBottom:f.bottom,footerTop:f.top,gridTop:g.top,gridBottom:g.bottom,buttonHit:btn.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)),viewWidth:document.documentElement.scrollWidth};});
+  },{folded,count,weather});
+  const bounds=await page.evaluate(()=>{const btn=document.getElementById('btnMainBook'),bar=document.getElementById('mobileBookingBar'),nav=document.getElementById('mobileBottomNav'),grid=document.getElementById('gridArea');const b=btn.getBoundingClientRect(),f=bar.getBoundingClientRect(),n=nav.getBoundingClientRect(),g=grid.getBoundingClientRect();const row=document.getElementById('row-head-8'),r=row.getBoundingClientRect();return {rowBottom:r.bottom,rowTop:r.top,gridScrollHeight:grid.scrollHeight,gridClientHeight:grid.clientHeight,buttonTop:b.top,buttonBottom:b.bottom,navTop:n.top,footerBottom:f.bottom,footerTop:f.top,gridTop:g.top,gridBottom:g.bottom,buttonHit:btn.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)),viewWidth:document.documentElement.scrollWidth};});
+  assert.ok(bounds.gridBottom<=bounds.footerTop+1,JSON.stringify({width,height,folded,count,weather,bounds}));
+  assert.ok(bounds.gridBottom>bounds.gridTop,JSON.stringify(bounds));
+  if(bounds.gridScrollHeight<=bounds.gridClientHeight+2)assert.ok(bounds.rowBottom<=bounds.footerTop+1,JSON.stringify(bounds));
+  if(height>=740)assert.ok(bounds.rowBottom<=bounds.gridBottom+1,JSON.stringify({width,height,folded,count,weather,bounds}));
   assert.ok(bounds.buttonBottom<=bounds.navTop-1,JSON.stringify({width,height,folded,count,bounds}));
   assert.ok(bounds.buttonTop>=0&&bounds.footerBottom<=bounds.navTop,JSON.stringify(bounds));
   assert.ok(bounds.viewWidth<=width,JSON.stringify(bounds));if(count){assert.ok(bounds.buttonHit,JSON.stringify(bounds));await page.locator('#btnMainBook').click({timeout:3000});}
