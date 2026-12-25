@@ -5456,8 +5456,10 @@ body.dark-mode #mobileBottomNav button.active {
  body #view-res.content-area.active{
    --booking-footer-height:56px;
    --booking-calendar-height:clamp(120px,calc(100vh - 550px),230px);
-   --booking-calendar-height:clamp(120px,calc(100dvh - 550px),230px);
    grid-template-rows:20px var(--booking-calendar-height) auto var(--court-guide-row,18px) minmax(0,1fr) var(--booking-footer-height)!important;
+ }
+ @supports (height:100dvh){
+  body #view-res.content-area.active{--booking-calendar-height:clamp(120px,calc(100dvh - 550px),230px);}
  }
  body #view-res.content-area.active #calendarWrap.calendar-wrap:not(.folded){height:100%!important;min-height:0!important;max-height:none!important;}
  body #view-res.content-area.active #gridArea.grid-area{overflow-y:auto!important;min-height:0!important;}
@@ -5483,4 +5485,9 @@ body.dark-mode #mobileBottomNav button.active {
  body #view-res.content-area.active #mobileBookingBar .selection-context{grid-row:2!important;padding:3px 2px 0!important;border-top:1px solid var(--court-line,#dce4f0);border-bottom:none!important;min-height:0!important;}
  body #view-res.content-area.active #mobileBookingBar #selectionSummary{max-height:40px!important;overflow:auto!important;}
  body #view-res.content-area.active #mobileBookingBar #clearSelectionButton{min-height:32px!important;}
+}
+
+@media screen and (max-width:1099px) and (max-height:500px){
+ body #view-res.content-area.active{overflow-y:auto!important;align-content:start!important;grid-template-rows:20px var(--booking-calendar-height) auto var(--court-guide-row,18px) minmax(162px,1fr) var(--booking-footer-height)!important;}
+ body #view-res.content-area.active:has(#calendarWrap.folded){grid-template-rows:20px 34px auto var(--court-guide-row,18px) minmax(162px,1fr) var(--booking-footer-height)!important;}
 }

@@ -9,7 +9,7 @@ const output=path.join(root,'dev/artifacts/design-preview');await fs.mkdir(outpu
 const browser=await chromium.launch({channel:'chrome',headless:true});
 const results=[],blocked=[],errors=[];
 try {
-const context=await browser.newContext({serviceWorkers:'block'});
+const context=await browser.newContext({serviceWorkers:'block',viewport:{width:412,height:832}});
 await context.route('**/*',async route=>{
  const req=route.request(),u=new URL(req.url());
  if(req.method()!=='GET'){blocked.push(u.origin);return route.abort();}
@@ -54,9 +54,20 @@ for(const [width,height] of [[320,568],[360,640],[360,740],[390,780],[412,832],[
   if(height>=740)assert.ok(bounds.rowBottom<=bounds.gridBottom+1,JSON.stringify({width,height,folded,count,weather,bounds}));
   assert.ok(bounds.buttonBottom<=bounds.navTop-1,JSON.stringify({width,height,folded,count,bounds}));
   assert.ok(bounds.buttonTop>=0&&bounds.footerBottom<=bounds.navTop,JSON.stringify(bounds));
-  assert.ok(bounds.viewWidth<=width,JSON.stringify(bounds));if(count){assert.ok(bounds.buttonHit,JSON.stringify(bounds));await page.locator('#btnMainBook').click({timeout:3000});}
+  assert.ok(bounds.viewWidth<=width,JSON.stringify(bounds));if(bounds.gridScrollHeight>bounds.gridClientHeight+2){
+   const reachable=await page.evaluate(()=>{const g=document.getElementById('gridArea'),row=document.getElementById('row-head-8');g.scrollTop=Math.max(0,row.getBoundingClientRect().bottom-g.getBoundingClientRect().bottom+2);const r=row.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);const ok=row.contains(hit);g.scrollTop=0;return ok;});assert.ok(reachable,JSON.stringify({width,height,folded,count,weather,bounds}));
+  }
+  if(count){assert.ok(bounds.buttonHit,JSON.stringify(bounds));await page.locator('#btnMainBook').click({timeout:3000});}
   results.push({width,height,folded,count,buttonAboveNav:true});
  }
+}
+for(const [width,height] of [[740,360],[667,375]]){
+ await page.setViewportSize({width,height});
+ await page.evaluate(()=>{document.getElementById('calendarWrap').classList.remove('folded');document.getElementById('weatherBanner').style.display='flex';selected=[{c:8,t:18},{c:8,t:19}];bookingSelectionDate='2099-12-25';updateSelectionSummary();document.getElementById('btnMainBook').disabled=false;});
+ await page.locator('#btnMainBook').scrollIntoViewIfNeeded();
+ const reachable=await page.evaluate(()=>{const b=document.getElementById('btnMainBook'),r=b.getBoundingClientRect(),n=document.getElementById('mobileBottomNav').getBoundingClientRect();return r.bottom<=n.top&&b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
+ assert.ok(reachable,'landscape footer inaccessible');await page.locator('#btnMainBook').click({timeout:3000});
+ results.push({width,height,landscape:true});
 }
 await page.setViewportSize({width:412,height:832});
 await page.evaluate(()=>{document.getElementById('calendarWrap').classList.remove('folded');selected=[{c:7,t:18},{c:7,t:19}];bookingSelectionDate='2099-12-25';updateSelectionSummary();document.getElementById('btnMainBook').disabled=false;});
