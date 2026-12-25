@@ -623,6 +623,8 @@ function openConf() {
     document.getElementById('setPw').value = ""; 
     loadSeasonalPricings();
     if(typeof renderVenuePolicySettings==='function')renderVenuePolicySettings();
+    const commonMembers=document.getElementById('btnCommonMemberDirectory');
+    if(commonMembers&&typeof canManageMemberDirectory==='function'){commonMembers.disabled=!canManageMemberDirectory();commonMembers.title=commonMembers.disabled?'4개 구장 전체 담당 관리자 전용':'';}
     for(const id of ['btnMemMgr','btnCitizenMgr','btnCitizenCleanup']){const b=document.getElementById(id);if(b&&typeof canManageSharedMembers==='function')b.hidden=!canManageSharedMembers();}
 
     // ▼▼▼ [수정] 월간 통계 대시보드 - 버튼으로 토글 ▼▼▼
@@ -812,7 +814,7 @@ async function updateCitizenFromMemberManager(uid, action, options) {
             if (!active()) throw new Error('선택한 회원 또는 로그인 계정이 바뀌었습니다.');
             const actor = await tx.get(actorRef);
             const target = actorUid === uid ? actor : await tx.get(targetRef);
-            if (!active() || actor.data()?.isAdmin !== true || !target.exists)
+            if (!active() || actor.data()?.isAdmin !== true || (typeof canManageMemberDirectory==='function'&&!canManageMemberDirectory(actor.data())) || !target.exists)
                 throw new Error('관리자 권한 또는 회원 정보를 확인할 수 없습니다.');
             const user = target.data();
             const storedStatus = user.verifStatus || 'NONE';

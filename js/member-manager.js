@@ -1,4 +1,12 @@
 /* 국제 테니스장 예약 앱 · 관리자 회원 정보 및 시민인증 관리 */
+// Shared member directory access is separate from common operational controls.
+function canManageMemberDirectory(profile = typeof currentUser !== 'undefined' ? currentUser : null,
+    global = typeof isDeveloperAccount === 'function' && isDeveloperAccount()) {
+    return (typeof canManageSharedMembers==='function' && canManageSharedMembers(profile,global)) ||
+        (profile?.isAdmin===true && Array.isArray(profile.managedCenters) &&
+         profile.managedCenters.length===4 &&
+         ['국제','능동','동부','원도심'].every(id=>profile.managedCenters.includes(id)));
+}
 (function(){
   'use strict';
   let memberRows = [], selectedMemberId = '', ownerUid = '', generation = 0, loadSequence = 0;
@@ -11,13 +19,15 @@
   const statusLabel=x=>({APPROVED:'인증 완료',PENDING:'승인 대기',REJECTED:'반려',NONE:'미인증'}[statusOf(x)]||'미인증');
   const selected=()=>memberRows.find(r=>r.id===selectedMemberId);
   const status=(msg)=>{$('memberActionStatus').textContent=msg;};
-  const active=ctx=>Boolean(ctx?.uid&&isAdmin===true&&auth.currentUser?.uid===ctx.uid&&ownerUid===ctx.uid&&
+  const directoryAllowed=(profile)=>typeof canManageMemberDirectory==='function'&&canManageMemberDirectory(profile);
+  const targetAllowed=member=>member?.isAdmin!==true || (typeof canManageSharedMembers==='function'&&canManageSharedMembers());
+  const active=ctx=>Boolean(ctx?.uid&&isAdmin===true&&directoryAllowed()&&auth.currentUser?.uid===ctx.uid&&ownerUid===ctx.uid&&
     generation===ctx.generation&&selectedMemberId===ctx.id&&modal()?.style.display==='flex');
   const context=()=>({uid:ownerUid,generation,id:selectedMemberId});
   async function checkAdmin(uid){
     if(!uid||auth.currentUser?.uid!==uid||isAdmin!==true)return false;
     const doc=await db.collection('users').doc(uid).get({source:'server'});
-    return auth.currentUser?.uid===uid&&isAdmin===true&&doc.data()?.isAdmin===true;
+    return auth.currentUser?.uid===uid&&isAdmin===true&&doc.data()?.isAdmin===true&&directoryAllowed(doc.data());
   }
   const summary=(id,data)=>({id,...Object.fromEntries(['name','phone','email','isCitizen','verifStatus','isAdmin','managedCenters'].filter(key=>Object.prototype.hasOwnProperty.call(data||{},key)).map(key=>[key,data[key]]))});
   function clearProof(){
@@ -92,7 +102,7 @@
   window.syncMemberCitizenButtons=function(){
     const member=selected();
     if(!member)return;
-    const current=statusOf(member);
+    const current=statusOf(member),lockedTarget=!targetAllowed(member);
     $('memberCitizenStatus').textContent=statusLabel(member);
     $('memberCitizenProofBtn').hidden=current!=='PENDING';
     $('memberCitizenRejectBtn').hidden=current!=='PENDING';
@@ -102,15 +112,15 @@
     $('memberCitizenManualBtn').hidden=!manual;
     $('memberCitizenManualBtn').setAttribute('aria-expanded',String(manual&&manualReviewOpen));
     $('memberCitizenManualReview').hidden=!manual||!manualReviewOpen;
-    $('memberCitizenManualAttested').disabled=busy||loadingList;
-    $('memberCitizenManualSubmit').disabled=busy||loadingList||!manual||!manualReviewOpen||!$('memberCitizenManualAttested').checked;
+    $('memberCitizenManualAttested').disabled=busy||loadingList||lockedTarget;
+    $('memberCitizenManualSubmit').disabled=busy||loadingList||lockedTarget||!manual||!manualReviewOpen||!$('memberCitizenManualAttested').checked;
     for(const id of ['memberEditSaveBtn','memberPasswordResetBtn','memberCitizenProofBtn','memberCitizenRejectBtn','memberCitizenRevokeBtn','memberCitizenManualBtn'])
-      $(id).disabled=busy||loadingList;
-    $('memberCitizenApproveBtn').disabled=busy||loadingList||!proofReview?.loaded||!$('memberCitizenReviewed').checked;
+      $(id).disabled=busy||loadingList||lockedTarget;
+    $('memberCitizenApproveBtn').disabled=busy||loadingList||lockedTarget||!proofReview?.loaded||!$('memberCitizenReviewed').checked;
   };
 
   window.openMemberManager=async function(){
-    if(isAdmin!==true||!auth.currentUser?.uid||(typeof canManageSharedMembers==='function'&&!canManageSharedMembers()))return alert('공통 회원 관리 권한이 필요합니다.');
+    if(isAdmin!==true||!auth.currentUser?.uid||!directoryAllowed())return alert('공통 회원 관리 권한이 필요합니다.');
     ensureModal();
     window.closeMemberManager();
     ownerUid=auth.currentUser.uid;
@@ -201,7 +211,7 @@
       label.append(input,document.createTextNode(' '+CENTERS[id].name));
       return label;
     }));
-    status('');
+    status(targetAllowed(x)?'':'관리자 계정 정보 변경은 개발자에게 요청해 주세요.');
     window.syncMemberCitizenButtons();
     if(scroll)$('memberManagerEditor').scrollIntoView({behavior:'smooth',block:'nearest'});
   }
@@ -217,6 +227,7 @@
   async function run(fn){
     const ctx=context(),member=selected();
     if(busy||loadingList||!member||!active(ctx))return;
+    if(!targetAllowed(member)){status('관리자 계정 정보 변경은 개발자에게 요청해 주세요.');return;}
     busy=true;window.syncMemberCitizenButtons();
     try{await fn(ctx,member);}
     catch(err){if(active(ctx))status(err?.message||'처리하지 못했습니다. 다시 시도해 주세요.');}
@@ -247,7 +258,7 @@
       if(!active(ctx))throw Error('선택한 회원 또는 로그인 계정이 바뀌었습니다.');
       const users=db.collection('users'),actorRef=users.doc(ctx.uid),targetRef=users.doc(ctx.id);
       const actor=await tx.get(actorRef),target=ctx.uid===ctx.id?actor:await tx.get(targetRef);
-      if(!active(ctx)||actor.data()?.isAdmin!==true||!target.exists)throw Error('관리자 권한 또는 회원 정보를 확인할 수 없습니다.');
+      if(!active(ctx)||actor.data()?.isAdmin!==true||!directoryAllowed(actor.data())||!target.exists)throw Error('관리자 권한 또는 회원 정보를 확인할 수 없습니다.');
       if(changes.some(key=>String(target.data()?.[key]||'')!==String(old[key]||'')))throw Error('회원 정보가 바뀌었습니다. 새로고침 후 다시 시도해 주세요.');
       tx.update(targetRef,{...changesOnly,profileUpdatedAt:firebase.firestore.FieldValue.serverTimestamp(),profileUpdatedBy:'admin'});
     });

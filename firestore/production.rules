@@ -18,6 +18,25 @@ service cloud.firestore {
       return isAdmin() && (developerAdmin() ||
         !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['managedCenters']));
     }
+    function memberDirectoryAdmin() {
+      let ids = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('managedCenters',[]);
+      return sharedMemberAdmin() || (isAdmin() && ids is list && ids.size() == 4 &&
+        ids.hasAll(['국제','능동','동부','원도심']));
+    }
+    function scopedMemberDirectoryEdit() {
+      let d = request.resource.data;
+      let changed = d.diff(resource.data).affectedKeys();
+      return resource.data.get('isAdmin',false) != true &&
+        ((changed.hasOnly(['name','phone','email','profileUpdatedAt','profileUpdatedBy']) &&
+          changed.hasAny(['name','phone','email']) && d.get('name','') is string && d.name.size() > 0 &&
+          d.get('phone','') is string && d.get('email','') is string &&
+          d.get('profileUpdatedAt',null) == request.time && d.get('profileUpdatedBy','') == 'admin') ||
+         (changed.hasOnly(['isCitizen','verifStatus','proofUrl','proofDeletedAt','approvedAt','rejectedAt','citizenNoticeShown']) &&
+          d.get('proofUrl','') == '' &&
+          ((d.get('verifStatus','') == 'APPROVED' && d.get('isCitizen',false) == true && d.get('approvedAt',null) == request.time) ||
+           (d.get('verifStatus','') == 'REJECTED' && d.get('isCitizen',false) == false && d.get('rejectedAt',null) == request.time) ||
+           (d.get('verifStatus','') == 'NONE' && d.get('isCitizen',false) == false))));
+    }
     function profileManagesVenue(profile,center) {
       return profile.get('isAdmin',false) == true && venueCourts(center) > 0 &&
         (request.auth.token.get('email','') == 'canyone2@korea.com' ||
@@ -177,6 +196,7 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow update: if (signedInAs(userId) && memberCanUpdateProfile()) ||
         (!signedInAs(userId) && sharedMemberAdmin() && request.resource.data.get('isAdmin',false)==resource.data.get('isAdmin',false) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['managedCenters'])) ||
+        (!signedInAs(userId) && memberDirectoryAdmin() && scopedMemberDirectoryEdit()) ||
         (!signedInAs(userId) && developerPublicationAllowed() && validVenueAdminProfile(request.resource.data));
       allow delete: if !resource.data.get('isAdmin',false) && (signedInAs(userId) || sharedMemberAdmin());
     }
@@ -243,7 +263,7 @@ service cloud.firestore {
           d.action == 'MANUAL_APPROVED' && d.source == 'member_manager_offline_proof' &&
           target.isCitizen == true && target.verifStatus == 'APPROVED' && target.approvedAt == request.time;
       }
-      allow create: if sharedMemberAdmin() && isManualCitizenApprovalAudit();
+      allow create: if memberDirectoryAdmin() && isManualCitizenApprovalAudit();
       allow read: if sharedMemberAdmin();
       allow update, delete: if false;
     }

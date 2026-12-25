@@ -24,7 +24,7 @@ function fixture(){
     ]);
     const events=[];let signInCallback, allow=true, changeOnConfirm, afterTransactionRead, denyAudit=false;
     const snapshot=id=>({id,exists:rows.has(id),data:()=>rows.has(id)?{...rows.get(id)}:undefined});
-    const c={document:{getElementById:get,createElement:node},URL,isAdmin:true,console,
+    const c={document:{getElementById:get,createElement:node},URL,isAdmin:true,console,currentUser:{isAdmin:true},canManageSharedMembers:()=>true,
         firebase:{firestore:{FieldValue:{serverTimestamp:()=>1,delete:()=>null}}},
         db:{collection:name=>{if(name==='citizen_audit')return {doc:()=>({id:'new-audit'})};assert.equal(name,'users');return {doc:id=>({id,get:async()=>snapshot(id)}),get:async()=>({docs:[...rows.keys()].map(snapshot)})};},
             runTransaction:async action=>{

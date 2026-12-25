@@ -17,7 +17,7 @@
 <meta content="김해테니스 예약" name="apple-mobile-web-app-title"/>
 <meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"/>
 <meta content="#14233d" name="theme-color"/>
-<link href="./css/app.bundle.css?v=20261208-admin-list-toolbar" rel="stylesheet"/>
+<link href="./css/app.bundle.css?v=20261225-booking-footer" rel="stylesheet"/>
 <style>
 #bookingPushDialog .push-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin:0;font-size:.95rem;font-weight:700;color:inherit;cursor:pointer}
 #bookingPushDialog .push-switch-control{display:inline-flex;align-items:center;gap:7px;position:relative;flex:none}
@@ -1097,7 +1097,7 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <div style="background:#eff6ff; padding:15px; border-radius:12px; border:1px solid #bfdbfe; margin-bottom:15px;">
 <label style="font-weight:bold; color:#1d4ed8; display:block; margin-bottom:8px;">👤 회원 정보 관리</label>
 <p style="font-size:0.75rem; color:#475569; margin-bottom:10px; line-height:1.5;">연락용 정보 수정, 회원 비밀번호 재설정 메일, 김해시민 인증을 관리합니다. 로그인 이메일은 회원 본인만 새 주소를 확인한 뒤 변경할 수 있습니다.</p>
-<button class="btn-full bg-blue" type="button" onclick="openMemberManager()" style="margin-top:0; font-size:0.85rem;">회원 정보 관리 열기</button>
+<button id="btnCommonMemberDirectory" class="btn-full bg-blue" type="button" onclick="openMemberManager()" style="margin-top:0; font-size:0.85rem;">회원 정보 관리 열기</button>
 </div>
 <div style="background:#fefce8; padding:15px; border-radius:12px; border:1px solid #fef08a; margin-bottom:15px;">
 <label style="font-weight:bold; color:#854d0e; display:block; margin-bottom:10px;">🏢 단체 대관 (기간/코트 일괄 예약)</label>
@@ -1326,7 +1326,7 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <script src="./js/reservation-data.js?v=20261225-booking-fix"></script>
 <script src="./js/auth.js?v=20261223-multivenue"></script>
 <script src="./js/calendar.js?v=20261207-member-cancel"></script>
-<script src="./js/reservation-ui.js?v=20261224-admin-preview"></script>
+<script src="./js/reservation-ui.js?v=20261225-booking-footer"></script>
 <script src="./js/booking-helpers.js?v=20261224-venue-notices"></script>
 <script src="./js/booking-core.js?v=20261225-booking-fix"></script>
 <script src="./js/recovery-center.js?v=20261223-multivenue"></script>
@@ -3949,10 +3949,10 @@ let scoreChart = null;
 /* step19-my-reservations-extracted: drawScoreChart moved. */
 
 </script>
-<script src="./js/admin-settings.js?v=20261223-multivenue"></script>
+<script src="./js/admin-settings.js?v=20261225-member-directory"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261223-multivenue"></script>
 <script src="./js/booking-push.js?v=20261224-venue-notices"></script>
-<script src="./js/member-manager.js?v=20261223-multivenue"></script>
+<script src="./js/member-manager.js?v=20261225-member-directory"></script>
 <script src="./js/my-reservations.js?v=20261224-venue-notices"></script>
 <script src="./js/deposit-notice.js?v=20261224-venue-notices"></script>
 <script src="./js/board.js?v=20261223-multivenue"></script>

@@ -1044,6 +1044,7 @@ function updateSelectionSummary(needsContinuousTime = false) {
     const clear = document.getElementById('clearSelectionButton');
     if (!label || !clear) return;
     clear.hidden = selected.length === 0;
+    document.getElementById('view-res')?.classList?.toggle?.('booking-selection-active',selected.length>0);
     label.dataset.warning = String(needsContinuousTime);
     if (!selected.length) { bookingSelectionDate = ''; label.textContent = '원하는 시간대를 선택하세요'; return; }
     const courts = new Map();
