@@ -40,12 +40,21 @@ async function runBookingTransactionWithRetry(operation) {
 
 function getBookingPriceSelectionKey() {
     return JSON.stringify([currentCenter, document.getElementById('hiddenDate').value,
-        selected.map(s => [s.c, s.t]), document.getElementById('isLocal').checked]);
+        selected.map(s => [s.c, s.t]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]), document.getElementById('isLocal').checked,
+        typeof currentUser !== 'undefined' ? currentUser?.uid || null : null, typeof isAdmin !== 'undefined' && isAdmin]);
 }
 
 function getBookingPriceContext() {
-    try{ return JSON.stringify([getBookingPriceSelectionKey(),prices,window.nightStartHour,window.seasonalPricings,
-      typeof getVenuePolicy==='function'?getVenuePolicy(currentCenter):null]); }catch(_){return null;}
+    try {
+        const policy = typeof getVenuePolicy==='function' ? getVenuePolicy(currentCenter) : {
+            prices, nightStartHour:window.nightStartHour, seasonalPricing:window.seasonalPricings,
+            bankName:typeof bankName!=='undefined'?bankName:'', bankAccount:typeof bankAccount!=='undefined'?bankAccount:''
+        };
+        // Compare effective booking inputs, not Firestore object key order or unrelated venue/contact settings.
+        const seasons = (policy.seasonalPricing||[]).map(s=>[s.start,s.end,s.nightStart]);
+        return JSON.stringify([getBookingPriceSelectionKey(),policy.prices,policy.nightStartHour,seasons,
+            policy.bankName,policy.bankAccount]);
+    } catch (_) {return null;}
 }
 
 function isBookingPriceReady() {
@@ -57,6 +66,8 @@ async function refreshBookingPrice() {
     const request = ++bookingPriceState.request;
     const selectionKey = getBookingPriceSelectionKey();
     const status = document.getElementById('bookingPriceStatus');
+    const retry = document.getElementById('bookingPriceRetry');
+    if (retry) retry.hidden = true;
     bookingPriceState.status = 'loading';
     bookingPriceState.context = '';
     document.getElementById('txtPrice').innerText = '확인 중';
@@ -85,7 +96,8 @@ async function refreshBookingPrice() {
         bookingPriceState.status = 'error';
         bookingPriceState.context = '';
         document.getElementById('txtPrice').innerText = '확인 불가';
-        if (status) status.textContent = '요금 설정을 확인하지 못했습니다. 예약창을 닫고 다시 시도해주세요.';
+        if (status) status.textContent = '요금 설정을 확인하지 못했습니다. 요금 다시 확인 버튼을 눌러 다시 시도해 주세요.';
+        if (retry) retry.hidden = false;
         updateBookingSubmitAvailability();
         return false;
     }
@@ -385,6 +397,21 @@ function openBook() {
         }
     }
 
+    async function refreshChangedBookingQuote(initialSelection, consumedCaptcha=false) {
+        if (consumedCaptcha && !isAdmin) {
+            _recaptchaToken=null;
+            try { if(typeof grecaptcha!=='undefined') grecaptcha.reset(); } catch(_) {}
+        }
+        const modal=document.getElementById('modalBook');
+        if (getBookingPriceSelectionKey()===initialSelection && (!modal || modal.style.display==='flex')) {
+            await refreshBookingPrice();
+            alert('예약 요금 또는 입금 정보가 변경되었습니다. 새로 확인된 내용을 확인하고 다시 신청해 주세요.');
+        } else {
+            alert('예약 구장 또는 선택 시간이 변경되었습니다. 예약창을 닫고 다시 선택해 주세요.');
+            updateBookingSubmitAvailability();
+        }
+    }
+
     async function executeBookingPayment() {
         if (!isBookingPriceReady()) {
             updateBookingSubmitAvailability();
@@ -414,8 +441,12 @@ function openBook() {
 
         const amt = parseInt(document.getElementById('txtPrice').innerText.replace(/,/g,''));
         const initialContext=getBookingPriceContext();
-        const initialCenter=currentCenter;
-        const unchanged=()=>currentCenter===initialCenter&&getBookingPriceContext()===initialContext&&isBookingPriceReady();
+        const initialSelection=getBookingPriceSelectionKey();
+        const initialCenter=currentCenter, initialMethod=currentPayMethod;
+        const unchanged=()=> {
+            const modal=document.getElementById('modalBook');
+            return (!modal||modal.style.display==='flex')&&currentCenter===initialCenter&&currentPayMethod===initialMethod&&getBookingPriceContext()===initialContext&&isBookingPriceReady();
+        };
         
         // ▼▼▼ [개선] 예약 내역 요약 생성 ▼▼▼
         const date = document.getElementById('hiddenDate').value;
@@ -433,10 +464,17 @@ function openBook() {
         // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
         
         if(currentPayMethod === 'TRANSFER') {
-            try { await loadConfig(true); } catch (_) { return alert('입금계좌를 확인할 수 없습니다. 연결을 확인하고 다시 시도해 주세요.'); }
-            if(!unchanged())return alert('입금계좌 또는 이용료가 변경되었습니다. 다시 확인해 주세요.');
+            try {
+                await loadConfig(true);
+                const policy=typeof getVenuePolicy==='function'?getVenuePolicy(initialCenter):null;
+                // A background seasonal request must settle before comparing the confirmed quote.
+                if (policy?.mode!=='custom' && typeof loadSeasonalPricings==='function' && await loadSeasonalPricings()===null) {
+                    throw new Error('seasonal pricing unavailable');
+                }
+            } catch (_) { return alert('입금계좌 또는 요금 설정을 확인할 수 없습니다. 연결을 확인하고 다시 시도해 주세요.'); }
+            if(!unchanged())return refreshChangedBookingQuote(initialSelection);
             const expiryTerms = await loadTransferExpiryTerms({center:initialCenter});
-            if(!unchanged())return alert('예약 구장 또는 이용료가 변경되었습니다. 다시 확인해 주세요.');
+            if(!unchanged())return refreshChangedBookingQuote(initialSelection);
             const expiryNotice = expiryTerms ? formatTransferExpiryNotice(expiryTerms.minutes) : expiryTerms === undefined ? '\n\n승인 기한을 확인하지 못했습니다. 기한을 확인하려면 취소 후 다시 시도해 주세요. 지금 신청하면 이 가예약에는 자동취소가 적용되지 않습니다.' : '';
             const venuePolicy=typeof getVenuePolicy==='function'?getVenuePolicy(currentCenter):{bankName,bankAccount};
             if(!venuePolicy.bankAccount)return alert('이 구장의 입금계좌가 아직 확인되지 않았습니다. 관리자에게 문의해 주세요.');
@@ -466,7 +504,7 @@ function openBook() {
             }
             // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
-            if(!unchanged())return alert("예약 구장 또는 이용료가 변경되었습니다. 다시 확인해 주세요.");
+            if(!unchanged())return refreshChangedBookingQuote(initialSelection,true);
             await saveBook("TRANSFER", expiryTerms, expiryTerms === undefined);
             return;
         }
@@ -497,7 +535,7 @@ function openBook() {
         const buyerName = currentUser ? currentUser.name : "관리자";
         const buyerTel = currentUser ? currentUser.phone : admPh;
 
-        if(!unchanged()||!isCardPaymentEnabled())return alert('예약 구장 또는 이용료가 변경되었습니다. 다시 확인해 주세요.');
+        if(!unchanged()||!isCardPaymentEnabled())return refreshChangedBookingQuote(initialSelection,true);
         IMP.request_pay({
             pg: "kakaopay", 
             merchant_uid: "res_"+new Date().getTime(),

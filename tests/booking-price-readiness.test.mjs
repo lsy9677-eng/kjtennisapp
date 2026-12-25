@@ -92,3 +92,45 @@ test('ready pricing still requires consent and captcha for members; administrato
     const loading=a.c.refreshBookingPrice();assert.equal(a.elements.btnDoPay.disabled,true);
     pending.resolve({exists:true,data:()=>({list:[season]})});await loading;assert.equal(a.elements.btnDoPay.disabled,false);
 });
+
+test('same effective shared quote survives reordered Firestore map keys and irrelevant contact refresh',async()=>{
+    const {c,calls,elements}=fixture();
+    c.bankName='Fixture bank';c.bankAccount='12345678';c.currentPayMethod='TRANSFER';
+    let contact='old',reordered=false;
+    c.getVenuePolicy=()=>({mode:'shared',prices:c.prices,nightStartHour:19,seasonalPricing:c.seasonalPricings,bankName:c.bankName,bankAccount:c.bankAccount,adminPhone:contact,useCardPay:false});
+    await c.refreshBookingPrice();const approved=c.getBookingPriceContext();
+    c.loadConfig=async()=>{contact='new';reordered=true;return config;};
+    c.loadSeasonalPricings=async()=>{if(reordered)c.seasonalPricings=[{nightStart:18,end:season.end,start:season.start,nightPrice:222,dayPrice:111}];return c.seasonalPricings;};
+    c.loadTransferExpiryTerms=async()=>null;let saved=0;c.saveBook=async()=>{saved++;};
+    await c.doPay();assert.equal(saved,1);assert.equal(calls.confirm,1);assert.equal(calls.alerts.length,0);
+    assert.equal(c.getBookingPriceContext(),approved);assert.equal(elements.txtPrice.innerText,'3,000');
+});
+test('actual charge or bank change during fresh settings read blocks first click and refreshes quote',async()=>{
+    for(const change of ['tariff','bank']) {
+        const {c,calls,elements}=fixture();
+        c.bankName='Fixture bank';c.bankAccount='12345678';c.currentPayMethod='TRANSFER';
+        c.getVenuePolicy=()=>({mode:'shared',prices:c.prices,nightStartHour:19,seasonalPricing:c.seasonalPricings,bankName:c.bankName,bankAccount:c.bankAccount});
+        await c.refreshBookingPrice();
+        c.loadConfig=async()=>{if(change==='tariff')c.prices=[[2000,2000],[4000,4000],[6000,6000],[8000,8000]];else c.bankAccount='87654321';return config;};
+        c.loadTransferExpiryTerms=async()=>null;let saved=0;c.saveBook=async()=>{saved++;};
+        await c.doPay();assert.equal(saved,0);assert.equal(calls.confirm,0);assert.match(calls.alerts.at(-1),/변경/);
+        assert.equal(c.isBookingPriceReady(),true);assert.equal(elements.btnDoPay.disabled,false);
+        await c.doPay();assert.equal(saved,1);assert.equal(calls.confirm,1);
+    }
+});
+test('custom venue quote ignores global seasonal response but real selected-venue changes remain blocked',async()=>{
+    const {c,calls}=fixture();c.currentCenter='동부';c.currentPayMethod='TRANSFER';
+    c.getVenuePolicy=()=>({mode:'custom',prices:c.prices,nightStartHour:19,seasonalPricing:[],bankName:'Fixture bank',bankAccount:'12345678'});
+    await c.refreshBookingPrice();
+    c.loadConfig=async()=>{c.seasonalPricings=[season];return config;};
+    c.loadTransferExpiryTerms=async()=>null;let saved=0;c.saveBook=async()=>{saved++;};
+    await c.doPay();assert.equal(saved,1);assert.equal(calls.alerts.length,0);
+});
+test('late change after captcha verification cannot save; consumed captcha must be reset',async()=>{
+    const {c,calls,elements}=fixture();c.currentPayMethod='TRANSFER';c.bankName='Fixture bank';c.bankAccount='12345678';
+    c.getVenuePolicy=()=>({mode:'shared',prices:c.prices,nightStartHour:19,seasonalPricing:c.seasonalPricings,bankName:c.bankName,bankAccount:c.bankAccount});
+    await c.refreshBookingPrice();c.loadTransferExpiryTerms=async()=>null;
+    let reset=0,saved=0;c.grecaptcha={reset:()=>{reset++;}};c.saveBook=async()=>{saved++;};
+    c.fetch=async()=>{c.bankAccount='87654321';return {json:async()=>({success:true})};};
+    await c.doPay();assert.equal(saved,0);assert.equal(reset,1);assert.equal(calls.confirm,1);assert.equal(elements.btnDoPay.disabled,true);
+});

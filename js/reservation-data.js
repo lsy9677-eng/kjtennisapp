@@ -10,6 +10,7 @@ var loadDBPending = false;
 var loadDBTimer = null;
 var loadDBTask = null;
 var courtCacheRevision = 0;
+var bookingGridRefreshDeferred = false;
 
 // ── Firestore 읽기 절약을 위한 캐시 ──
 // recurring(고정예약): 센터별로 메모리에 보관, 30분 TTL
@@ -170,6 +171,13 @@ async function loadDB() {
 }
 
 async function loadCourtGridOnce() {
+    // Do not erase a member's selected slots while confirming a booking.
+    // The save path still rechecks collisions against current Firestore records.
+    if (document.getElementById('modalBook')?.style?.display === 'flex') {
+        bookingGridRefreshDeferred = true;
+        return;
+    }
+    bookingGridRefreshDeferred = false;
     try {
         const date = document.getElementById('hiddenDate').value;
         const center = currentCenter;

@@ -77,7 +77,7 @@ test('bank transfer confirms a provisional request and only displays the window 
     Object.assign(c,{
         isAdmin:false,currentCenter:'국제',currentUser:{uid:'synthetic-member'},currentPayMethod:'TRANSFER',
         isBookingPriceReady:()=>true,isAutomationPolicyEnabled:()=>false, selected:[{c:3,t:19},{c:3,t:18}],
-        document:{getElementById:id=>({txtPrice:{innerText:'14,000'},hiddenDate:{value:'2026-12-09'}})[id]},
+        document:{getElementById:id=>({txtPrice:{innerText:'14,000'},hiddenDate:{value:'2026-12-09'},isLocal:{checked:true}})[id]},
         loadConfig:async()=>{},bankName:'테스트은행',bankAccount:'000-TEST',updateBookingSubmitAvailability:()=>{},
         alert:()=>assert.fail('Unexpected alert'),
         fetch:()=>assert.fail('No live requests in this test'),

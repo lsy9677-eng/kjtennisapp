@@ -107,3 +107,13 @@ test('base config loader can resolve first; booking readiness separately awaits 
     assert.equal(c.getConfiguredPriceInfo('2026-11-02',18).isNight,true);
     assert.equal(calculated,0);
 });
+
+test('late old config read cannot overwrite a newer forced server read', async()=>{
+    const c=sandbox();c._configCache=null;c._configCacheTs=0;c._configCachePromise=null;c.CONFIG_TTL=1800000;
+    let release;const old=new Promise(r=>release=r), fresh={exists:true,data:()=>({prices:[1,1,2,2,3,3,4,4]})};
+    const calls=[];c.db={collection:()=>({doc:()=>({get:options=>{calls.push(options);return options?.source==='server'?Promise.resolve(fresh):old;}})})};
+    c.loadSeasonalPricings=()=>{};vm.runInContext(between(html,'    function applyGlobalConfigDoc(doc) {','// ▼▼▼ [신규] 요금 설정 관련 함수'),c);
+    const prior=c.loadConfig();const forced=c.loadConfig(true);assert.equal(await forced,fresh);
+    release({exists:true,data:()=>({prices:[9,9,9,9,9,9,9,9]})});
+    assert.equal(await prior,fresh);assert.equal(c.prices[0][0],1);assert.equal(calls.length,2);
+});

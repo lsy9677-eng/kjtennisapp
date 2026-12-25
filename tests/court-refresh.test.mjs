@@ -54,3 +54,12 @@ test('admin or member manual refresh loads recurring and regular slots and stays
     assert.match(html,/id="scheduleGuide"[\s\S]*?id="btnRefreshReservations" onclick="manualRefreshReservations\(\)"/);
     assert.match(html,/id="view-list"[\s\S]*?id="btnRefreshAdminList" onclick="loadAllRes\(currentResType\)"/);
 });
+
+test('background grid refresh never clears a selected booking while confirmation is open',async()=>{
+    const x=app();await x.c.loadDB();x.fetches.length=0;
+    x.el.modalBook={style:{display:'flex'}};x.c.selected=[{c:1,t:10},{c:1,t:11}];
+    x.c.refreshAfterCourtMutation(x.center,x.date);await x.next();
+    assert.equal(x.c.selected.length,2);assert.equal(x.c.bookingGridRefreshDeferred,true);assert.equal(x.fetches.length,0);
+    x.el.modalBook.style.display='none';await x.c.loadDB();
+    assert.equal(x.c.selected.length,0);assert.equal(x.c.bookingGridRefreshDeferred,false);assert.deepEqual(x.fetches,['reservations']);
+});

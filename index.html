@@ -993,6 +993,7 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <div class="modal-win" style="max-width: 450px;">
 <span class="modal-close" onclick="closeModal('modalSet')">×</span>
 <div class="modal-head">설정</div>
+<p id="adminVenueScopeNote" role="status" style="padding:8px 10px;font-size:.8rem;color:var(--text-sub);border:1px solid #cbd5e1;border-radius:8px;margin-bottom:8px;"></p>
 <div class="app-install-admin-entry"><button type="button" class="developer-unlock-button" onclick="openExpirySettings()">미입금 자동취소</button></div>
 <div class="app-install-admin-entry"><button id="bookingPushAdminOpen" type="button" class="developer-unlock-button" onclick="openBookingPush()">예약 접수 알림 설정</button></div>
 <div class="app-install-admin-entry" id="appInstallAdminSettings"><button type="button" class="developer-unlock-button" onclick="requestAppInstall()">홈 화면에 추가 안내</button></div>
@@ -1322,14 +1323,14 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <script src="./js/venue-policy.js?v=20261224-venue-notices"></script>
 <script src="./js/utils.js?v=20260619-step20"></script>
 <script src="./js/policy-settings.js?v=20260716-policy-v1"></script>
-<script src="./js/reservation-data.js?v=20261207-court-refresh"></script>
+<script src="./js/reservation-data.js?v=20261225-booking-fix"></script>
 <script src="./js/auth.js?v=20261223-multivenue"></script>
 <script src="./js/calendar.js?v=20261207-member-cancel"></script>
 <script src="./js/reservation-ui.js?v=20261224-admin-preview"></script>
 <script src="./js/booking-helpers.js?v=20261224-venue-notices"></script>
-<script src="./js/booking-core.js?v=20261224-admin-preview"></script>
+<script src="./js/booking-core.js?v=20261225-booking-fix"></script>
 <script src="./js/recovery-center.js?v=20261223-multivenue"></script>
-<script src="./js/admin-actions.js?v=20261224-venue-notices"></script>
+<script src="./js/admin-actions.js?v=20261225-booking-fix"></script>
 
 <script>
 /* step20-release-candidate: admin settings, my reservations, booking core separated; release candidate generated. */
@@ -2896,19 +2897,15 @@ let myChart = null; // 차트 객체 전역 변수
 
 function loadConfig(forceRefresh = false) {
     const isFresh = _configCache && (Date.now() - _configCacheTs < CONFIG_TTL);
+    if (!forceRefresh && _configCachePromise) return _configCachePromise;
     if (!forceRefresh && isFresh) {
         applyGlobalConfigDoc(_configCache);
         return Promise.resolve(_configCache);
     }
-    if (!forceRefresh && _configCachePromise) {
-        return _configCachePromise.then(doc => {
-            applyGlobalConfigDoc(doc);
-            return doc;
-        });
-    }
 
-    _configCachePromise = db.collection("settings").doc("global").get();
-    return _configCachePromise.then(doc => {
+    const request = db.collection("settings").doc("global").get(forceRefresh ? {source:'server'} : undefined);
+    const pending = request.then(doc => {
+        if (_configCachePromise !== pending) return _configCachePromise || _configCache;
         _configCache = doc;
         _configCacheTs = Date.now();
         applyGlobalConfigDoc(doc);
@@ -2917,8 +2914,10 @@ function loadConfig(forceRefresh = false) {
         console.error('설정 불러오기 오류:', err);
         throw err;
     }).finally(() => {
-        _configCachePromise = null;
+        if (_configCachePromise === pending) _configCachePromise = null;
     });
+    _configCachePromise = pending;
+    return pending;
 }
 
 // ▼▼▼ [신규] 요금 설정 관련 함수 ▼▼▼
@@ -3424,7 +3423,7 @@ function updatePageUI(currentFetchSize) {
 }
 /** [수정됨] 기간별 조회 함수 (renderReservations 연결) */
 function loadRangeRes() {
-    if(!isAdmin) return alert("관리자 권한 필요");
+    if(!isAdmin || !canManageVenue(currentCenter)) return alert("담당 구장의 예약 현황만 관리할 수 있습니다.");
     const s = document.getElementById('schStart').value;
     const e = document.getElementById('schEnd').value;
     if(!s || !e) return alert("기간을 선택하세요.");
@@ -3525,6 +3524,7 @@ async function cancelFromList(id, coll) {
         if(id==='modalView' && typeof clearBoardCommentContact==='function')clearBoardCommentContact();
         if(id==='modalRefund')document.getElementById('refundAccountForm')?.reset();
         document.getElementById(id).style.display = 'none';
+        if(id==='modalBook' && typeof bookingGridRefreshDeferred!=='undefined' && bookingGridRefreshDeferred && typeof scheduleLoadDB==='function') scheduleLoadDB(0);
     }
     window.onclick = null;
 // [추가] 배치도 팝업 띄우기 함수
@@ -3843,7 +3843,7 @@ function copyToClipboard(text) {
 /* step6-calendar-extracted: weather/date functions moved to ./js/calendar.js */
 /* ▼▼▼ [추가] 이름으로 예약 검색 함수 ▼▼▼ */
 function loadNameRes() {
-    if(!isAdmin) return alert("관리자 권한이 필요합니다.");
+    if(!isAdmin || !canManageVenue(currentCenter)) return alert("담당 구장의 예약 현황만 관리할 수 있습니다.");
     
     const name = document.getElementById('schName').value.trim();
     if(!name) return alert("검색할 이름을 입력해주세요.");

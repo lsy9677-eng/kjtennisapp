@@ -6,8 +6,8 @@ const source=fs.readFileSync(new URL('../js/booking-core.js',import.meta.url),'u
 function fixture(enabled) {
     const calls={pg:0,verify:0,saved:[]};
     const node=()=>({style:{},classList:{toggle(){}},innerText:'1000',value:'2030-11-04'});
-    const nodes=Object.fromEntries(['mthPay','mthTransfer','transferInfo','txtPrice','hiddenDate','btnDoPay'].map(id=>[id,node()]));
-    const c={currentCenter:'국제',useCardPay:enabled,currentPayMethod:'PAY',isAdmin:false,currentUser:{name:'가상',phone:'000'},selected:[{c:1,t:10}],bankName:'가상은행',bankAccount:'DEV-ONLY',
+    const nodes=Object.fromEntries(['mthPay','mthTransfer','transferInfo','txtPrice','hiddenDate','isLocal','btnDoPay'].map(id=>[id,node()]));
+    const c={currentCenter:'국제',useCardPay:enabled,currentPayMethod:'PAY',isAdmin:false,currentUser:{name:'가상',phone:'000'},selected:[{c:1,t:10}],prices:[[1000,1000],[1000,1000],[1000,1000],[1000,1000]],seasonalPricings:[],bankName:'가상은행',bankAccount:'DEV-ONLY',
         loadConfig:async()=>{},document:{getElementById:id=>nodes[id]||null},isAutomationPolicyEnabled:()=>false,confirm:()=>true,alert(){},
         fetch:async()=>{calls.verify++;return {json:async()=>({success:true})};},IMP:{request_pay(options,callback){calls.pg++;callback({success:true,imp_uid:'dev-only'});}}};
     c.window=c;vm.createContext(c);vm.runInContext(source,c);

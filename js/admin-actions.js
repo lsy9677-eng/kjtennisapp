@@ -25,6 +25,8 @@ function renderBulkVenueCourts() {
 
 function renderVenueAdminTools(resetFromHeader=false) {
     const ids = isAdmin ? getManagedVenueIds() : [];
+    const scopeNote=document.getElementById('adminVenueScopeNote');
+    if(scopeNote)scopeNote.textContent=ids.length?'관리 권한: '+ids.join(' · '):'관리 권한이 확인되지 않았습니다. 개발자에게 구장 배정을 확인해 주세요.';
     const preferred = ids.includes(currentCenter) ? currentCenter : (ids[0]||'');
     const bulk=document.getElementById('bulkVenue');
     const prior=bulk?.value;
@@ -65,7 +67,7 @@ function setVenueAdminBusy(busy) {
 
 function assertVenueOperationActor(actor,venue) {
     if(!isAdmin||!actor||auth.currentUser?.uid!==actor||!canManageVenue(venue)||!Object.prototype.hasOwnProperty.call(CENTERS,venue))
-        throw Error('선택한 구장의 관리 권한이 없거나 변경되었습니다. 다시 로그인 후 확인해 주세요.');
+        throw Error((venue||'선택한 구장')+'의 관리 권한이 확인되지 않았습니다. 로그인 계정과 개발자의 담당 구장 배정을 확인해 주세요.');
 }
 
 function venueOperationDates(start,end) {
@@ -154,7 +156,7 @@ async function doBulkReserve() {
         }
         alert(CENTERS[venue].name+' 단체 대관 '+done+'시간 완료!');
         closeModal('modalSet');
-    }catch(err){alert('단체 대관 '+(done?'일부 완료 ('+done+'시간). 나머지는 중단: ':'중단: ')+err.message);}
+    }catch(err){const detail=/permission-denied$/.test(String(err?.code||''))?(venue||'선택한 구장')+' 단체 대관 서버 권한 확인 실패. 로그인 계정 및 담당 구장 배정을 확인해 주세요.':err.message;alert('단체 대관 '+(done?'일부 완료 ('+done+'시간). 나머지는 중단: ':'중단: ')+detail);}
     finally{if(started)setVenueAdminBusy(false);}
 }
 
@@ -338,7 +340,7 @@ async function doRangeDelete() {
         finally{window.__RECOVERY_LABEL__='';}
         alert(CENTERS[venue].name+' '+count+'건 삭제 완료!');
         closeModal('modalSet');
-    }catch(err){alert('기간별 삭제 '+(scope.deletedCount?'일부 완료 ('+scope.deletedCount+'건). 나머지는 중단: ':'중단: ')+err.message);}
+    }catch(err){const detail=/permission-denied$/.test(String(err?.code||''))?(venue||'선택한 구장')+' 기간별 삭제 서버 권한 확인 실패. 로그인 계정 및 담당 구장 배정을 확인해 주세요.':err.message;alert('기간별 삭제 '+(scope.deletedCount?'일부 완료 ('+scope.deletedCount+'건). 나머지는 중단: ':'중단: ')+detail);}
     finally{if(started)setVenueAdminBusy(false);}
 }
 
