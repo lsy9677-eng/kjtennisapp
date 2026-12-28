@@ -12,6 +12,24 @@
   let courtTimePopupLoadedAt = 0;
   const COURT_TIME_POPUP_TTL = 5 * 60 * 1000;
 
+  function canManageGlobalNoticePopup(){
+    const profile = typeof currentUser !== 'undefined' ? currentUser : null;
+    return typeof isAdmin !== 'undefined' && isAdmin === true && profile?.isAdmin === true &&
+      ((typeof isDeveloperAccount === 'function' && isDeveloperAccount()) ||
+       (Array.isArray(profile.managedCenters) && profile.managedCenters.length === 4 &&
+        ['국제','능동','동부','원도심'].every(center => profile.managedCenters.includes(center))));
+  }
+  const GLOBAL_NOTICE_ADMIN_MESSAGE = '공통 공지 팝업은 4개 구장 전체 담당 관리자 또는 개발자만 관리할 수 있습니다.';
+
+  function safeNoticeLink(value){
+    const url = String(value || '').trim();
+    if(!/^https?:\/\//i.test(url)) return '';
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? url : '';
+    }catch(_){ return ''; }
+  }
+
   function todayStrLocal(){
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -185,7 +203,7 @@
     const title = String(data.title || '').trim();
     const text = String(data.text || '').trim();
     const imageUrl = String(data.imageUrl || '').trim();
-    const linkUrl = String(data.linkUrl || '').trim();
+    const linkUrl = safeNoticeLink(data.linkUrl);
 
     let html = '';
     if(title) html += `<div class="notice-popup-title">${escapeHtml(title)}</div>`;
@@ -291,7 +309,7 @@
   let removeNoticeImageFlag = false;
 
   window.openNoticePopupAdmin = async function(){
-    if(!isAdmin) return alert('관리자만 사용할 수 있습니다.');
+    if(!canManageGlobalNoticePopup()) return alert(GLOBAL_NOTICE_ADMIN_MESSAGE);
     ensureAdminModal();
     removeNoticeImageFlag = false;
     document.getElementById('noticePopupImageFile').value = '';
@@ -355,7 +373,7 @@
 
   async function deleteOldNoticeImageIfPossible(data){
     try{
-      if(!data || !data.imagePath) return;
+      if(!data || !/^notice_popups\/[A-Za-z0-9._-]+$/.test(String(data.imagePath || ''))) return;
       await storage.ref().child(data.imagePath).delete();
     }catch(err){
       console.warn('기존 공지 이미지 삭제 실패:', err);
@@ -363,21 +381,27 @@
   }
 
   window.saveNoticePopupSettings = async function(){
-    if(!isAdmin) return alert('관리자만 저장할 수 있습니다.');
+    if(!canManageGlobalNoticePopup()) return alert(GLOBAL_NOTICE_ADMIN_MESSAGE);
     const btn = document.getElementById('btnSaveNoticePopup');
     const oldText = btn ? btn.innerText : '';
     if(btn){ btn.disabled = true; btn.innerText = '저장 중...'; }
+    let uploaded = null;
+    let saved = false;
+    const previousNotice = currentAdminNoticeData;
     try{
       const startDate = document.getElementById('noticePopupStart').value;
       const endDate = document.getElementById('noticePopupEnd').value;
       if(startDate && endDate && startDate > endDate) throw new Error('종료일이 시작일보다 빠를 수 없습니다.');
 
-      const uploaded = await uploadNoticeImageIfNeeded();
+      const inputLink = document.getElementById('noticePopupLink').value.trim();
+      const checkedLink = safeNoticeLink(inputLink);
+      if(inputLink && !checkedLink) throw new Error('링크 주소는 http:// 또는 https:// 형식으로 입력해주세요.');
+      uploaded = await uploadNoticeImageIfNeeded();
       const data = {
         enabled: document.getElementById('noticePopupEnabled').checked,
         title: document.getElementById('noticePopupTitle').value.trim(),
         text: document.getElementById('noticePopupText').value.trim(),
-        linkUrl: document.getElementById('noticePopupLink').value.trim(),
+        linkUrl: checkedLink,
         startDate,
         endDate,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
@@ -387,36 +411,40 @@
       if(uploaded){
         data.imageUrl = uploaded.url;
         data.imagePath = uploaded.path;
-        await deleteOldNoticeImageIfPossible(currentAdminNoticeData);
       }else if(removeNoticeImageFlag){
         data.imageUrl = '';
         data.imagePath = '';
-        await deleteOldNoticeImageIfPossible(currentAdminNoticeData);
       }else{
         data.imageUrl = currentAdminNoticeData.imageUrl || '';
         data.imagePath = currentAdminNoticeData.imagePath || '';
       }
 
       if(!data.title && !data.text && !data.imageUrl) data.enabled = false;
+      if(!canManageGlobalNoticePopup()) throw new Error(GLOBAL_NOTICE_ADMIN_MESSAGE);
       await getNoticeRef().set(data, { merge: true });
+      saved = true;
       currentAdminNoticeData = data;
+      if((uploaded || removeNoticeImageFlag) && previousNotice.imagePath !== data.imagePath){
+        await deleteOldNoticeImageIfPossible(previousNotice);
+      }
       removeNoticeImageFlag = false;
       alert(data.enabled ? '공지 팝업이 저장되었습니다.' : '공지 팝업이 저장되었습니다. 내용이 없어 비활성화되었습니다.');
       closeModal('modalNoticePopupAdmin');
       try { localStorage.removeItem(NOTICE_DISMISS_PREFIX + 'default'); } catch(_) {}
     }catch(err){
+      if(uploaded && !saved) await deleteOldNoticeImageIfPossible({imagePath: uploaded.path});
       console.error(err);
-      alert('공지 팝업 저장 실패: ' + (err.message || err));
+      alert('공지 팝업 저장 실패: ' + ((err.code === 'permission-denied' || err.code === 'storage/unauthorized') ? '공지 관리 또는 이미지 업로드 권한을 확인해 주세요.' : (err.message || err)));
     }finally{
       if(btn){ btn.disabled = false; btn.innerText = oldText || '저장하기'; }
     }
   };
 
   window.disableNoticePopupQuick = async function(){
-    if(!isAdmin) return;
+    if(!canManageGlobalNoticePopup()) return alert(GLOBAL_NOTICE_ADMIN_MESSAGE);
     if(!confirm('공지 팝업을 끄시겠습니까?')) return;
     try{
-      await getNoticeRef().set({ enabled:false, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge:true });
+      await getNoticeRef().set({ enabled:false, updatedAt: firebase.firestore.FieldValue.serverTimestamp(), updatedBy:(auth.currentUser && auth.currentUser.uid) ? auth.currentUser.uid : 'local-admin' }, { merge:true });
       document.getElementById('noticePopupEnabled').checked = false;
       alert('공지 팝업을 껐습니다.');
     }catch(err){
@@ -504,7 +532,7 @@
   };
 
   window.openCourtTimePopupAdmin = async function(){
-    if(!isAdmin) return alert('관리자만 사용할 수 있습니다.');
+    if(!canManageGlobalNoticePopup()) return alert(GLOBAL_NOTICE_ADMIN_MESSAGE);
     ensureCourtTimeAdminModal();
     await loadCourtTimePopupRules(true);
     window.resetCourtTimePopupForm();
@@ -531,7 +559,7 @@
   };
 
   window.saveCourtTimePopupRule = async function(){
-    if(!isAdmin) return;
+    if(!canManageGlobalNoticePopup()) return alert(GLOBAL_NOTICE_ADMIN_MESSAGE);
     const courts = Array.from(document.querySelectorAll('.court-time-popup-court:checked')).map(el => Number(el.value));
     const times = Array.from(document.querySelectorAll('.court-time-popup-time:checked')).map(el => Number(el.value));
     const startDate = document.getElementById('courtTimePopupStart').value;
@@ -544,12 +572,14 @@
     if(!title && !text) return alert('팝업 제목 또는 내용을 입력해주세요.');
     const id = editingCourtTimeRuleId || `ctp_${Date.now()}_${Math.random().toString(36).slice(2,7)}`;
     const rule = normalizeCourtTimeRule({ id, enabled:document.getElementById('courtTimePopupEnabled').checked, center:document.getElementById('courtTimePopupCenter').value || '국제', courts, times, startDate, endDate, title, text });
-    const idx = courtTimePopupRules.findIndex(r => r.id === id);
-    if(idx >= 0) courtTimePopupRules[idx] = rule; else courtTimePopupRules.push(rule);
+    const next = courtTimePopupRules.slice();
+    const idx = next.findIndex(r => r.id === id);
+    if(idx >= 0) next[idx] = rule; else next.push(rule);
     const btn = document.getElementById('btnSaveCourtTimePopup'); const old = btn ? btn.innerText : '';
     try{
       if(btn){ btn.disabled = true; btn.innerText = '저장 중...'; }
-      await getCourtTimePopupRef().set({ rules:courtTimePopupRules, updatedAt:firebase.firestore.FieldValue.serverTimestamp(), updatedBy:(auth.currentUser && auth.currentUser.uid) ? auth.currentUser.uid : 'local-admin' }, { merge:true });
+      await getCourtTimePopupRef().set({ rules:next, updatedAt:firebase.firestore.FieldValue.serverTimestamp(), updatedBy:(auth.currentUser && auth.currentUser.uid) ? auth.currentUser.uid : 'local-admin' }, { merge:true });
+      courtTimePopupRules = next;
       courtTimePopupLoadedAt = Date.now();
       editingCourtTimeRuleId = '';
       renderCourtTimeRuleList();
@@ -560,7 +590,7 @@
   };
 
   window.deleteCourtTimePopupRule = async function(id){
-    if(!isAdmin) return;
+    if(!canManageGlobalNoticePopup()) return alert(GLOBAL_NOTICE_ADMIN_MESSAGE);
     const rule = courtTimePopupRules.find(r => r.id === id);
     if(!rule || !confirm(`“${rule.title || '이 설정'}”을 삭제하시겠습니까?`)) return;
     const next = courtTimePopupRules.filter(r => r.id !== id);
@@ -573,8 +603,14 @@
   };
 
   function injectNoticePopupAdminButton(){
-    if(!isAdmin) return;
-    if(document.getElementById('btnNoticePopupAdmin')) return;
+    const existing = document.getElementById('btnNoticePopupAdmin');
+    const allowed = canManageGlobalNoticePopup();
+    if(existing){
+      existing.hidden = !allowed;
+      existing.disabled = !allowed;
+      return;
+    }
+    if(!allowed) return;
     const container = document.querySelector('#modalSet .modal-win');
     if(!container) return;
     const btn = document.createElement('button');

@@ -268,16 +268,45 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // The two popup settings apply to all venues. Explicit all-four managers
+    // can maintain only these documents, not any other shared setting.
+    function allFourVenueNoticeAdmin() {
+      let ids = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('managedCenters',[]);
+      return isAdmin() && ids is list && ids.size() == 4 &&
+        ids.hasAll(['국제','능동','동부','원도심']);
+    }
+    function validNoticePopupUrl(v) {
+      return v is string && (v == '' || v.matches('^https?://.+$'));
+    }
+    function allFourNoticeWrite(docId,changed) {
+      let d = request.resource.data;
+      return docId in ['notice_popup','court_time_popups'] && allFourVenueNoticeAdmin() &&
+        d.get('updatedAt',null) == request.time && d.get('updatedBy','') == request.auth.uid &&
+        ((docId == 'notice_popup' &&
+          changed.hasOnly(['enabled','title','text','linkUrl','startDate','endDate','updatedAt','updatedBy','imageUrl','imagePath']) &&
+          d.get('enabled',false) is bool && d.get('title','') is string && d.get('text','') is string &&
+          d.get('startDate','') is string && d.get('endDate','') is string &&
+          (!changed.hasAny(['linkUrl']) || validNoticePopupUrl(d.get('linkUrl',''))) &&
+          (!changed.hasAny(['imageUrl']) || validNoticePopupUrl(d.get('imageUrl',''))) &&
+          (!changed.hasAny(['imagePath']) || (d.get('imagePath','') is string &&
+            (d.get('imagePath','') == '' || d.imagePath.matches('^notice_popups/[A-Za-z0-9._-]+$'))))) ||
+         (docId == 'court_time_popups' && changed.hasOnly(['rules','updatedAt','updatedBy']) && d.get('rules',[]) is list));
+    }
     match /settings/{docId} {
       allow read: if true;
-      allow create: if (docId == 'global' ? sharedSettingsDocumentAdmin({}) : sharedSettingsAdmin()) && (docId != 'global' ||
-        !request.resource.data.keys().hasAny(publicationFields()) || developerPublicationAllowed());
-      allow update: if docId == 'global' ?
-        (request.resource.data.diff(resource.data).affectedKeys().size()==0 ? isAdmin() :
-         request.resource.data.diff(resource.data).affectedKeys().hasAny(['venuePolicies']) ? scopedPolicyUpdate() :
-         request.resource.data.diff(resource.data).affectedKeys().hasAny(publicationFields()) ? developerPublicationAllowed() :
-         sharedSettingsDocumentAdmin(resource.data)) : sharedSettingsAdmin();
-      allow delete: if sharedSettingsAdmin() && docId != 'global';
+      allow create: if docId in ['notice_popup','court_time_popups'] ?
+        (developerAdmin() || allFourNoticeWrite(docId,request.resource.data.keys())) :
+        ((docId == 'global' ? sharedSettingsDocumentAdmin({}) : sharedSettingsAdmin()) && (docId != 'global' ||
+          !request.resource.data.keys().hasAny(publicationFields()) || developerPublicationAllowed()));
+      allow update: if docId in ['notice_popup','court_time_popups'] ?
+        (developerAdmin() || allFourNoticeWrite(docId,request.resource.data.diff(resource.data).affectedKeys())) :
+        (docId == 'global' ?
+          (request.resource.data.diff(resource.data).affectedKeys().size()==0 ? isAdmin() :
+           request.resource.data.diff(resource.data).affectedKeys().hasAny(['venuePolicies']) ? scopedPolicyUpdate() :
+           request.resource.data.diff(resource.data).affectedKeys().hasAny(publicationFields()) ? developerPublicationAllowed() :
+           sharedSettingsDocumentAdmin(resource.data)) : sharedSettingsAdmin());
+      allow delete: if docId in ['notice_popup','court_time_popups'] ?
+        developerAdmin() : sharedSettingsAdmin() && docId != 'global';
     }
 
     match /booking_attempt_logs/{logId} {
