@@ -22,6 +22,59 @@ const refundCanCompose=center=>refundCenterIds().includes(center)&&
     (isPublicCenter(center)||(isAdmin&&canManageVenue(center)));
 const refundCurrentUid=()=>auth.currentUser?.uid===currentUser?.uid?currentUser?.uid:null;
 
+// These two existing notices share the live venue-publication setting.
+const VENUE_GUIDE_NOTICE='Zct0MyHMi2N5eH48YJqd';
+const VENUE_ACCOUNT_NOTICE='mhqF05vZMBxIu9AQNGga';
+function isVenueInformationNotice(id){
+    return id===VENUE_GUIDE_NOTICE||id===VENUE_ACCOUNT_NOTICE;
+}
+function boardVenueNoticeView(id, post, administrator = false, internationalOnly = false){
+    if(!isVenueInformationNotice(id))return post;
+    const ids=Object.keys(CENTERS).filter(center=>internationalOnly?center==='국제':administrator===true||isPublicCenter(center));
+    const names=ids.join(', ');
+    const accounts=ids.map(center=>{
+        try{
+            const policy=getVenuePolicy(center);
+            if(validVenueBankAccount(policy))return center+' : '+policy.bankName+' '+policy.bankAccount;
+        }catch(_){}
+        return center+' : 입금계좌 확인 중 (관리자 문의)';
+    });
+    const accountText=accounts.join('\n');
+    let content=String(post.content||'');
+    let title=post.title;
+    if(id===VENUE_ACCOUNT_NOTICE){
+        title=ids.length===1?'국제테니스장 입금계좌 안내 - 김해시테니스협회 -':'구장별 입금계좌 안내 - 김해시테니스협회 -';
+        content=accountText;
+    }else{
+        // Replace the existing heading and complete account section, while
+        // preserving every other line of the association's original guide.
+        content=content.replace(/^김해시 테니스장 이용안내[^\r\n]*/m,'김해시 테니스장 이용안내('+names+')');
+        const lines=content.split(/\r?\n/);
+        const start=lines.findIndex(line=>line.trim()==='농협'||line.trim()==='○ 입금계좌');
+        const end=lines.findIndex((line,i)=>i>start&&/^\s*단체대관\s*:/.test(line));
+        if(start>=0&&end>start){
+            const remaining=lines.slice(start+1,end).filter(line=>!/^\s*(?:\d[\d-]{7,}\s+(?:국제|능동|동부|원도심)|(?:국제|능동|동부|원도심)\s*:\s*.*|예금주\s*:)/.test(line));
+            lines.splice(start,end-start,'○ 입금계좌',...accounts,...remaining);
+        }
+        else{
+            // Defensive fallback for old edited guide formatting: remove
+            // exact account rows/holder lines, then append the live section.
+            const oldAccount=/^\s*(?:\d[\d-]{7,}\s+(?:국제|능동|동부|원도심)|(?:국제|능동|동부|원도심)\s*:\s*.*(?:농협|입금계좌)|예금주\s*:|농협\s*$|○ 입금계좌\s*$)/;
+            content=lines.filter(line=>!oldAccount.test(line)).join('\n');
+            return {...post,title,content:content+'\n\n○ 입금계좌\n'+accountText};
+        }
+        content=lines.join('\n');
+    }
+    return {...post,title,content};
+}
+function refreshOpenVenueInformationNotice(){
+    if(!currPostId||!currPost||!isVenueInformationNotice(currPostId))return;
+    const view=boardVenueNoticeView(currPostId,currPost,isAdmin);
+    const title=document.getElementById('vTitle'),body=document.getElementById('vContent');
+    if(title)title.textContent=view.title;
+    if(body)body.innerText=view.content;
+}
+
 function fillRefundVenueSelect(select,allowed,requested){
     const centers=refundCenterIds().filter(allowed);
     const selected=centers.includes(requested)?requested:centers.includes(currentCenter)?currentCenter:centers[0]||'';
@@ -55,6 +108,8 @@ function syncRefundVenueAccess(){
     refundBoardAccessSnapshot=snapshot;
     renderRefundBoardVenueSelector();
     if(changed)clearAdminRefundRows();
+    refreshOpenVenueInformationNotice();
+    if(changed&&currentBoardFilter!=='취소/환불'&&document.getElementById('view-board')?.classList.contains('active'))loadPosts(false);
     if((changed||before!==refundBoardCenter)&&currentBoardFilter==='취소/환불'&&document.getElementById('view-board')?.classList.contains('active'))loadPosts(false);
     if(refundComposer&&(!refundCanCompose(refundComposer.center)||refundCurrentUid()!==refundComposer.uid)){
         clearSecureRefundWrite();
@@ -506,8 +561,13 @@ async function savePost() {
 
         if(editTargetId) {
             if(cat==='취소/환불'||currPost?.category==='취소/환불')throw Error('기존 취소/환불 글은 이 화면에서 수정할 수 없어요. 필요한 경우 새 비밀글을 등록해 주세요.');
+            // Never re-publish the prepared venues' account section to the raw public document.
+            if(isVenueInformationNotice(editTargetId)){
+                const safe=boardVenueNoticeView(editTargetId,data,false,true);
+                data.title=safe.title;data.content=safe.content;
+            }
             await db.collection("posts").doc(editTargetId).update(data);
-            alert("수정되었습니다.");
+            alert(isVenueInformationNotice(editTargetId)?'수정되었습니다. 계좌번호는 구장별 계좌 설정에서 관리됩니다.':'수정되었습니다.');
         } else {
             data.at = new Date();
             const viewer=auth.currentUser?.uid;
@@ -899,7 +959,8 @@ function formatBoardTimestamp(value){
 }
 // ===== renderOnePost =====
 function renderOnePost(doc, listElement, isFixedNotice) {
-    const p = { id: doc.id, ...doc.data() };
+    const raw = { id: doc.id, ...doc.data() };
+    const p = boardVenueNoticeView(doc.id,raw,isAdmin);
     
     // 배지 스타일 설정
     let badgeClass = "cat-free"; // 기본 회색
@@ -960,7 +1021,7 @@ function renderOnePost(doc, listElement, isFixedNotice) {
     else authorNode.textContent=p.privateRefund===true?'회원':author?author.slice(0,1)+'**':'작성자 미표시';
 
     // [중요] 클릭 시 비밀번호 체크 함수 호출
-    div.onclick = () => checkSecretAndShow(p.id, p, isSecret);
+    div.onclick = () => checkSecretAndShow(raw.id, raw, isSecret);
     
     listElement.appendChild(div);
     return div;
@@ -1476,9 +1537,10 @@ async function showBoardCommentContact(postId){
 // ===== showPost =====
 function showPost(id, d) {
     currPostId = id; currPost = d;
-    document.getElementById('vTitle').innerText = d.privateRefund&&refundCenterIds().includes(d.center)?'['+d.center+'] '+d.title:d.title;
+    const venueNoticeView=boardVenueNoticeView(id,d,isAdmin);
+    document.getElementById('vTitle').innerText = d.privateRefund&&refundCenterIds().includes(d.center)?'['+d.center+'] '+d.title:venueNoticeView.title;
     setBoardAuthorTrigger(document.getElementById('vAuthor'),id,d.author||'작성자 미표시');
-    document.getElementById('vContent').innerText = d.content;
+    document.getElementById('vContent').innerText = venueNoticeView.content;
     const time=document.getElementById('vPostTime');if(time)time.textContent=formatBoardTimestamp(d.at);
     renderRefundAdminControls(id,d);
     const copy=document.getElementById('copyRefundAccount');
