@@ -574,6 +574,19 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <button class="btn-social-kakao" onclick="startKakaoLogin('login')" type="button">카카오로 1초 로그인</button>
 <button class="btn-social-google" onclick="startGoogleLogin('login')" type="button">Google로 1초 로그인</button>
 </div>
+<p style="margin:9px 0 3px;color:#475569;font-size:.76rem;line-height:1.45;text-align:center;font-weight:600;">김해시테니스협회 예약 서비스 · 정부·공공기관 공식 앱이 아니며 해당 기관을 대표하지 않습니다.</p>
+<details style="margin-top:10px;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#334155;font-size:.78rem;line-height:1.55;">
+<summary style="cursor:pointer;font-weight:700;color:#1e3a5f;">운영자 및 공식 정보 출처</summary>
+<p style="margin:8px 0;">김해시테니스협회가 제공하는 예약 관리 서비스입니다. 이 앱은 대한민국 정부·김해시청·기타 공공기관의 공식 앱이 아니며 이를 대표하지 않습니다. 정부 민원, 증명서 발급 또는 정부기관의 주민등록 확인·인증을 대행하지 않습니다.</p>
+<ul style="margin:6px 0;padding-left:1.3em;overflow-wrap:anywhere;">
+<li><a href="https://www.gimhae.go.kr/yes/05561/05804/05857.web" target="_blank" rel="noopener noreferrer">김해시 공공체육시설 현황(테니스장)</a> – 명칭·위치·면수</li>
+<li><a href="https://www.law.go.kr/ordinInfoP.do?ordinSeq=2112127" target="_blank" rel="noopener noreferrer">김해시 체육시설 관리 운영 조례</a> – 사용료·반환 등 공식 규정</li>
+<li><a href="https://www.law.go.kr/LSW/lsInfoP.do?ancYnChk=0&amp;lsId=002404" target="_blank" rel="noopener noreferrer">관공서의 공휴일에 관한 규정</a></li>
+<li><a href="https://www.gov.kr/mw/AA020InfoCappView.do?CappBizCD=13100000015" target="_blank" rel="noopener noreferrer">정부24 주민등록표 등본·초본 발급 안내</a> – 외부 공식 안내</li>
+<li><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> – 날씨 예보</li>
+</ul>
+<p style="margin:6px 0;">구장별 예약·운영 안내는 협회가 제공합니다. 공식 출처 링크는 정부기관의 제휴나 서비스 제공을 의미하지 않습니다.</p>
+</details>
 </div>
 </div>
 <div class="modal-mask" id="modalJoin">
@@ -591,7 +604,7 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <div class="inp-row"><label>주소</label><input id="joinAddr" placeholder="동/읍/면 까지만 입력" type="text"/></div>
 <div class="inp-row" style="background:#fff7ed; padding:10px; border-radius:8px; border:1px dashed #fdba74;">
 <label style="color:#ea580c;">📍 김해시민 인증 (선택)</label>
-<p style="font-size:0.75rem; color:#64748b; margin:4px 0 8px;">주소가 확인되는 신분증/등본 사진을 올려주세요.<br/>(주민번호 뒷자리는 가리고 올려주세요)</p>
+<p style="font-size:0.75rem; color:#64748b; margin:4px 0 8px;">협회의 이용요금 우대 자격 확인용입니다(정부 인증 아님). 이름과 김해 거주지만 보이도록 주민등록번호 전체, 다른 세대원 정보 등 불필요한 개인정보를 가린 증빙 사진을 선택해 주세요.</p>
 <input accept="image/*" id="joinProof" style="padding:5px;" type="file"/>
 </div>
 <div class="term-box">
@@ -4071,13 +4084,26 @@ let scoreChart = null;
 <div class="modal-win account-dialog settings-dialog">
 <button type="button" class="modal-close" aria-label="설정 닫기" onclick="closeModal('modalUserSettings')">×</button>
 <div class="modal-head">설정</div><p class="account-description">내 정보와 앱 사용 환경을 관리하세요.</p>
+<p style="margin:9px 0 3px;color:#475569;font-size:.76rem;line-height:1.45;text-align:center;font-weight:600;">김해시테니스협회 예약 서비스 · 정부·공공기관 공식 앱이 아니며 해당 기관을 대표하지 않습니다.</p>
+<details style="margin-top:10px;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#334155;font-size:.78rem;line-height:1.55;">
+<summary style="cursor:pointer;font-weight:700;color:#1e3a5f;">운영자 및 공식 정보 출처</summary>
+<p style="margin:8px 0;">김해시테니스협회가 제공하는 예약 관리 서비스입니다. 이 앱은 대한민국 정부·김해시청·기타 공공기관의 공식 앱이 아니며 이를 대표하지 않습니다. 정부 민원, 증명서 발급 또는 정부기관의 주민등록 확인·인증을 대행하지 않습니다.</p>
+<ul style="margin:6px 0;padding-left:1.3em;overflow-wrap:anywhere;">
+<li><a href="https://www.gimhae.go.kr/yes/05561/05804/05857.web" target="_blank" rel="noopener noreferrer">김해시 공공체육시설 현황(테니스장)</a> – 명칭·위치·면수</li>
+<li><a href="https://www.law.go.kr/ordinInfoP.do?ordinSeq=2112127" target="_blank" rel="noopener noreferrer">김해시 체육시설 관리 운영 조례</a> – 사용료·반환 등 공식 규정</li>
+<li><a href="https://www.law.go.kr/LSW/lsInfoP.do?ancYnChk=0&amp;lsId=002404" target="_blank" rel="noopener noreferrer">관공서의 공휴일에 관한 규정</a></li>
+<li><a href="https://www.gov.kr/mw/AA020InfoCappView.do?CappBizCD=13100000015" target="_blank" rel="noopener noreferrer">정부24 주민등록표 등본·초본 발급 안내</a> – 외부 공식 안내</li>
+<li><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> – 날씨 예보</li>
+</ul>
+<p style="margin:6px 0;">구장별 예약·운영 안내는 협회가 제공합니다. 공식 출처 링크는 정부기관의 제휴나 서비스 제공을 의미하지 않습니다.</p>
+</details>
 <section class="citizen-booking-status" aria-labelledby="citizenStatusHeading"><h3 id="citizenStatusHeading">김해시민 인증 상태</h3><p id="citizenBookingAccount" class="citizen-status-account"></p><p id="citizenBookingStatus" role="status" aria-live="polite"></p><button id="btnRefreshCitizenStatus" type="button" onclick="refreshMyCitizenBookingStatus()">인증 상태 다시 확인</button></section>
 <section class="settings-section"><h3>내 정보</h3><div class="settings-fields">
 <div><label for="userSettingsName">이름</label><input id="userSettingsName" type="text" readonly/></div>
 <div><label for="userSettingsPhone">전화번호</label><input id="userSettingsPhone" type="text" readonly/></div>
 </div><label for="userSettingsAddr">주소</label><input id="userSettingsAddr" type="text" autocomplete="street-address"/>
 <details class="settings-detail"><summary>비밀번호 변경</summary><label for="userSettingsNewPw">새 비밀번호</label><input id="userSettingsNewPw" type="password" autocomplete="new-password" placeholder="변경할 때만 입력하세요"/><p>비밀번호는 6자 이상 입력해 주세요.</p></details>
-<section class="settings-detail citizen-proof-section"><h3>김해시민 인증 사진 첨부·재신청</h3><p id="citizenProofHelp">김해 주소와 이름을 확인할 수 있는 사진을 첨부해 주세요. 주민등록번호 등 민감정보는 가려 주세요. JPG·PNG 권장, 최대 20MB. 사진 선택 후 아래 저장 버튼을 눌러 주세요.</p><label for="userSettingsProof">인증 사진 선택</label><input id="userSettingsProof" type="file" accept="image/*,.heic,.heif" aria-describedby="citizenProofHelp citizenProofUploadStatus" onchange="showCitizenProofSelection(this)"/><p id="citizenProofUploadStatus" role="status" aria-live="polite"></p></section>
+<section class="settings-detail citizen-proof-section"><h3>김해시민 인증 사진 첨부·재신청</h3><p id="citizenProofHelp">협회의 이용요금 우대 자격 확인용입니다(정부 인증 아님). 이름과 김해 거주지만 보이도록 주민등록번호 전체, 다른 세대원 정보 등 불필요한 개인정보를 가려 주세요. JPG·PNG 권장, 최대 20MB. 사진 선택 후 아래 저장 버튼을 눌러 주세요.</p><label for="userSettingsProof">인증 사진 선택</label><input id="userSettingsProof" type="file" accept="image/*,.heic,.heif" aria-describedby="citizenProofHelp citizenProofUploadStatus" onchange="showCitizenProofSelection(this)"/><p id="citizenProofUploadStatus" role="status" aria-live="polite"></p></section>
 <button type="button" class="account-primary" id="btnSaveUserSettings" onclick="saveUserSettingsInfo()">변경사항 저장</button></section>
 <section class="settings-section" aria-labelledby="loginEmailChangeHeading">
 <h3 id="loginEmailChangeHeading">로그인 이메일</h3><p id="loginEmailCurrent"></p>
