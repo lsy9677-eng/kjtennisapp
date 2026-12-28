@@ -340,6 +340,16 @@ function refundRequestSms(postId, name, slots=[],center='국제') {
 }
 
 
+function safeBoardAttachmentUrl(value) {
+    try {
+        const url = new URL(String(value || ''));
+        if (url.protocol !== 'https:' || url.hostname !== 'firebasestorage.googleapis.com') return '';
+        const path = decodeURIComponent(url.pathname);
+        if (!/^\/v0\/b\/(?:tenniskj\.firebasestorage\.app|tenniskj\.appspot\.com)\/o\/board_files\/[^/]+$/.test(path)) return '';
+        return url.href;
+    } catch (_) { return ''; }
+}
+
 // ===== openWrite =====
 function openWrite(suppressRefund=false) {
     // [추가] 새 글 작성 모드로 초기화
@@ -461,8 +471,16 @@ async function savePost() {
         let fileName = null;
 
         if (file) {
-            const storageRef = storage.ref().child('board_files/' + Date.now() + '_' + file.name);
-            await storageRef.put(file);
+            const ownerUid = auth.currentUser?.uid;
+            if (!ownerUid || currentUser?.uid !== ownerUid) throw Error('첨부파일을 올리려면 다시 로그인해 주세요.');
+            if (cat !== '단체대관') throw Error('첨부파일은 단체대관 게시판에서만 사용할 수 있습니다.');
+            if (!file.size || file.size > 20 * 1024 * 1024) throw Error('20MB 이하의 파일을 선택해 주세요.');
+            const cleanName = String(file.name || 'attachment').replace(/[^A-Za-z0-9._-]/g,'_').slice(-100) || 'attachment';
+            const entropy = Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,'0')).join('');
+            const storageRef = storage.ref().child('board_files/' + Date.now() + '_' + entropy + '_' + cleanName);
+            if (auth.currentUser?.uid !== ownerUid) throw Error('로그인 계정이 바뀌었어요. 다시 시도해 주세요.');
+            await storageRef.put(file,{contentType:'application/octet-stream',contentDisposition:'attachment',customMetadata:{ownerUid}});
+            if (auth.currentUser?.uid !== ownerUid) throw Error('로그인 계정이 바뀌었어요. 다시 시도해 주세요.');
             fileUrl = await storageRef.getDownloadURL();
             fileName = file.name;
         }
@@ -1484,10 +1502,11 @@ function showPost(id, d) {
     const fileLink = document.getElementById('vFileLink');
     const fileNameSpan = document.getElementById('vFileName');
 
-    if (d.fileUrl) {
-        // 파일이 있으면 보여줌
+    const attachmentUrl = safeBoardAttachmentUrl(d.fileUrl);
+    if (attachmentUrl) {
+        // 공개 게시판 첨부는 지정된 Firebase Storage 경로만 허용합니다.
         fileArea.style.display = 'block';
-        fileLink.href = d.fileUrl; // 다운로드 주소 연결
+        fileLink.href = attachmentUrl;
         fileNameSpan.innerText = d.fileName || "첨부파일 다운로드"; // 파일명 표시
     } else {
         // 없으면 숨김

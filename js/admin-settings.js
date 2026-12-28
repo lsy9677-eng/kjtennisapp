@@ -48,7 +48,7 @@
 
                 if (!shouldDeleteByStatus && !shouldDeleteByAge) continue;
 
-                const deleted = await deleteProofByUrl(proofUrl);
+                const deleted = await deleteProofByUrl(proofUrl, doc.id);
                 if (!deleted) continue;
 
                 await doc.ref.set({
@@ -697,67 +697,14 @@ function openConf() {
 
 /* [수정] 승인 대기 회원 목록 불러오기 (사진 바로 보기 적용) */
 function loadPendingMembers() {
-    const list = document.getElementById('memberList'); 
-    list.innerHTML = "<div style='text-align:center; padding:20px;'>로딩중...</div>"; 
-    openModal('modalMembers');
-
-    db.collection("users").where("verifStatus", "==", "PENDING").get().then(snap => {
-        list.innerHTML = "";
-        
-        if(snap.empty) { 
-            list.innerHTML = "<div style='text-align:center; padding:40px; color:#64748b;'>현재 승인 대기중인 회원이 없습니다.</div>"; 
-            return; 
-        }
-
-        snap.forEach(doc => {
-            const u = doc.data();
-            
-            // 사진이 있으면 이미지 태그로 보여주고, 없으면 경고 문구 표시
-            let proofContent = "";
-            if (u.proofUrl) {
-                proofContent = `
-                    <div style="margin:10px 0; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden;">
-                        <a href="${u.proofUrl}" target="_blank">
-                            <img src="${u.proofUrl}" style="width:100%; display:block;" alt="증빙서류">
-                        </a>
-                        <div style="background:#f8fafc; padding:4px; font-size:0.75rem; color:#64748b; text-align:center;">
-                            👆 이미지를 누르면 원본 크기로 열립니다
-                        </div>
-                    </div>`;
-            } else {
-                proofContent = `<div style="background:#fff1f2; color:#e11d48; padding:10px; border-radius:8px; font-size:0.85rem; font-weight:bold; margin:10px 0;">
-                    ❌ 업로드된 증빙 사진이 없습니다.
-                </div>`;
-            }
-
-            list.innerHTML += `
-                <div style="padding:15px; border-bottom:8px solid #f1f5f9; background:white;">
-                    <div style="display:flex; justify-content:space-between; align-items:start; margin-bottom:5px;">
-                        <span style="font-size:1.1rem; font-weight:800; color:#1e293b;">${u.name}</span>
-                        <span style="font-size:0.85rem; color:#64748b; background:#f1f5f9; padding:2px 6px; border-radius:4px;">${u.birth}</span>
-                    </div>
-                    
-                    <div style="font-size:0.9rem; color:#334155; margin-bottom:2px;">📞 ${u.phone}</div>
-                    <div style="font-size:0.9rem; color:#334155; font-weight:bold;">🏠 ${u.address}</div>
-
-                    ${proofContent}
-
-                    <div style="display:flex; gap:10px; margin-top:10px; flex-wrap:wrap;">
-                        <button onclick="approveMember('${doc.id}', true)" class="btn-full" style="margin-top:0; background:#10b981; border:none; flex:1;">
-                            ✅ 승인 (텍스트만 보관)
-                        </button>
-                        <button onclick="approveMember('${doc.id}', false)" class="btn-full" style="margin-top:0; background:#ef4444; border:none; flex:1;">
-                            🚫 거절 (텍스트만 보관)
-                        </button>
-                        <button onclick="deleteCitizenProofOnly('${doc.id}')" class="btn-full" style="margin-top:0; background:#475569; border:none; flex:1;">
-                            🗑 사진만 삭제
-                        </button>
-                    </div>
-                </div>`;
-        });
-    }).catch(err => {
-        list.innerHTML = "오류 발생: " + err.message;
-    });
+    if (typeof canManageMemberDirectory !== 'function' || !canManageMemberDirectory()) {
+        alert('공통 회원 관리 권한이 필요합니다.');
+        return;
+    }
+    // All proof views and decisions now go through a server-checked member
+    // directory; the old raw image URL list must not be rendered.
+    closeModal('modalMembers');
+    return openMemberManager();
 }
 
 async function deleteCitizenProofOnly(uid) {
@@ -768,7 +715,7 @@ async function deleteCitizenProofOnly(uid) {
             const doc = await ref.get();
             if(!doc.exists) throw new Error("회원 정보를 찾을 수 없습니다.");
             const u = doc.data() || {};
-            if (u.proofUrl) await deleteProofByUrl(u.proofUrl);
+            if (u.proofUrl) await deleteProofByUrl(u.proofUrl, uid);
             await ref.update({
                 proofUrl: "",
                 proofDeletedAt: new Date()
@@ -787,16 +734,42 @@ async function deleteCitizenProofOnly(uid) {
 
 // Member manager only: identify the reviewed upload and commit against the same user record.
 function trustedMemberProofUrl(uid, raw) {
-        if (typeof raw !== 'string' || !uid) return '';
-        try {
+    if (typeof raw !== 'string' || !uid || typeof uid !== 'string' || /[\\/]/.test(uid)) return '';
+    try {
+        let bucket, object;
+        if (raw.startsWith('gs://')) {
+            const match = raw.match(/^gs:\/\/([^/]+)\/(proofs\/[^?#]+)$/);
+            if (!match) return '';
+            [,bucket,object] = match;
+        } else {
             const url = new URL(raw);
-            if (url.origin !== 'https://firebasestorage.googleapis.com' || url.username || url.password) return '';
+            if (url.origin !== 'https://firebasestorage.googleapis.com' || url.username || url.password || url.hash) return '';
             const match = url.pathname.match(/^\/v0\/b\/([^/]+)\/o\/([^/]+)$/);
-            if (!match || !['tenniskj.firebasestorage.app', 'tenniskj.appspot.com'].includes(match[1])) return '';
-            const prefix = 'proofs/' + uid + '_proof_';
-            const object = decodeURIComponent(match[2]);
-            return object.startsWith(prefix) && /^\d{8,}\.jpg$/.test(object.slice(prefix.length)) ? url.href : '';
-        } catch (_) { return ''; }
+            if (!match) return '';
+            bucket = match[1]; object = decodeURIComponent(match[2]);
+        }
+        if (!['tenniskj.firebasestorage.app','tenniskj.appspot.com'].includes(bucket)) return '';
+        const prefixes = ['proofs/' + uid + '_proof_', 'proofs/' + uid + '/'];
+        return (object === 'proofs/' + uid + '_proof.jpg' || prefixes.some(prefix => object.startsWith(prefix) && /^\d{8,}\.jpg$/.test(object.slice(prefix.length))))
+            ? 'gs://' + bucket + '/' + object : '';
+    } catch (_) { return ''; }
+}
+
+// Firebase 9.6.1 modular getBlob unwraps the compat Reference and applies
+// authenticated Storage rules. Do not obtain bearer download URLs.
+async function loadCitizenProofBlob(uid, raw) {
+    const actor = auth.currentUser?.uid, canonical = trustedMemberProofUrl(uid, raw);
+    if (!actor || !canonical) throw new Error('증빙 또는 로그인 정보를 확인할 수 없습니다.');
+    const {getBlob} = await import('https://www.gstatic.com/firebasejs/9.6.1/firebase-storage.js');
+    if (auth.currentUser?.uid !== actor) throw new Error('로그인 정보가 변경되었습니다.');
+    const blob = await getBlob(storage.refFromURL(canonical), 20 * 1024 * 1024);
+    // getBlob(ref, max) in 9.6.1 slices the Blob and can drop its MIME type.
+    // Both legacy and current client uploads are JPEG. Verify the signature,
+    // then assign a safe image MIME type instead of trusting metadata.
+    const signature = new Uint8Array(await blob.slice(0,3).arrayBuffer());
+    if (auth.currentUser?.uid !== actor || signature.length !== 3 || signature[0] !== 255 || signature[1] !== 216 || signature[2] !== 255)
+        throw new Error('증빙 사진을 안전하게 불러올 수 없습니다.');
+    return URL.createObjectURL(new Blob([blob], {type:'image/jpeg'}));
 }
 
 async function updateCitizenFromMemberManager(uid, action, options) {
@@ -853,7 +826,7 @@ async function updateCitizenFromMemberManager(uid, action, options) {
         // A Firestore conflict must never delete the photo that was just replaced.
         // The approved/rejected transaction detaches the old object before any storage cleanup.
         let proofCleanupFailed = false;
-        if (result.proof) proofCleanupFailed = auth.currentUser?.uid !== actorUid || !await deleteProofByUrl(result.proof);
+        if (result.proof) proofCleanupFailed = auth.currentUser?.uid !== actorUid || !await deleteProofByUrl(result.proof, uid);
         if (!manual && auth.currentUser?.uid === actorUid) {
             await appendCitizenAudit(uid, action, {
                 name: result.user.name || '',
@@ -875,7 +848,7 @@ async function approveMember(uid, isApprove, managerOptions) {
             if(!doc.exists) throw new Error("회원 정보를 찾을 수 없습니다.");
             const u = doc.data() || {};
 
-            if (u.proofUrl) await deleteProofByUrl(u.proofUrl);
+            if (u.proofUrl) await deleteProofByUrl(u.proofUrl, uid);
 
             await ref.update({
                 isCitizen: isApprove,
@@ -1028,7 +1001,7 @@ async function revokeCitizen(uid, name, managerOptions) {
         const ref = db.collection("users").doc(uid);
         const doc = await ref.get();
         const u = doc.exists ? (doc.data() || {}) : {};
-        if (u.proofUrl) await deleteProofByUrl(u.proofUrl);
+        if (u.proofUrl) await deleteProofByUrl(u.proofUrl, uid);
         await ref.update({ 
             isCitizen: false, 
             verifStatus: "NONE",

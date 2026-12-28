@@ -620,6 +620,7 @@ function sendResetEmail() {
         if(confirm("로그아웃 하시겠습니까?")) {
             localStorage.removeItem('isAdm');
             isAdmin = false;
+            if (typeof window.closeMemberManager === 'function') window.closeMemberManager();
             if (typeof clearAdminRefundRows === 'function') clearAdminRefundRows();
             const disconnect = typeof window.disconnectBookingPushBeforeLogout === 'function'
                 ? window.disconnectBookingPushBeforeLogout() : null;
@@ -796,9 +797,10 @@ async function uploadCitizenProof(file, uid) {
     } catch (_) {
         throw new Error('이 사진을 변환하지 못했습니다. JPG 또는 PNG로 저장한 사진을 선택해 주세요. 아이폰 HEIC 사진도 JPG로 변환해 주세요.');
     } finally { clearTimeout(timer); }
-    const ref = storage.ref().child('proofs/' + uid + '_proof_' + Date.now() + '.jpg');
-    await ref.put(blob, {contentType: 'image/jpeg'});
-    return ref.getDownloadURL();
+    if (!uid || auth.currentUser?.uid !== uid) throw new Error('로그인이 변경되었습니다. 다시 로그인해 주세요.');
+    const ref = storage.ref().child('proofs/' + uid + '/' + Date.now() + '.jpg');
+    await ref.put(blob, {contentType:'image/jpeg', cacheControl:'private, no-store', customMetadata:{ownerUid:uid}});
+    return ref.toString();
 }
 async function persistCitizenProfile(newPw, newAddr, file, progress) {
     const user = currentUser;
@@ -821,7 +823,7 @@ async function persistCitizenProfile(newPw, newAddr, file, progress) {
     if (currentUser && currentUser.uid === uid) Object.assign(currentUser, updateData);
     // Do not delete the previous proof or report success before the profile write succeeds.
     if (file) {
-        if (oldProofUrl && oldProofUrl !== updateData.proofUrl) await deleteProofByUrl(oldProofUrl);
+        if (oldProofUrl && oldProofUrl !== updateData.proofUrl) await deleteProofByUrl(oldProofUrl, uid);
         await appendCitizenAudit(uid, 'REAPPLY', {name: user.name || '', phone: user.phone || '', address: newAddr, hasProof: true});
     }
     if (typeof syncBookingAccessUI === 'function') syncBookingAccessUI();

@@ -1,0 +1,68 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function profilePath() { return /databases/(default)/documents/users/$(request.auth.uid); }
+    function isAdmin() {
+      return signedIn() && firestore.exists(profilePath()) &&
+        firestore.get(profilePath()).data.get('isAdmin',false) == true;
+    }
+    function developerAdmin() {
+      return isAdmin() && request.auth.token.get('email','') == 'canyone2@korea.com';
+    }
+    function allFourAdmin() {
+      let ids = firestore.get(profilePath()).data.get('managedCenters',[]);
+      return isAdmin() && ids is list && ids.size() == 4 &&
+        ids.hasAll(['국제','능동','동부','원도심']);
+    }
+    function memberDirectoryAdmin() {
+      return isAdmin() && (developerAdmin() || allFourAdmin() ||
+        !firestore.get(profilePath()).data.keys().hasAny(['managedCenters']));
+    }
+    function noticeAdmin() {
+      return isAdmin() && (developerAdmin() || allFourAdmin());
+    }
+    function exactOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function ownsLegacyProof(name) {
+      return signedIn() && request.auth.uid.matches('^[A-Za-z0-9_-]+$') &&
+        name.matches('^' + request.auth.uid + '_proof(_[0-9]+)?[.]jpg$');
+    }
+    function isLegacyProof(name) {
+      return name.matches('^[A-Za-z0-9_-]+_proof(_[0-9]+)?[.]jpg$');
+    }
+    function bounded() { return request.resource.size > 0 && request.resource.size <= 20 * 1024 * 1024; }
+    function jpeg() { return bounded() && request.resource.contentType == 'image/jpeg'; }
+    function newMetadataOwned() { return signedIn() && request.resource.metadata.get('ownerUid','') == request.auth.uid; }
+    function existingMetadataOwned() { return signedIn() && resource.metadata.get('ownerUid','') == request.auth.uid; }
+
+    // New proof objects store only paths in member profiles; GET is authenticated.
+    match /proofs/{uid}/{name} {
+      allow get, delete: if name.matches('^[A-Za-z0-9_-]+[.]jpg$') &&
+        (exactOwner(uid) || memberDirectoryAdmin());
+      allow create: if resource == null && exactOwner(uid) && name.matches('^[A-Za-z0-9_-]+[.]jpg$') &&
+        jpeg() && newMetadataOwned();
+    }
+    // Transitional compatibility for old cached clients; remove legacy create after update adoption.
+    // Legacy proof reads/deletes still require the exact owner or existing directory administrator.
+    match /proofs/{name} {
+      allow get, delete: if isLegacyProof(name) && (ownsLegacyProof(name) || memberDirectoryAdmin());
+      allow create: if false;
+    }
+    // Public notice images: object fetch permitted; list, replacement and arbitrary buckets denied.
+    match /notice_popups/{name} {
+      allow get: if name.matches('^[A-Za-z0-9._-]+$');
+      allow create: if resource == null && noticeAdmin() && name.matches('^[0-9]+_[A-Za-z0-9._-]+$') &&
+        bounded() && request.resource.contentType.matches('^image/(jpeg|png|webp|gif|bmp|avif|heic|heif)$');
+      allow delete: if noticeAdmin() && name.matches('^[A-Za-z0-9._-]+$');
+    }
+    // Only non-private, public board posts attach files. Legacy files remain readable by exact URL.
+    match /board_files/{name} {
+      allow get: if true;
+      allow create: if resource == null && signedIn() && newMetadataOwned() &&
+        name.matches('^[0-9]+_[a-fA-F0-9]+_[^/]+$') && bounded() && request.resource.contentType == 'application/octet-stream' && request.resource.contentDisposition == 'attachment';
+      allow delete: if existingMetadataOwned();
+    }
+    // No list, overwrite or unrecognized paths, including top-level buckets.
+    match /{unrecognized=**} { allow read, write: if false; }
+  }
+}

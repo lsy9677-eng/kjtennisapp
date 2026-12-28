@@ -31,6 +31,7 @@ function canManageMemberDirectory(profile = typeof currentUser !== 'undefined' ?
   }
   const summary=(id,data)=>({id,...Object.fromEntries(['name','phone','email','isCitizen','verifStatus','isAdmin','managedCenters'].filter(key=>Object.prototype.hasOwnProperty.call(data||{},key)).map(key=>[key,data[key]]))});
   function clearProof(){
+    if (proofReview?.blobUrl) URL.revokeObjectURL(proofReview.blobUrl);
     proofReview=null;
     const img=$('memberCitizenImage');
     if(img){img.onload=null;img.onerror=null;img.removeAttribute('src');img.hidden=true;}
@@ -299,7 +300,7 @@ function canManageMemberDirectory(profile = typeof currentUser !== 'undefined' ?
     if(!data||statusOf(data)!=='PENDING')throw Error('인증 상태가 바뀌었습니다. 새로고침해 주세요.');
     const url=trustedMemberProofUrl(ctx.id,data.proofUrl);
     if(!url)throw Error('확인할 수 있는 증빙 사진이 없습니다. 승인하려면 회원의 재신청이 필요합니다.');
-    const image=$('memberCitizenImage'),review={url,loaded:false};
+    const image=$('memberCitizenImage'),review={url,raw:data.proofUrl,loaded:false,blobUrl:null};
     proofReview=review;
     $('memberCitizenAddress').textContent=data.address?'신청 주소: '+data.address:'신청 주소 없음';
     $('memberCitizenReview').hidden=false;
@@ -316,7 +317,10 @@ function canManageMemberDirectory(profile = typeof currentUser !== 'undefined' ?
       status('증빙 사진을 열지 못했어요. 다시 확인해 주세요.');
       window.syncMemberCitizenButtons();
     };
-    image.src=url;
+    const blobUrl = await loadCitizenProofBlob(ctx.id, data.proofUrl);
+    if (!active(ctx) || proofReview !== review) { URL.revokeObjectURL(blobUrl); return; }
+    review.blobUrl = blobUrl;
+    image.src=blobUrl;
   });
 
   window.openMemberCitizenManualReview=function(){
@@ -361,7 +365,7 @@ function canManageMemberDirectory(profile = typeof currentUser !== 'undefined' ?
     const fresh=await db.collection('users').doc(ctx.id).get({source:'server'});
     if(!active(ctx))return;
     const profile=fresh.data(),expectedProof=profile?.proofUrl||'';
-    if(!profile||statusOf(profile)!==prior||(approve&&proofReview.url!==expectedProof)){
+    if(!profile||statusOf(profile)!==prior||(approve&&proofReview.raw!==expectedProof)){
       clearProof();
       throw Error('인증 신청이 바뀌었습니다. 새로고침 후 증빙을 다시 확인해 주세요.');
     }

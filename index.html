@@ -915,7 +915,7 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 </section>
 <div class="inp-row"><label for="pstTitle">제목</label><input id="pstTitle" type="text" placeholder="문의 내용을 간단하게 적어 주세요"/></div>
 <div class="inp-row"><label for="pstContent">내용</label><textarea id="pstContent" rows="6" placeholder="확인이 필요한 내용을 자세히 남겨 주세요"></textarea></div>
-<div class="inp-row board-attachment-input" id="fileUploadRow" style="display:none"><label for="pstFile">첨부파일</label><p>신청서 등 문의에 필요한 파일을 첨부해 주세요.</p><input id="pstFile" type="file"/></div>
+<div class="inp-row board-attachment-input" id="fileUploadRow" style="display:none"><label for="pstFile">첨부파일</label><p>공개 게시글에 첨부되는 파일입니다(최대 20MB). 주민등록번호·연락처 등 개인정보가 들어 있는 자료는 첨부하지 마세요.</p><input id="pstFile" type="file"/></div>
 <div class="inp-row"><label for="pstPwd">글 비밀번호</label><input id="pstPwd" type="password" autocomplete="new-password" aria-describedby="postPasswordHelp"/><p class="board-field-help" id="postPasswordHelp">글 확인·수정·삭제에 사용할 비밀번호입니다.</p></div>
 <div class="board-dialog-actions"><button type="button" class="board-secondary" onclick="closeModal('modalWrite')">취소</button><button type="button" class="btn-full bg-blue" onclick="savePost()">등록</button></div>
 </div></div>
@@ -1337,7 +1337,7 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 <script src="./js/utils.js?v=20260619-step20"></script>
 <script src="./js/policy-settings.js?v=20260716-policy-v1"></script>
 <script src="./js/reservation-data.js?v=20261225-booking-fix"></script>
-<script src="./js/auth.js?v=20261223-multivenue"></script>
+<script src="./js/auth.js?v=20261228-private-proof"></script>
 <script src="./js/calendar.js?v=20261207-member-cancel"></script>
 <script src="./js/reservation-ui.js?v=20261225-booking-footer"></script>
 <script src="./js/booking-helpers.js?v=20261224-venue-notices"></script>
@@ -1375,13 +1375,14 @@ body.venue-preview-readonly #adminReservationsNav,body.venue-preview-readonly #t
 
 /* step4-utils-extracted: getStoragePathFromUrl moved to ./js/utils.js */
 
-    async function deleteProofByUrl(url) {
+    async function deleteProofByUrl(url, uid) {
         try {
-            if (!url) return false;
-            await storage.refFromURL(url).delete();
+            const canonical = typeof trustedMemberProofUrl === 'function' ? trustedMemberProofUrl(uid, url) : '';
+            if (!canonical) return false;
+            await storage.refFromURL(canonical).delete();
             return true;
         } catch (e) {
-            console.warn('증빙 사진 삭제 실패:', e);
+            console.warn('증빙 사진 삭제 실패:', e?.code || 'unknown');
             return false;
         }
     }
@@ -3962,14 +3963,14 @@ let scoreChart = null;
 /* step19-my-reservations-extracted: drawScoreChart moved. */
 
 </script>
-<script src="./js/admin-settings.js?v=20261225-member-directory"></script>
+<script src="./js/admin-settings.js?v=20261228-private-proof"></script>
 <script src="./js/reservation-expiry-admin.js?v=20261223-multivenue"></script>
 <script src="./js/booking-push.js?v=20261224-venue-notices"></script>
-<script src="./js/member-manager.js?v=20261225-member-directory"></script>
+<script src="./js/member-manager.js?v=20261228-private-proof"></script>
 <script src="./js/my-reservations.js?v=20261224-venue-notices"></script>
 <script src="./js/deposit-notice.js?v=20261224-venue-notices"></script>
-<script src="./js/board.js?v=20261223-multivenue"></script>
-<script src="./js/notice-popup.js?v=20261228-notice-admin-v2"></script>
+<script src="./js/board.js?v=20261228-storage-v1"></script>
+<script src="./js/notice-popup.js?v=20261228-storage-v1"></script>
 <div class="modal-mask" id="modalDailyStatus">
 <div class="modal-win" style="max-width:96vw; width:96vw; padding:14px;">
 <span class="modal-close" onclick="closeModal('modalDailyStatus')">×</span>

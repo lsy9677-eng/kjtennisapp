@@ -363,10 +363,17 @@
     const file = document.getElementById('noticePopupImageFile').files[0];
     if(!file) return null;
     if(!file.type || !file.type.startsWith('image/')) throw new Error('이미지 파일만 업로드할 수 있습니다.');
+    const ownerUid=auth.currentUser?.uid;
+    if(!ownerUid || !canManageGlobalNoticePopup()) throw new Error(GLOBAL_NOTICE_ADMIN_MESSAGE);
+    if(!file.size || file.size>20*1024*1024) throw new Error('20MB 이하의 이미지를 선택해 주세요.');
     const uploadFile = (typeof compressImage === 'function') ? await compressImage(file, 1200, 0.82) : file;
-    const path = `notice_popups/${Date.now()}_${safeFileName(file.name)}`;
+    if(auth.currentUser?.uid!==ownerUid || !canManageGlobalNoticePopup()) throw new Error(GLOBAL_NOTICE_ADMIN_MESSAGE);
+    const contentType=uploadFile.type || 'image/jpeg';
+    if(!contentType.startsWith('image/') || /svg/i.test(contentType) || !uploadFile.size || uploadFile.size>20*1024*1024) throw new Error('지원되는 이미지 파일을 선택해 주세요.');
+    const entropy=Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,'0')).join('');
+    const path = `notice_popups/${Date.now()}_${entropy}_${safeFileName(file.name)}`;
     const ref = storage.ref().child(path);
-    await ref.put(uploadFile);
+    await ref.put(uploadFile,{contentType,customMetadata:{ownerUid}});
     const url = await ref.getDownloadURL();
     return { url, path };
   }

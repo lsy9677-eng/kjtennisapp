@@ -43,7 +43,7 @@ function fixture(){
         alert:s=>events.push(['alert',s]),confirm:message=>{events.push(['confirm',message]);changeOnConfirm?.();return allow;},
         deleteProofByUrl:async url=>{events.push(['cleanup',url]);return true;},appendCitizenAudit:async(id,action)=>events.push(['audit',id,action])
     };
-    c.window=c;vm.createContext(c);vm.runInContext(settings,c);vm.runInContext(manager,c);
+    c.window=c;vm.createContext(c);vm.runInContext(settings,c);c.loadCitizenProofBlob=async()=> "blob:synthetic";c.URL=class extends URL { static revokeObjectURL(url){events.push(["revoke-blob",url]);} };vm.runInContext(manager,c);
     const signIn=uid=>{c.auth.currentUser=uid?{uid}:null;signInCallback?.(c.auth.currentUser);};
     const confirmation=(yes,after)=>{allow=yes;changeOnConfirm=after;};
     return {c,get,rows,events,signIn,confirmation,onRead:fn=>{afterTransactionRead=fn;},denyAudit:()=>{denyAudit=true;}};
@@ -164,4 +164,15 @@ test('changing the selected member clears the manual verification attestation',a
     assert.equal(x.get('memberCitizenManualAttested').checked,false);
     await x.c.manuallyVerifyMemberCitizen();
     assert.equal(x.rows.get('rejected').isCitizen,false);
+});
+
+test('legacy static proof is reviewable and logout revokes the preview immediately',async()=>{
+    const x=fixture();x.rows.get('target').proofUrl=upload('target').replace('_proof_1893016500000.jpg','_proof.jpg');
+    await x.c.openMemberManager();x.c.selectMemberManager('target');
+    await x.c.reviewMemberCitizenProof();x.get('memberCitizenImage').onload();
+    assert.equal(x.get('memberCitizenImage').src,'blob:synthetic');
+    x.signIn(null);
+    assert.ok(x.events.some(e=>e[0]==='revoke-blob'&&e[1]==='blob:synthetic'));
+    assert.equal(x.get('memberCitizenImage').src,undefined);
+    assert.equal(x.get('modalMemberManager').style.display,'none');
 });
