@@ -5,6 +5,21 @@ export const CENTER = '국제'; // legacy export
 export const VENUE_COURTS = Object.freeze({'국제':8,'능동':8,'동부':7,'원도심':4});
 const maxCourts=center=>Object.hasOwn(VENUE_COURTS,center)?VENUE_COURTS[center]:0;
 export const expiryVenueDoc=center=>'venue_'+center;
+// Common settings affect all venues. Only the developer or an explicit all-four
+// admin may mutate them; a legacy allowlist remains valid for read-only access.
+export function expiryAdminAccess(profile, auth, center, legacyAdminUids=[]) {
+    const known=Object.hasOwn(VENUE_COURTS,center);
+    const isAdmin=known&&!!auth?.uid&&profile?.isAdmin===true;
+    const ids=profile?.managedCenters;
+    const allFour=isAdmin&&Array.isArray(ids)&&ids.length===4&&
+        Object.keys(VENUE_COURTS).every(venue=>ids.includes(venue));
+    const developer=isAdmin&&auth?.token?.email==='canyone2@korea.com';
+    const common=developer||allFour;
+    const assigned=isAdmin&&(Array.isArray(ids)?ids.includes(center):center==='국제');
+    const canRead=common||(assigned&&(center!=='국제'||legacyAdminUids.includes(auth.uid)));
+    return { canRead, canSave: center==='국제'?common:(common||assigned) };
+}
+
 export function effectiveExpiryPolicy(shared,local){
     if(local?.policyMode==='custom')return local;
     if(!shared)return null;
@@ -41,7 +56,7 @@ export function serializePolicy(policy = {}) {
 export function policyChange(previous, input, now) {
     if (!input || typeof input.enabled !== 'boolean' || !validMinutes(input.minutes) ||
         !['reviewed','unapproved'].includes(input.mode)) throw new Error('INVALID_POLICY');
-    const old = serializePolicy(previous);
+    const old = serializePolicy(previous ?? {});
     if (old.enabled === input.enabled && old.minutes === input.minutes && old.mode === input.mode) return null;
     return { enabled: input.enabled, minutes: input.minutes, mode: input.mode,
         activeSince: input.enabled ? now : null, reviewedThrough: null };
